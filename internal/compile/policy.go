@@ -35,8 +35,8 @@ var logFormats = map[string]string{
 }
 
 type logKey struct {
-	path, format string
-	json         bool
+	path, format, cond string
+	json, none         bool
 }
 
 // resolvePolicies returns the enabled policies listed at path, in order.
@@ -286,12 +286,14 @@ func (st *site) accessLog(l *model.AccessLogPolicy) uint32 {
 	if !builtin {
 		format = l.Format
 	}
-	k := logKey{l.Path, format, l.EscapeJSON || l.Format == "json"}
+	k := logKey{l.Path, format, l.If, l.EscapeJSON || l.Format == "json", l.EscapeNone}
 	if i, ok := st.logs[k]; ok {
 		return i
 	}
 	i := uint32(len(st.snap.AccessLogs))
-	st.snap.AccessLogs = append(st.snap.AccessLogs, &snapshotv1.AccessLog{Path: k.path, Format: k.format, EscapeJson: k.json})
+	st.snap.AccessLogs = append(st.snap.AccessLogs, &snapshotv1.AccessLog{
+		Path: k.path, Format: k.format, EscapeJson: k.json, EscapeNone: k.none, Condition: k.cond,
+	})
 	st.logs[k] = i
 	return i
 }

@@ -371,6 +371,9 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		if strings.Contains(l.Format, "\n") {
 			es.add("spec.accessLog.format", "must be one line")
 		}
+		if l.EscapeNone && (l.EscapeJSON || l.Format == "json") {
+			es.add("spec.accessLog.escapeNone", "must be false with JSON escaping")
+		}
 	case PolicyRateLimit:
 		r := s.RateLimit
 		if _, err := ParseRate(r.Rate); err != nil {

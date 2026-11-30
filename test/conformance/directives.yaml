@@ -105,7 +105,8 @@ directives:
   - name: error_log
     module: ngx_errlog_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the proxy logs errors to stderr
   - name: worker_connections
     module: ngx_event_core_module
     contexts: [events]
@@ -579,11 +580,13 @@ directives:
   - name: log_not_found
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: missing files are not logged as errors
   - name: log_subrequest
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: subrequests are not logged (off)
   - name: recursive_error_pages
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -631,7 +634,8 @@ directives:
   - name: error_log
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: the proxy logs errors to stderr
   - name: open_file_cache
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -1066,9 +1070,9 @@ directives:
   - name: grpc_next_upstream
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Route.spec.action.grpc.retry.on
-    note: connect failures only
+    note: invalid_header counts as error
   - name: grpc_next_upstream_tries
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1333,19 +1337,19 @@ directives:
   - name: log_format
     module: ngx_http_log_module
     contexts: [http]
-    status: partial
-    field: Policy accessLog.format
-    note: nginx variables with escape=json
+    status: implemented
+    field: Policy.spec.accessLog.format, escapeJson, escapeNone
   - name: access_log
     module: ngx_http_log_module
     contexts: [http, server, location, location if, limit_except]
     status: partial
-    field: Policy accessLog
-    note: stdout, stderr or a file; no buffer, gzip, flush or if=
+    field: Policy.spec.accessLog
+    note: path, format and if=; no buffer, gzip or flush
   - name: open_log_file_cache
     module: ngx_http_log_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: log files stay open until a reload
   - name: map
     module: ngx_http_map_module
     contexts: [http]
@@ -3263,7 +3267,8 @@ directives:
   - name: error_log
     module: ngx_stream_core_module
     contexts: [stream, stream server]
-    status: missing
+    status: fixed
+    note: the proxy logs errors to stderr
   - name: resolver
     module: ngx_stream_core_module
     contexts: [stream, stream server]
@@ -3341,7 +3346,8 @@ directives:
   - name: open_log_file_cache
     module: ngx_stream_log_module
     contexts: [stream, stream server]
-    status: missing
+    status: fixed
+    note: log files stay open until a reload
   - name: map
     module: ngx_stream_map_module
     contexts: [stream]

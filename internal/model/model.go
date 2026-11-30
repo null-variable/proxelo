@@ -1234,6 +1234,11 @@ type AccessLogPolicy struct {
 	Format string `json:"format,omitempty"`
 	// Escape values for JSON; implied by format "json".
 	EscapeJSON bool `json:"escapeJson,omitempty"`
+	// Values go in as they are (nginx escape=none). Not with escapeJson.
+	EscapeNone bool `json:"escapeNone,omitempty"`
+	// Template; a request it expands to "" or "0" for is not logged (nginx
+	// access_log if=).
+	If string `json:"if,omitempty"`
 	// False turns logging off for the routes it applies to.
 	Enabled *bool `json:"enabled,omitempty"`
 }

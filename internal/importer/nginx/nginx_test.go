@@ -1205,3 +1205,52 @@ http {
 		}
 	}
 }
+
+func TestAccessLogParams(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    log_format raw escape=none '$request_uri';
+    server {
+        listen 80;
+        location /a/ { access_log /var/log/a.log raw if=$loggable; }
+        location /b/ { access_log /var/log/b.log if=$arg_log; }
+        location /c/ { access_log /var/log/c.log combined buffer=32k flush=5s; }
+    }
+}`})
+	logs := map[string]*model.AccessLogPolicy{}
+	for _, p := range cfg.Policies {
+		if l := p.Spec.AccessLog; l != nil {
+			logs[l.Path] = l
+		}
+	}
+	if l := logs["/var/log/a.log"]; l == nil || l.Format != "$request_uri" || !l.EscapeNone || l.If != "$loggable" {
+		t.Errorf("a = %+v", l)
+	}
+	if l := logs["/var/log/b.log"]; l == nil || l.Format != "" || l.If != "$arg_log" {
+		t.Errorf("b = %+v", l)
+	}
+	if l := logs["/var/log/c.log"]; l == nil || l.If != "" {
+		t.Errorf("c = %+v", l)
+	}
+	for _, e := range rep.Entries {
+		switch {
+		case e.Directive == "log_format" && e.Class != Converted,
+			e.Directive == "access_log" && e.Line < 7 && e.Class != Converted,
+			e.Directive == "access_log" && e.Line == 8 && (e.Class != ConvertedWithNote || !strings.Contains(e.Note, "buffer, flush")):
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, l := range snap.GetAccessLogs() {
+		if l.GetPath() == "/var/log/a.log" {
+			found = l.GetEscapeNone() && l.GetCondition() == "$loggable"
+		}
+	}
+	if !found {
+		t.Errorf("snapshot logs = %v", snap.GetAccessLogs())
+	}
+}

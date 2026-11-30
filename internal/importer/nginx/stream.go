@@ -47,6 +47,8 @@ func (c *converter) stream(st *Directive) {
 		case "allow", "deny":
 			rules = append(rules, model.IPRule{Action: d.Name, From: firstArg(d.Args)})
 			c.note(d, Converted, "")
+		case "error_log", "open_log_file_cache":
+			c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
 		case "proxy_timeout", "proxy_connect_timeout", "preread_timeout", "resolver", "tcp_nodelay", "proxy_buffer_size":
 			c.note(d, ConvertedWithNote, "set it on each stream")
 		default:
@@ -177,6 +179,8 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			} else {
 				c.note(e, ConvertedWithNote, "the response file is not in the upload")
 			}
+		case "error_log", "open_log_file_cache":
+			c.note(e, Replaced, "the proxy logs errors to stderr and keeps access log files open")
 		case "proxy_ssl":
 			c.note(e, ConvertedWithNote, "set tls on the upstream")
 		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout", "resolver",

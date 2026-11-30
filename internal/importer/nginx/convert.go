@@ -70,8 +70,8 @@ type converter struct {
 }
 
 type logFormat struct {
-	format string
-	json   bool
+	format     string
+	json, none bool
 }
 
 // Convert turns a parsed configuration into resources. Resources get fresh
@@ -682,8 +682,15 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			break
 		}
 		l := &model.AccessLogPolicy{Path: arg(0)}
-		if f, ok := c.formats[arg(1)]; ok {
-			l.Format, l.EscapeJSON = f.format, f.json
+		// The format is optional before the parameters.
+		opts := 1
+		if len(a) > 1 && !strings.Contains(a[1], "=") {
+			opts = 2
+		}
+		if opts == 1 {
+			// combined
+		} else if f, ok := c.formats[arg(1)]; ok {
+			l.Format, l.EscapeJSON, l.EscapeNone = f.format, f.json, f.none
 		} else if arg(1) != "" && arg(1) != "combined" {
 			c.note(d, ConvertedWithNote, "log format "+arg(1)+" is not defined; combined is used")
 			s.accessLog, s.logOff = l, false
@@ -695,9 +702,18 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			c.note(d, ConvertedWithNote, "relative path resolved against /var/log/nginx")
 			return true
 		}
-		if len(a) > 2 {
+		var dropped []string
+		for _, x := range a[min(len(a), opts):] {
+			if v, ok := strings.CutPrefix(x, "if="); ok {
+				l.If = v
+			} else {
+				k, _, _ := strings.Cut(x, "=")
+				dropped = append(dropped, k)
+			}
+		}
+		if len(dropped) > 0 {
 			s.accessLog, s.logOff = l, false
-			c.note(d, ConvertedWithNote, "buffer, flush, gzip and if= are not carried over")
+			c.note(d, ConvertedWithNote, strings.Join(dropped, ", ")+": lines are written as requests finish, uncompressed")
 			return true
 		}
 		s.accessLog, s.logOff = l, false
@@ -920,7 +936,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		"output_buffers", "postpone_output", "fastcgi_buffers", "fastcgi_buffer_size", "proxy_temp_path", "client_body_temp_path",
 		"fastcgi_temp_path", "uwsgi_temp_path", "scgi_temp_path", "proxy_max_temp_file_size", "aio", "directio",
 		"ssl_buffer_size", "variables_hash_max_size", "variables_hash_bucket_size", "map_hash_bucket_size", "map_hash_max_size",
-		"log_not_found", "log_subrequest", "lingering_close", "lingering_time", "lingering_timeout",
+		"lingering_close", "lingering_time", "lingering_timeout",
 		"proxy_http_version", "chunked_transfer_encoding", "resolver", "resolver_timeout",
 		"aio_write", "read_ahead", "directio_alignment", "sendfile_max_chunk", "open_file_cache_events",
 		"client_body_in_single_buffer", "connection_pool_size", "request_pool_size", "subrequest_output_buffer_size",
@@ -932,6 +948,14 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		"grpc_buffer_size", "memcached_buffer_size", "http2_recv_buffer_size", "http2_pool_size", "http2_chunk_size",
 		"http2_body_preread_size", "http2_streams_index_size", "http2_max_field_size", "http2_max_header_size":
 		c.note(d, Replaced, "the proxy uses fixed buffers, timeouts and HTTP/1.1 upstream connections")
+		return true
+	case "error_log", "log_not_found", "open_log_file_cache":
+		c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
+		return true
+	case "log_subrequest":
+		if arg(0) == "on" {
+			c.note(d, Replaced, "the proxy does not log subrequests")
+		}
 		return true
 	case "include":
 		if strings.HasSuffix(firstArg(a), "mime.types") {
@@ -1225,10 +1249,7 @@ func (c *converter) logFormat(d *Directive) {
 	f := logFormat{}
 	parts := d.Args[1:]
 	if strings.HasPrefix(parts[0], "escape=") {
-		f.json = parts[0] == "escape=json"
-		if parts[0] == "escape=none" {
-			c.note(d, ConvertedWithNote, "escape=none logs with default escaping")
-		}
+		f.json, f.none = parts[0] == "escape=json", parts[0] == "escape=none"
 		parts = parts[1:]
 	}
 	f.format = strings.Join(parts, "")

@@ -14,9 +14,17 @@
           "type": "boolean",
           "description": "Escape values for JSON; implied by format \"json\"."
         },
+        "escapeNone": {
+          "type": "boolean",
+          "description": "Values go in as they are (nginx escape=none). Not with escapeJson."
+        },
         "format": {
           "type": "string",
           "description": "\"combined\" (default), \"main\", \"json\", or a template with nginx variables."
+        },
+        "if": {
+          "type": "string",
+          "description": "Template; a request it expands to \"\" or \"0\" for is not logged (nginx access_log if=)."
         },
         "path": {
           "type": "string",
@@ -27,6 +35,8 @@
         "path",
         "format",
         "escapeJson",
+        "escapeNone",
+        "if",
         "enabled"
       ],
       "required": [
