@@ -578,6 +578,11 @@ http {
     client_max_body_size 10M;
     keepalive_timeout 30 25;
     server_tokens off;
+    lingering_close always;
+    lingering_time 10s;
+    lingering_timeout 2s;
+    reset_timedout_connection on;
+    keepalive_min_timeout 1s;
     large_client_header_buffers 4 16k;
     underscores_in_headers on;
     server {
@@ -604,7 +609,8 @@ http {
 	}
 	h := cfg.Sites[0].Spec.HTTP
 	if h == nil || h.MaxBodySize != "10m" || h.KeepaliveTimeout != "30s" || h.KeepaliveHeader != "25s" || h.ServerTokens != "off" ||
-		h.PortInRedirect == nil || *h.PortInRedirect {
+		h.PortInRedirect == nil || *h.PortInRedirect || h.LingeringClose != "always" || h.LingeringTime != "10s" ||
+		h.LingeringTimeout != "2s" || h.ResetTimedoutConnection == nil || !*h.ResetTimedoutConnection || h.KeepaliveMinTimeout != "1s" {
 		t.Fatalf("site http = %+v", h)
 	}
 	head := cfg.Listeners[0].Spec.RequestHead

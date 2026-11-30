@@ -452,6 +452,23 @@ type HTTPSettings struct {
 	// "modified 1d" (after Last-Modified), "epoch", "max" or "off"; it may
 	// use variables (expires). Empty: inherited, off at the top.
 	Expires string `json:"expires,omitempty"`
+	// Before closing after a response, read and drop what the client still
+	// sends, so the response is not lost to a reset: on (when the request
+	// body was not read or more data waits), always or off
+	// (lingering_close). Empty: on.
+	LingeringClose string `json:"lingeringClose,omitempty"`
+	// Lingering ends after this long in all (lingering_time). Empty: 30s.
+	LingeringTime string `json:"lingeringTime,omitempty"`
+	// Lingering ends when the client is quiet this long
+	// (lingering_timeout). Empty: 5s.
+	LingeringTimeout string `json:"lingeringTimeout,omitempty"`
+	// A connection closed because the client timed out, or by return 444,
+	// is reset (reset_timedout_connection). Nil: false.
+	ResetTimedoutConnection *bool `json:"resetTimedoutConnection,omitempty"`
+	// An idle keepalive connection stays open at least this long after a
+	// response, even during a graceful shutdown (keepalive_min_timeout).
+	// Empty: none.
+	KeepaliveMinTimeout string `json:"keepaliveMinTimeout,omitempty"`
 }
 
 // Merge returns parent with the fields h sets replaced. Types and
@@ -501,6 +518,11 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	flag(&out.SatisfyAny, h.SatisfyAny)
 	str(&out.AuthDelay, h.AuthDelay)
 	str(&out.Expires, h.Expires)
+	str(&out.LingeringClose, h.LingeringClose)
+	str(&out.LingeringTime, h.LingeringTime)
+	str(&out.LingeringTimeout, h.LingeringTimeout)
+	flag(&out.ResetTimedoutConnection, h.ResetTimedoutConnection)
+	str(&out.KeepaliveMinTimeout, h.KeepaliveMinTimeout)
 	return out
 }
 

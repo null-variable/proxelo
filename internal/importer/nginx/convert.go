@@ -884,6 +884,16 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.http.KeepaliveRequests = atou(arg(0))
 	case "keepalive_time":
 		s.http.KeepaliveTime = duration(arg(0))
+	case "keepalive_min_timeout":
+		s.http.KeepaliveMinTimeout = duration(arg(0))
+	case "lingering_close":
+		s.http.LingeringClose = arg(0)
+	case "lingering_time":
+		s.http.LingeringTime = duration(arg(0))
+	case "lingering_timeout":
+		s.http.LingeringTimeout = duration(arg(0))
+	case "reset_timedout_connection":
+		s.http.ResetTimedoutConnection = onOff(arg(0))
 	case "keepalive_disable":
 		s.http.KeepaliveDisable = slices.Clone(a)
 	case "server_tokens":
@@ -932,11 +942,11 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.head.MergeSlashes = onOff(arg(0))
 	case "sendfile", "tcp_nopush", "tcp_nodelay", "client_body_buffer_size", "types_hash_max_size", "types_hash_bucket_size", "server_names_hash_bucket_size",
 		"server_names_hash_max_size", "proxy_buffer_size", "proxy_buffers", "proxy_busy_buffers_size",
-		"open_file_cache", "open_file_cache_valid", "open_file_cache_min_uses", "open_file_cache_errors", "reset_timedout_connection",
+		"open_file_cache", "open_file_cache_valid", "open_file_cache_min_uses", "open_file_cache_errors",
 		"output_buffers", "postpone_output", "fastcgi_buffers", "fastcgi_buffer_size", "proxy_temp_path", "client_body_temp_path",
 		"fastcgi_temp_path", "uwsgi_temp_path", "scgi_temp_path", "proxy_max_temp_file_size", "aio", "directio",
 		"ssl_buffer_size", "variables_hash_max_size", "variables_hash_bucket_size", "map_hash_bucket_size", "map_hash_max_size",
-		"lingering_close", "lingering_time", "lingering_timeout",
+
 		"proxy_http_version", "chunked_transfer_encoding", "resolver", "resolver_timeout",
 		"aio_write", "read_ahead", "directio_alignment", "sendfile_max_chunk", "open_file_cache_events",
 		"client_body_in_single_buffer", "connection_pool_size", "request_pool_size", "subrequest_output_buffer_size",

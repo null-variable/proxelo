@@ -1190,6 +1190,10 @@
           "type": "string",
           "description": "Sends Keep-Alive: timeout=N, a whole number of seconds (keepalive_timeout's second argument). Empty: not sent."
         },
+        "keepaliveMinTimeout": {
+          "type": "string",
+          "description": "An idle keepalive connection stays open at least this long after a response, even during a graceful shutdown (keepalive_min_timeout). Empty: none."
+        },
         "keepaliveRequests": {
           "type": "integer",
           "description": "Requests on one connection at most. Zero: 1000 (keepalive_requests).",
@@ -1202,6 +1206,18 @@
         "keepaliveTimeout": {
           "type": "string",
           "description": "How long a keepalive connection waits for the next request; \"0s\" closes connections after each response. Empty: 75s (keepalive_timeout)."
+        },
+        "lingeringClose": {
+          "type": "string",
+          "description": "Before closing after a response, read and drop what the client still sends, so the response is not lost to a reset: on (when the request body was not read or more data waits), always or off (lingering_close). Empty: on."
+        },
+        "lingeringTime": {
+          "type": "string",
+          "description": "Lingering ends after this long in all (lingering_time). Empty: 30s."
+        },
+        "lingeringTimeout": {
+          "type": "string",
+          "description": "Lingering ends when the client is quiet this long (lingering_timeout). Empty: 5s."
         },
         "maxBodySize": {
           "type": "string",
@@ -1226,6 +1242,11 @@
         "recursiveErrorPages": {
           "type": "boolean",
           "description": "An error_page target's response may use error_page again (recursive_error_pages). Nil: false.",
+          "x-nullable": true
+        },
+        "resetTimedoutConnection": {
+          "type": "boolean",
+          "description": "A connection closed because the client timed out, or by return 444, is reset (reset_timedout_connection). Nil: false.",
           "x-nullable": true
         },
         "satisfyAny": {
@@ -1281,7 +1302,12 @@
         "recursiveErrorPages",
         "satisfyAny",
         "authDelay",
-        "expires"
+        "expires",
+        "lingeringClose",
+        "lingeringTime",
+        "lingeringTimeout",
+        "resetTimedoutConnection",
+        "keepaliveMinTimeout"
       ]
     },
     "HeaderOps": {

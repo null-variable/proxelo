@@ -1126,7 +1126,8 @@ func TestCompileHTTPSettings(t *testing.T) {
 	off, on, zero := false, true, uint32(0)
 	merge := false
 	cfg.Listeners[0].Spec.RequestHead = &model.RequestHead{BufferSize: "2k", MaxSize: "64k", MaxHeaders: 50, Timeout: "10s", Underscores: true, IgnoreInvalidHeaders: &off, MergeSlashes: &merge}
-	cfg.Sites[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "10m", ServerTokens: "off", KeepaliveTimeout: "30s", KeepaliveHeader: "25s", ETag: &off, Expires: "1h"}
+	cfg.Sites[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "10m", ServerTokens: "off", KeepaliveTimeout: "30s", KeepaliveHeader: "25s", ETag: &off, Expires: "1h",
+		LingeringClose: "always", LingeringTime: "10s", LingeringTimeout: "2s", ResetTimedoutConnection: &on, KeepaliveMinTimeout: "1s"}
 	// A child of /api/ overrides one field and keeps the rest.
 	cfg.Routes[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "0", MaxRanges: &zero, KeepaliveDisable: []string{"safari"}}
 	cfg.Routes[0].Spec.Children = []string{"rt_child"}
@@ -1151,7 +1152,9 @@ func TestCompileHTTPSettings(t *testing.T) {
 	}
 	site := snap.GetSites()[0]
 	if h := site.GetHttp(); h.GetMaxBody() != 10<<20 || h.GetServerTokens() != snapshotv1.ServerTokens_SERVER_TOKENS_OFF ||
-		h.GetKeepaliveTimeoutMs() != 30000 || h.GetKeepaliveHeaderS() != 25 || !h.GetNoEtag() || h.GetExpires() != "1h" {
+		h.GetKeepaliveTimeoutMs() != 30000 || h.GetKeepaliveHeaderS() != 25 || !h.GetNoEtag() || h.GetExpires() != "1h" ||
+		h.GetLingeringClose() != snapshotv1.LingeringClose_LINGERING_CLOSE_ALWAYS || h.GetLingeringTimeMs() != 10000 ||
+		h.GetLingeringTimeoutMs() != 2000 || !h.GetResetTimedoutConnection() || h.GetKeepaliveMinTimeoutMs() != 1000 {
 		t.Errorf("site http = %v", h)
 	}
 	api := site.GetRoutes()[0]
@@ -1186,6 +1189,8 @@ func TestValidateHTTPSettings(t *testing.T) {
 		"keepaliveDisable": {KeepaliveDisable: []string{"none", "msie6"}},
 		"serverTokens":     {ServerTokens: "maybe"},
 		"ifModifiedSince":  {IfModifiedSince: "after"},
+		"lingeringClose":   {LingeringClose: "sometimes"},
+		"lingeringTimeout": {LingeringTimeout: "soon"},
 		"defaultType":      {DefaultType: "html"},
 		"types":            {Types: map[string]string{".html": "text/html"}},
 	} {

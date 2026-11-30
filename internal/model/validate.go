@@ -1144,6 +1144,14 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 		}
 	}
 	checkDuration(es, path+".keepaliveTime", h.KeepaliveTime)
+	checkDuration(es, path+".lingeringTime", h.LingeringTime)
+	checkDuration(es, path+".lingeringTimeout", h.LingeringTimeout)
+	checkDuration(es, path+".keepaliveMinTimeout", h.KeepaliveMinTimeout)
+	switch h.LingeringClose {
+	case "", "on", "off", "always":
+	default:
+		es.add(path+".lingeringClose", "must be on, off or always")
+	}
 	for i, b := range h.KeepaliveDisable {
 		switch b {
 		case "none", "msie6", "safari":

@@ -511,7 +511,8 @@ directives:
   - name: keepalive_min_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.keepaliveMinTimeout
   - name: keepalive_requests
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -540,19 +541,23 @@ directives:
   - name: lingering_close
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.lingeringClose
   - name: lingering_time
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.lingeringTime
   - name: lingering_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.lingeringTimeout
   - name: reset_timedout_connection
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.resetTimedoutConnection
   - name: absolute_redirect
     module: ngx_http_core_module
     contexts: [http, server, location]

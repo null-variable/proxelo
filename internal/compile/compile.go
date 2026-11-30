@@ -424,6 +424,12 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		TypesOnly:            on(h.TypesOnly),
 		RecursiveErrorPages:  on(h.RecursiveErrorPages),
 		Expires:              h.Expires,
+
+		LingeringClose:          lingeringClose[h.LingeringClose],
+		LingeringTimeMs:         millis(h.LingeringTime),
+		LingeringTimeoutMs:      millis(h.LingeringTimeout),
+		ResetTimedoutConnection: on(h.ResetTimedoutConnection),
+		KeepaliveMinTimeoutMs:   millis(h.KeepaliveMinTimeout),
 	}
 	switch h.MaxBodySize {
 	case "":
@@ -451,6 +457,12 @@ var serverTokens = map[string]snapshotv1.ServerTokens{
 	"on":    snapshotv1.ServerTokens_SERVER_TOKENS_ON,
 	"off":   snapshotv1.ServerTokens_SERVER_TOKENS_OFF,
 	"build": snapshotv1.ServerTokens_SERVER_TOKENS_BUILD,
+}
+
+var lingeringClose = map[string]snapshotv1.LingeringClose{
+	"on":     snapshotv1.LingeringClose_LINGERING_CLOSE_ON,
+	"off":    snapshotv1.LingeringClose_LINGERING_CLOSE_OFF,
+	"always": snapshotv1.LingeringClose_LINGERING_CLOSE_ALWAYS,
 }
 
 var ifModifiedSince = map[string]snapshotv1.IfModifiedSince{
