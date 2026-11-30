@@ -933,7 +933,16 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		"fastcgi_temp_path", "uwsgi_temp_path", "scgi_temp_path", "proxy_max_temp_file_size", "aio", "directio",
 		"ssl_buffer_size", "variables_hash_max_size", "variables_hash_bucket_size", "map_hash_bucket_size", "map_hash_max_size",
 		"log_not_found", "log_subrequest", "lingering_close", "lingering_time", "lingering_timeout",
-		"proxy_http_version", "chunked_transfer_encoding", "resolver", "resolver_timeout":
+		"proxy_http_version", "chunked_transfer_encoding", "resolver", "resolver_timeout",
+		"aio_write", "read_ahead", "directio_alignment", "sendfile_max_chunk", "open_file_cache_events",
+		"client_body_in_single_buffer", "connection_pool_size", "request_pool_size", "subrequest_output_buffer_size",
+		"postpone_gzipping", "gzip_no_buffer", "proxy_headers_hash_max_size", "proxy_headers_hash_bucket_size",
+		"referer_hash_max_size", "referer_hash_bucket_size", "proxy_temp_file_write_size",
+		"fastcgi_busy_buffers_size", "fastcgi_max_temp_file_size", "fastcgi_temp_file_write_size",
+		"uwsgi_buffers", "uwsgi_buffer_size", "uwsgi_busy_buffers_size", "uwsgi_max_temp_file_size", "uwsgi_temp_file_write_size",
+		"scgi_buffers", "scgi_buffer_size", "scgi_busy_buffers_size", "scgi_max_temp_file_size", "scgi_temp_file_write_size",
+		"grpc_buffer_size", "memcached_buffer_size", "http2_recv_buffer_size", "http2_pool_size", "http2_chunk_size",
+		"http2_body_preread_size", "http2_streams_index_size", "http2_max_field_size", "http2_max_header_size":
 		c.note(d, Replaced, "the proxy uses fixed buffers, timeouts and HTTP/1.1 upstream connections")
 		return true
 	case "include":

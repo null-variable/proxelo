@@ -179,7 +179,9 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			}
 		case "proxy_ssl":
 			c.note(e, ConvertedWithNote, "set tls on the upstream")
-		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout", "resolver":
+		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout", "resolver",
+			"proxy_downstream_buffer", "proxy_upstream_buffer", "variables_hash_max_size", "variables_hash_bucket_size",
+			"server_names_hash_max_size", "server_names_hash_bucket_size", "map_hash_max_size", "map_hash_bucket_size":
 			c.note(e, Replaced, "fixed in the proxy")
 		default:
 			c.note(e, Unsupported, "")

@@ -22,7 +22,8 @@ directives:
   - name: timer_resolution
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: pid
     module: ngx_core_module
     contexts: [main]
@@ -49,19 +50,23 @@ directives:
   - name: worker_priority
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: worker_cpu_affinity
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: worker_rlimit_nofile
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: worker_rlimit_core
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: worker_shutdown_timeout
     module: ngx_core_module
     contexts: [main]
@@ -85,15 +90,18 @@ directives:
   - name: devpoll_events
     module: ngx_devpoll_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: epoll_events
     module: ngx_epoll_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: worker_aio_requests
     module: ngx_epoll_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: error_log
     module: ngx_errlog_module
     contexts: [main]
@@ -105,19 +113,23 @@ directives:
   - name: use
     module: ngx_event_core_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: multi_accept
     module: ngx_event_core_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: accept_mutex
     module: ngx_event_core_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: accept_mutex_delay
     module: ngx_event_core_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: debug_connection
     module: ngx_event_core_module
     contexts: [events]
@@ -125,11 +137,13 @@ directives:
   - name: eventport_events
     module: ngx_eventport_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: events
     module: ngx_events_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: google_perftools_profiles
     module: ngx_google_perftools_module
     contexts: [main]
@@ -248,23 +262,28 @@ directives:
   - name: output_buffers
     module: ngx_http_copy_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: variables_hash_max_size
     module: ngx_http_core_module
     contexts: [http]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: variables_hash_bucket_size
     module: ngx_http_core_module
     contexts: [http]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: server_names_hash_max_size
     module: ngx_http_core_module
     contexts: [http]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: server_names_hash_bucket_size
     module: ngx_http_core_module
     contexts: [http]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: server
     module: ngx_http_core_module
     contexts: [http]
@@ -273,11 +292,13 @@ directives:
   - name: connection_pool_size
     module: ngx_http_core_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: request_pool_size
     module: ngx_http_core_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: client_header_timeout
     module: ngx_http_core_module
     contexts: [http, server]
@@ -336,11 +357,13 @@ directives:
   - name: types_hash_max_size
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: types_hash_bucket_size
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: types
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -375,7 +398,8 @@ directives:
   - name: client_body_buffer_size
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: bodies past 16 KiB are spooled to unlinked temporary files
   - name: client_body_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -384,7 +408,8 @@ directives:
   - name: client_body_temp_path
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: bodies past 16 KiB are spooled to unlinked temporary files
   - name: client_body_in_file_only
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -392,7 +417,8 @@ directives:
   - name: client_body_in_single_buffer
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: bodies past 16 KiB are spooled to unlinked temporary files
   - name: client_body_early_read
     module: ngx_http_core_module
     contexts: [http, server]
@@ -400,43 +426,53 @@ directives:
   - name: sendfile
     module: ngx_http_core_module
     contexts: [http, server, location, location if]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: sendfile_max_chunk
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: subrequest_output_buffer_size
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: aio
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: aio_write
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: read_ahead
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: directio
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: directio_alignment
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: tcp_nopush
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: tcp_nodelay
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: "on"
   - name: send_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -449,7 +485,8 @@ directives:
   - name: postpone_output
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: limit_rate
     module: ngx_http_core_module
     contexts: [http, server, location, location if]
@@ -571,7 +608,8 @@ directives:
   - name: chunked_transfer_encoding
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: "on"
   - name: etag
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -597,23 +635,28 @@ directives:
   - name: open_file_cache
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: open_file_cache_valid
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: open_file_cache_min_uses
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: open_file_cache_errors
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: open_file_cache_events
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: file I/O is chosen by the proxy; responses are the same
   - name: resolver
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -754,7 +797,8 @@ directives:
   - name: fastcgi_buffer_size
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: fastcgi_pass_request_headers
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -778,11 +822,13 @@ directives:
   - name: fastcgi_buffers
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: fastcgi_busy_buffers_size
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: fastcgi_force_ranges
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -855,15 +901,18 @@ directives:
   - name: fastcgi_temp_path
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: fastcgi_max_temp_file_size
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: fastcgi_temp_file_write_size
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: fastcgi_next_upstream
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -979,7 +1028,8 @@ directives:
   - name: grpc_buffer_size
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: grpc_read_timeout
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1118,11 +1168,13 @@ directives:
   - name: postpone_gzipping
     module: ngx_http_gzip_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: gzip_no_buffer
     module: ngx_http_gzip_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: gzip_min_length
     module: ngx_http_gzip_filter_module
     contexts: [http, server, location]
@@ -1309,7 +1361,8 @@ directives:
   - name: memcached_buffer_size
     module: ngx_http_memcached_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: memcached_read_timeout
     module: ngx_http_memcached_module
     contexts: [http, server, location]
@@ -1475,11 +1528,13 @@ directives:
   - name: proxy_headers_hash_max_size
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: proxy_headers_hash_bucket_size
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: proxy_set_body
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1507,7 +1562,8 @@ directives:
   - name: proxy_buffer_size
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: proxy_read_timeout
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1516,11 +1572,13 @@ directives:
   - name: proxy_buffers
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: proxy_busy_buffers_size
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: proxy_force_ranges
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1619,15 +1677,18 @@ directives:
   - name: proxy_temp_path
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: proxy_max_temp_file_size
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: proxy_temp_file_write_size
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: proxy_next_upstream
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1761,11 +1822,13 @@ directives:
   - name: referer_hash_max_size
     module: ngx_http_referer_module
     contexts: [server, location]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: referer_hash_bucket_size
     module: ngx_http_referer_module
     contexts: [server, location]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: rewrite
     module: ngx_http_rewrite_module
     contexts: [server, server if, location, location if]
@@ -1861,7 +1924,8 @@ directives:
   - name: scgi_buffer_size
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: scgi_pass_request_headers
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -1884,11 +1948,13 @@ directives:
   - name: scgi_buffers
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: scgi_busy_buffers_size
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: scgi_force_ranges
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -1961,15 +2027,18 @@ directives:
   - name: scgi_temp_path
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: scgi_max_temp_file_size
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: scgi_temp_file_write_size
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: scgi_next_upstream
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2110,7 +2179,8 @@ directives:
   - name: ssl_buffer_size
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: ssl_verify_client
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2485,7 +2555,8 @@ directives:
   - name: uwsgi_buffer_size
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: uwsgi_pass_request_headers
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2508,11 +2579,13 @@ directives:
   - name: uwsgi_buffers
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: uwsgi_busy_buffers_size
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: uwsgi_force_ranges
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2585,15 +2658,18 @@ directives:
   - name: uwsgi_temp_path
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: uwsgi_max_temp_file_size
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: uwsgi_temp_file_write_size
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: responses pass through a fixed memory buffer as the client reads them; nothing is written to disk
   - name: uwsgi_next_upstream
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2695,11 +2771,13 @@ directives:
   - name: http2_recv_buffer_size
     module: ngx_http_v2_module
     contexts: [http]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: http2_pool_size
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: http2_max_concurrent_streams
     module: ngx_http_v2_module
     contexts: [http, server]
@@ -2715,19 +2793,23 @@ directives:
   - name: http2_max_field_size
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: obsolete in nginx; large_client_header_buffers limits heads
   - name: http2_max_header_size
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: obsolete in nginx; large_client_header_buffers limits heads
   - name: http2_body_preread_size
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: http2_streams_index_size
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: http2_recv_timeout
     module: ngx_http_v2_module
     contexts: [http, server]
@@ -2739,7 +2821,8 @@ directives:
   - name: http2_chunk_size
     module: ngx_http_v2_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: http2_push_preload
     module: ngx_http_v2_module
     contexts: [http, server, location]
@@ -2817,7 +2900,8 @@ directives:
   - name: kqueue_events
     module: ngx_kqueue_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: auth_http
     module: ngx_mail_auth_http_module
     contexts: [mail, mail server]
@@ -3037,7 +3121,8 @@ directives:
   - name: pcre_jit
     module: ngx_regex_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: allow
     module: ngx_stream_access_module
     contexts: [stream, stream server]
@@ -3051,19 +3136,23 @@ directives:
   - name: variables_hash_max_size
     module: ngx_stream_core_module
     contexts: [stream]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: variables_hash_bucket_size
     module: ngx_stream_core_module
     contexts: [stream]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: server_names_hash_max_size
     module: ngx_stream_core_module
     contexts: [stream]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: server_names_hash_bucket_size
     module: ngx_stream_core_module
     contexts: [stream]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: server
     module: ngx_stream_core_module
     contexts: [stream]
@@ -3170,11 +3259,13 @@ directives:
   - name: map_hash_max_size
     module: ngx_stream_map_module
     contexts: [stream]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: map_hash_bucket_size
     module: ngx_stream_map_module
     contexts: [stream]
-    status: missing
+    status: fixed
+    note: hash tables are sized as needed
   - name: stream
     module: ngx_stream_module
     contexts: [main]
@@ -3224,11 +3315,13 @@ directives:
   - name: proxy_downstream_buffer
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: proxy_upstream_buffer
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: fixed
+    note: memory and buffers are managed by the proxy
   - name: proxy_upload_rate
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3558,8 +3651,10 @@ directives:
   - name: zone
     module: ngx_stream_upstream_zone_module
     contexts: [stream upstream]
-    status: missing
+    status: fixed
+    note: upstream state is shared by all workers
   - name: thread_pool
     module: ngx_thread_pool_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
