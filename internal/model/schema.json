@@ -937,8 +937,15 @@
         },
         "buffering": {
           "$ref": "#/$defs/ProxyBuffering",
-          "description": "Buffering of the request and response bodies. Only for proxy actions, except ignoreClientAbort, which gateway actions also take.",
+          "description": "Buffering of the request and response bodies. Proxy and gateway actions; a gateway streams the request body as FastCGI stdin, or for uwsgi and SCGI only a body of known length.",
           "x-nullable": true
+        },
+        "catchStderr": {
+          "type": "array",
+          "description": "FastCGI only: stderr holding one of these strings before the response head ends fails the attempt as an invalid response (fastcgi_catch_stderr).",
+          "items": {
+            "type": "string"
+          }
         },
         "cookies": {
           "$ref": "#/$defs/CookieEdits",
@@ -948,6 +955,13 @@
         "documentRoot": {
           "type": "string",
           "description": "$document_root, an absolute path; SCRIPT_FILENAME of FastCGI is $document_root$fastcgi_script_name."
+        },
+        "hideHeaders": {
+          "type": "array",
+          "description": "Upstream response headers not passed on, besides those hidden by default (nginx proxy_hide_header, fastcgi_hide_header and the like); also for responses from the cache. Not for memcached.",
+          "items": {
+            "type": "string"
+          }
         },
         "index": {
           "type": "string",
@@ -1035,6 +1049,7 @@
         "redirects",
         "cookies",
         "passHeaders",
+        "hideHeaders",
         "limitRate",
         "bind",
         "request",
@@ -1046,7 +1061,8 @@
         "noRequestHeaders",
         "documentRoot",
         "index",
-        "splitPathInfo"
+        "splitPathInfo",
+        "catchStderr"
       ],
       "required": [
         "protocol",
@@ -1904,13 +1920,20 @@
         },
         "buffering": {
           "$ref": "#/$defs/ProxyBuffering",
-          "description": "Buffering of the request and response bodies. Only for proxy actions, except ignoreClientAbort, which gateway actions also take.",
+          "description": "Buffering of the request and response bodies. Proxy and gateway actions; a gateway streams the request body as FastCGI stdin, or for uwsgi and SCGI only a body of known length.",
           "x-nullable": true
         },
         "cookies": {
           "$ref": "#/$defs/CookieEdits",
           "description": "Only for proxy actions.",
           "x-nullable": true
+        },
+        "hideHeaders": {
+          "type": "array",
+          "description": "Upstream response headers not passed on, besides those hidden by default (nginx proxy_hide_header, fastcgi_hide_header and the like); also for responses from the cache. Not for memcached.",
+          "items": {
+            "type": "string"
+          }
         },
         "interceptErrors": {
           "type": "boolean",
@@ -1970,6 +1993,7 @@
         "redirects",
         "cookies",
         "passHeaders",
+        "hideHeaders",
         "limitRate",
         "bind",
         "request",
@@ -2232,13 +2256,20 @@
         },
         "buffering": {
           "$ref": "#/$defs/ProxyBuffering",
-          "description": "Buffering of the request and response bodies. Only for proxy actions, except ignoreClientAbort, which gateway actions also take.",
+          "description": "Buffering of the request and response bodies. Proxy and gateway actions; a gateway streams the request body as FastCGI stdin, or for uwsgi and SCGI only a body of known length.",
           "x-nullable": true
         },
         "cookies": {
           "$ref": "#/$defs/CookieEdits",
           "description": "Only for proxy actions.",
           "x-nullable": true
+        },
+        "hideHeaders": {
+          "type": "array",
+          "description": "Upstream response headers not passed on, besides those hidden by default (nginx proxy_hide_header, fastcgi_hide_header and the like); also for responses from the cache. Not for memcached.",
+          "items": {
+            "type": "string"
+          }
         },
         "interceptErrors": {
           "type": "boolean",
@@ -2294,6 +2325,7 @@
         "redirects",
         "cookies",
         "passHeaders",
+        "hideHeaders",
         "limitRate",
         "bind",
         "request",

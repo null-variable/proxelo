@@ -202,7 +202,6 @@ type scope struct {
 	head       model.RequestHead
 	addHeader  []header
 	setHeader  []header
-	hideHeader []string
 	errorPages []model.ErrorPage
 	rules      []model.IPRule
 	limitReq   []limitReq
@@ -221,29 +220,18 @@ type scope struct {
 	accessLog   *model.AccessLogPolicy
 	logOff      bool
 	gzip        *model.CompressionPolicy
-	// proxy_cache: the zone name, "" for off; cache the proxy_cache_*
-	// settings, which apply only with a zone.
-	cacheZone    string
-	cache        model.CachePolicy
-	rate, after  string
-	timeouts     model.ProxyTimeouts
-	nextUpstream []string
-	nextTries    uint32
-	// proxy_redirect, nil when unset; proxy_cookie_*; *_intercept_errors.
+	rate, after string
+	// The settings of each upstream module (proxy_*, fastcgi_*, ...),
+	// which nginx keeps apart.
+	up [numModules]upstreamSettings
+	// The cache policy routes here inherit from enclosing locations.
+	cacheIn string
+	// proxy_redirect, nil when unset; proxy_cookie_*.
 	redirects *model.Redirects
 	cookies   model.CookieEdits
-	intercept bool
-	// *_pass_header, *_limit_rate, *_bind; proxy_method, proxy_set_body,
-	// proxy_pass_request_headers and proxy_pass_request_body.
-	passHeaders []string
-	limitRate   string
-	bind        string
-	request     model.UpstreamRequest
-	// *_buffering, proxy_request_buffering, *_ignore_client_abort,
-	// *_force_ranges, *_next_upstream_timeout and *_socket_keepalive.
-	buffering    model.ProxyBuffering
-	nextTimeout  string
-	socketKeep   bool
+	// proxy_method, proxy_set_body, proxy_pass_request_headers and
+	// proxy_pass_request_body.
+	request      model.UpstreamRequest
 	fastcgi      []model.GatewayParam
 	gatewayIndex string
 	splitPath    string
@@ -251,6 +239,54 @@ type scope struct {
 	// Array families this level set, so the first of each drops the
 	// inherited list.
 	set map[string]bool
+}
+
+// upstreamModule is a module passing requests upstream; its directives
+// share a prefix such as "fastcgi_".
+type upstreamModule int
+
+const (
+	modProxy upstreamModule = iota
+	modFastCGI
+	modUwsgi
+	modSCGI
+	modGrpc
+	modMemcached
+	numModules
+)
+
+var modulePrefixes = [numModules]string{"proxy_", "fastcgi_", "uwsgi_", "scgi_", "grpc_", "memcached_"}
+
+// moduleOf splits an upstream module directive into its module and the
+// name without the prefix.
+func moduleOf(name string) (upstreamModule, string, bool) {
+	for m, p := range modulePrefixes {
+		if rest, ok := strings.CutPrefix(name, p); ok {
+			return upstreamModule(m), rest, true
+		}
+	}
+	return 0, "", false
+}
+
+// upstreamSettings are the settings an upstream module keeps per level.
+type upstreamSettings struct {
+	timeouts     model.ProxyTimeouts
+	nextUpstream []string
+	nextTries    uint32
+	nextTimeout  string
+	socketKeep   bool
+	intercept    bool
+	passHeaders  []string
+	hideHeaders  []string
+	limitRate    string
+	bind         string
+	buffering    model.ProxyBuffering
+	// *_cache: the zone name, "" for off; cache the *_cache_* settings,
+	// which apply only with a zone.
+	cacheZone string
+	cache     model.CachePolicy
+	// fastcgi_catch_stderr.
+	catchStderr []string
 }
 
 type header struct {
@@ -276,7 +312,9 @@ func (s scope) clone() scope {
 		g := *s.gzip
 		out.gzip = &g
 	}
-	out.cache = cloneCache(s.cache)
+	for i := range out.up {
+		out.up[i].cache = cloneCache(s.up[i].cache)
+	}
 	if s.dav != nil {
 		d := *s.dav
 		d.Methods = slices.Clone(d.Methods)
@@ -320,7 +358,7 @@ func (c *converter) http(h *Directive) {
 			c.limitReqZone(d)
 		case "limit_conn_zone":
 			c.limitConnZone(d)
-		case "proxy_cache_path":
+		case "proxy_cache_path", "fastcgi_cache_path", "uwsgi_cache_path", "scgi_cache_path":
 			c.cachePath(d)
 		case "oidc_provider":
 			c.oidcProvider(d)
@@ -332,7 +370,8 @@ func (c *converter) http(h *Directive) {
 	}
 	for _, d := range h.Block {
 		switch d.Name {
-		case "upstream", "log_format", "limit_req_zone", "limit_conn_zone", "proxy_cache_path", "oidc_provider", "charset_map", "map", "geo", "split_clients":
+		case "upstream", "log_format", "limit_req_zone", "limit_conn_zone", "proxy_cache_path", "fastcgi_cache_path",
+			"uwsgi_cache_path", "scgi_cache_path", "oidc_provider", "charset_map", "map", "geo", "split_clients":
 		case "server":
 			servers = append(servers, d)
 		default:
@@ -355,6 +394,11 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			return a[i]
 		}
 		return ""
+	}
+	if m, rest, ok := moduleOf(d.Name); ok {
+		if handled, done := c.upstreamDirective(d, s, m, rest); done {
+			return handled
+		}
 	}
 	switch d.Name {
 	case "root":
@@ -503,14 +547,13 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		}
 	case "add_header":
 		s.addHeader = append(slices.Clip(fresh(s, "add_header", s.addHeader)), header{arg(0), arg(1), arg(2) == "always"})
-	case "proxy_set_header":
+	case "proxy_set_header", "grpc_set_header":
 		if slices.Contains(model.ReservedHeaders, strings.ToLower(arg(0))) {
 			c.note(d, Replaced, arg(0)+" is set by the proxy")
 			return true
 		}
+		// One list for both: a location passes to one of them.
 		s.setHeader = append(slices.Clip(fresh(s, "proxy_set_header", s.setHeader)), header{name: arg(0), value: arg(1)})
-	case "proxy_hide_header":
-		s.hideHeader = append(slices.Clip(fresh(s, "proxy_hide_header", s.hideHeader)), arg(0))
 	case "error_page":
 		ep, ok := errorPage(a)
 		if !ok {
@@ -700,75 +743,18 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "gzip_buffers", "gzip_window", "gzip_hash":
 		c.note(d, Replaced, "buffers are sized by the proxy")
 		return true
-	case "proxy_cache", "proxy_cache_key", "proxy_cache_valid", "proxy_cache_methods", "proxy_cache_min_uses",
-		"proxy_cache_bypass", "proxy_no_cache", "proxy_cache_lock", "proxy_cache_lock_timeout", "proxy_cache_use_stale",
-		"proxy_cache_background_update", "proxy_cache_revalidate", "proxy_cache_convert_head", "proxy_ignore_headers":
-		c.cacheDirective(d, s)
-		return true
 	case "slice":
 		if arg(0) == "0" {
-			s.cache.Slice = ""
+			s.up[modProxy].cache.Slice = ""
 		} else {
-			s.cache.Slice = arg(0)
+			s.up[modProxy].cache.Slice = arg(0)
 		}
 		c.note(d, Converted, "")
-		return true
-	case "proxy_cache_lock_age", "proxy_cache_max_range_offset":
-		c.note(d, Replaced, "the lock lasts as long as the request that holds it; ranges are served from whole entries")
 		return true
 	case "limit_rate":
 		s.rate = arg(0)
 	case "limit_rate_after":
 		s.after = arg(0)
-	case "proxy_connect_timeout":
-		s.timeouts.Connect = duration(arg(0))
-	case "proxy_send_timeout":
-		s.timeouts.Send = duration(arg(0))
-	case "proxy_read_timeout":
-		s.timeouts.Read = duration(arg(0))
-	case "proxy_next_upstream":
-		s.nextUpstream = slices.Clone(a)
-	case "proxy_next_upstream_tries":
-		s.nextTries = atou(arg(0))
-	case "proxy_next_upstream_timeout", "fastcgi_next_upstream_timeout", "uwsgi_next_upstream_timeout",
-		"scgi_next_upstream_timeout", "grpc_next_upstream_timeout", "memcached_next_upstream_timeout":
-		s.nextTimeout = zeroOff(duration(arg(0)))
-	case "proxy_socket_keepalive", "fastcgi_socket_keepalive", "uwsgi_socket_keepalive", "scgi_socket_keepalive",
-		"grpc_socket_keepalive", "memcached_socket_keepalive":
-		s.socketKeep = arg(0) == "on"
-	case "proxy_buffering":
-		s.buffering.Response = onOff(arg(0))
-	case "proxy_request_buffering":
-		s.buffering.Request = onOff(arg(0))
-	case "proxy_ignore_client_abort", "fastcgi_ignore_client_abort", "uwsgi_ignore_client_abort",
-		"scgi_ignore_client_abort":
-		s.buffering.IgnoreClientAbort = arg(0) == "on"
-	case "proxy_force_ranges":
-		s.buffering.ForceRanges = arg(0) == "on"
-	case "proxy_intercept_errors", "fastcgi_intercept_errors", "uwsgi_intercept_errors", "scgi_intercept_errors",
-		"grpc_intercept_errors":
-		s.intercept = arg(0) == "on"
-	case "proxy_pass_header", "fastcgi_pass_header", "uwsgi_pass_header", "scgi_pass_header", "grpc_pass_header":
-		s.passHeaders = append(slices.Clip(fresh(s, "pass_header", s.passHeaders)), arg(0))
-	case "proxy_limit_rate", "fastcgi_limit_rate", "uwsgi_limit_rate", "scgi_limit_rate":
-		if arg(0) == "0" {
-			s.limitRate = ""
-		} else {
-			s.limitRate = arg(0)
-		}
-	case "grpc_bind":
-		c.note(d, Unsupported, "grpc upstream connections are shared by requests")
-		return true
-	case "proxy_bind", "fastcgi_bind", "uwsgi_bind", "scgi_bind", "memcached_bind":
-		switch {
-		case len(a) > 1:
-			c.note(d, Unsupported, "transparent binding is not supported")
-			return true
-		case arg(0) == "off":
-			s.bind = ""
-		default:
-			s.bind = arg(0)
-		}
 	case "proxy_method":
 		s.request.Method = arg(0)
 	case "proxy_set_body":
@@ -1559,4 +1545,120 @@ func (c *converter) limitNote(d *Directive, s *scope, family string) {
 	} else {
 		c.note(d, ConvertedWithNote, "applies to "+family+" in this block and nested ones; repeat "+family+" here for the inherited limits")
 	}
+}
+
+// upstreamDirective reads the settings an upstream module keeps apart,
+// rest being the directive name without the module prefix. done is false
+// for directives it does not handle; handled is what common returns.
+func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, rest string) (handled, done bool) {
+	a := d.Args
+	arg := func(i int) string {
+		if i < len(a) {
+			return a[i]
+		}
+		return ""
+	}
+	u := &s.up[m]
+	family := modulePrefixes[m]
+	gateway := m == modFastCGI || m == modUwsgi || m == modSCGI
+	switch rest {
+	case "connect_timeout":
+		u.timeouts.Connect = duration(arg(0))
+	case "send_timeout":
+		u.timeouts.Send = duration(arg(0))
+	case "read_timeout":
+		u.timeouts.Read = duration(arg(0))
+	case "next_upstream":
+		u.nextUpstream = slices.Clone(a)
+	case "next_upstream_tries":
+		u.nextTries = atou(arg(0))
+	case "next_upstream_timeout":
+		u.nextTimeout = zeroOff(duration(arg(0)))
+	case "socket_keepalive":
+		u.socketKeep = arg(0) == "on"
+	case "intercept_errors":
+		if m == modMemcached {
+			return false, true
+		}
+		u.intercept = arg(0) == "on"
+	case "pass_header":
+		if m == modMemcached {
+			return false, true
+		}
+		u.passHeaders = append(slices.Clip(fresh(s, family+"pass_header", u.passHeaders)), arg(0))
+	case "hide_header":
+		if m == modMemcached {
+			return false, true
+		}
+		u.hideHeaders = append(slices.Clip(fresh(s, family+"hide_header", u.hideHeaders)), arg(0))
+	case "limit_rate":
+		if m == modGrpc || m == modMemcached {
+			return false, true
+		}
+		if arg(0) == "0" {
+			u.limitRate = ""
+		} else {
+			u.limitRate = arg(0)
+		}
+	case "bind":
+		switch {
+		case m == modGrpc:
+			c.note(d, Unsupported, "grpc upstream connections are shared by requests")
+			return true, true
+		case len(a) > 1:
+			c.note(d, Unsupported, "transparent binding is not supported")
+			return true, true
+		case arg(0) == "off":
+			u.bind = ""
+		default:
+			u.bind = arg(0)
+		}
+	case "buffering", "request_buffering", "ignore_client_abort", "force_ranges":
+		if m != modProxy && !gateway {
+			return false, true
+		}
+		switch rest {
+		case "buffering":
+			u.buffering.Response = onOff(arg(0))
+		case "request_buffering":
+			u.buffering.Request = onOff(arg(0))
+		case "ignore_client_abort":
+			u.buffering.IgnoreClientAbort = arg(0) == "on"
+		case "force_ranges":
+			u.buffering.ForceRanges = arg(0) == "on"
+		}
+	case "catch_stderr":
+		if m != modFastCGI {
+			return false, true
+		}
+		u.catchStderr = append(slices.Clip(fresh(s, family+"catch_stderr", u.catchStderr)), arg(0))
+	case "cache", "cache_key", "cache_valid", "cache_methods", "cache_min_uses", "cache_bypass", "no_cache",
+		"cache_lock", "cache_lock_timeout", "cache_use_stale", "cache_background_update", "cache_revalidate",
+		"cache_convert_head", "ignore_headers":
+		if m != modProxy && !gateway || rest == "cache_convert_head" && m != modProxy {
+			return false, true
+		}
+		c.cacheDirective(d, u, rest)
+		return true, true
+	case "keep_conn", "pass_request_body":
+		if !gateway {
+			return false, false
+		}
+		if arg(0) != map[string]string{"keep_conn": "off", "pass_request_body": "on"}[rest] {
+			c.note(d, Unsupported, "only the default, "+map[string]string{"keep_conn": "off", "pass_request_body": "on"}[rest])
+			return true, true
+		}
+		c.note(d, Replaced, "the default")
+		return true, true
+	case "cache_lock_age", "cache_max_range_offset":
+		if m != modProxy && !gateway {
+			return false, true
+		}
+		c.note(d, Replaced, "the lock lasts as long as the request that holds it; ranges are served from whole entries")
+		return true, true
+	default:
+		return false, false
+	}
+	c.note(d, Converted, "")
+	return true, true
 }

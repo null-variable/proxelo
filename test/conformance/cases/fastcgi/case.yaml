@@ -1,0 +1,29 @@
+directives:
+  - ngx_http_fastcgi_module/fastcgi_pass
+  - ngx_http_fastcgi_module/fastcgi_hide_header
+  - ngx_http_fastcgi_module/fastcgi_buffering
+  - ngx_http_fastcgi_module/fastcgi_request_buffering
+  - ngx_http_fastcgi_module/fastcgi_cache
+  - ngx_http_fastcgi_module/fastcgi_cache_path
+  - ngx_http_fastcgi_module/fastcgi_cache_key
+  - ngx_http_fastcgi_module/fastcgi_cache_valid
+  - ngx_http_fastcgi_module/fastcgi_ignore_headers
+# The FastCGI echo on 18485 answers with X-Powered-By and
+# Cache-Control: max-age=60. /ignore/ has no fastcgi_cache_valid, so with
+# Cache-Control ignored nothing is stored. nginx serves a stored FastCGI
+# response with the framing it came with (chunked here); proxelo sends its
+# length and Accept-Ranges. nginx also stores a HEAD answer under the key a
+# later GET uses and serves that GET the HEAD's body; proxelo does not
+# store HEAD answers of a gateway, so that GET is left out.
+ignore: [content-length, accept-ranges, transfer-encoding]
+requests:
+  - {target: /plain/a, headers: {Host: example.com}}
+  - {target: /hide/a, headers: {Host: example.com}}
+  - {target: /unbuf/a, headers: {Host: example.com}}
+  - {method: POST, target: /unbuf/a, headers: {Host: example.com}, body: "streamed body"}
+  - {method: POST, target: /plain/a, headers: {Host: example.com}, body: "buffered"}
+  - {target: /cache/a, headers: {Host: example.com}}
+  - {target: /cache/a, headers: {Host: example.com}}
+  - {method: HEAD, target: /cache/h, headers: {Host: example.com}}
+  - {target: /ignore/a, headers: {Host: example.com}}
+  - {target: /ignore/a, headers: {Host: example.com}}

@@ -1482,6 +1482,9 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		if a.Memcached.Buffering != nil {
 			es.add("spec.action.memcached.buffering", "is not supported for memcached")
 		}
+		if len(a.Memcached.HideHeaders) > 0 {
+			es.add("spec.action.memcached.hideHeaders", "is not supported for memcached")
+		}
 	case ActionGateway:
 		if a.Gateway == nil {
 			es.add("spec.action.gateway", "is required when type is %q", a.Type)
@@ -1593,9 +1596,6 @@ func (p *ProxyAction) onlyProxy(es *FieldErrors, path string) {
 	if p.Request != nil {
 		es.add(path+".request", "only for proxy actions")
 	}
-	if b := p.Buffering; b != nil && (b.Response != nil || b.Request != nil || b.ForceRanges) {
-		es.add(path+".buffering", "only ignoreClientAbort outside proxy actions")
-	}
 }
 
 // PassableHeaders are the upstream response headers the proxy hides by
@@ -1613,6 +1613,14 @@ func (g *GatewayAction) validate(es *FieldErrors, path string) {
 	}
 	g.ProxyAction.validate(es, path)
 	g.onlyProxy(es, path)
+	if len(g.CatchStderr) > 0 && g.Protocol != GatewayFastCGI {
+		es.add(path+".catchStderr", "only for fastcgi")
+	}
+	for i, s := range g.CatchStderr {
+		if s == "" {
+			es.add(fmt.Sprintf("%s.catchStderr[%d]", path, i), "must not be empty")
+		}
+	}
 	for i, p := range g.Params {
 		if !gatewayParamRE.MatchString(p.Name) {
 			es.add(fmt.Sprintf("%s.params[%d].name", path, i), "must be letters, digits, '_', '.' or '-'")

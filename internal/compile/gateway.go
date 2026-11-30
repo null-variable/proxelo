@@ -115,5 +115,6 @@ func gateway(g *model.GatewayAction, pa *snapshotv1.ProxyAction) *snapshotv1.Gat
 		DocumentRoot:       g.DocumentRoot,
 		Index:              g.Index,
 		SplitPathInfo:      g.SplitPathInfo,
+		CatchStderr:        g.CatchStderr,
 	}
 }

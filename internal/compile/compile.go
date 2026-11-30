@@ -860,6 +860,11 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 			return nil
 		}
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Gateway{Gateway: gateway(a.Gateway, pa)}}
+		if c := st.cache(pols); c != nil {
+			// A gateway passes HEAD on as HEAD; there is no slicing.
+			c.KeepHead, c.Slice = true, 0
+			out.Cache = c
+		}
 	default:
 		return nil // reported by model.Validate
 	}
@@ -891,6 +896,9 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	pa.InterceptErrors = p.InterceptErrors
 	for _, h := range p.PassHeaders {
 		pa.PassHeaders = append(pa.PassHeaders, strings.ToLower(h))
+	}
+	for _, h := range p.HideHeaders {
+		pa.HideHeaders = append(pa.HideHeaders, strings.ToLower(h))
 	}
 	pa.LimitRate, _ = model.ParseSize(p.LimitRate)
 	pa.Bind = p.Bind

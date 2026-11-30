@@ -646,6 +646,10 @@ type GatewayAction struct {
 	// PCRE2 with two groups over $uri, the script name and the path info,
 	// for example "^(.+\.php)(/.+)$" (fastcgi_split_path_info).
 	SplitPathInfo string `json:"splitPathInfo,omitempty"`
+	// FastCGI only: stderr holding one of these strings before the response
+	// head ends fails the attempt as an invalid response
+	// (fastcgi_catch_stderr).
+	CatchStderr []string `json:"catchStderr,omitempty"`
 }
 
 type GatewayParam struct {
@@ -757,6 +761,10 @@ type ProxyAction struct {
 	// on: Date, Server, X-Pad and X-Accel-* (nginx proxy_pass_header). A
 	// passed Date or Server replaces the proxy's own. Not for memcached.
 	PassHeaders []string `json:"passHeaders,omitempty"`
+	// Upstream response headers not passed on, besides those hidden by
+	// default (nginx proxy_hide_header, fastcgi_hide_header and the like);
+	// also for responses from the cache. Not for memcached.
+	HideHeaders []string `json:"hideHeaders,omitempty"`
 	// Bytes per second read from the upstream for one request, such as
 	// "100k" (nginx proxy_limit_rate). Not for grpc and memcached.
 	LimitRate string `json:"limitRate,omitempty"`
@@ -766,8 +774,9 @@ type ProxyAction struct {
 	Bind string `json:"bind,omitempty"`
 	// Only for proxy actions.
 	Request *UpstreamRequest `json:"request,omitempty"`
-	// Buffering of the request and response bodies. Only for proxy actions,
-	// except ignoreClientAbort, which gateway actions also take.
+	// Buffering of the request and response bodies. Proxy and gateway
+	// actions; a gateway streams the request body as FastCGI stdin, or for
+	// uwsgi and SCGI only a body of known length.
 	Buffering *ProxyBuffering `json:"buffering,omitempty"`
 	// No other target is tried once this long has passed since the first,
 	// such as "10s" (nginx proxy_next_upstream_timeout).

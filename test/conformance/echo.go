@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/fcgi"
 	"slices"
 	"strings"
 	"sync"
@@ -242,4 +243,37 @@ func readBody(br *bufio.Reader, length int, chunked bool) (string, error) {
 		}
 		out.Write(b[:n])
 	}
+}
+
+// startFastCGI serves FastCGI on addr: each request gets 200 with a body
+// naming its method, script and body length, plus X-Powered-By and
+// Cache-Control: max-age=60 for cases to hide or ignore. The request
+// URI comes from REQUEST_URI. X-Echo-Status and
+// X-Echo-Header work as for the HTTP echo.
+func startFastCGI(addr string) (net.Listener, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	go fcgi.Serve(ln, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		h := w.Header()
+		h.Set("Content-Type", "text/plain")
+		h.Set("X-Powered-By", "fcgi-echo")
+		h.Set("Cache-Control", "max-age=60")
+		if hs := r.Header.Get("X-Echo-Header"); hs != "" {
+			for _, x := range strings.Split(hs, "|") {
+				if n, v, ok := strings.Cut(strings.TrimSpace(x), ":"); ok {
+					h.Add(strings.TrimSpace(n), strings.TrimSpace(v))
+				}
+			}
+		}
+		status := 200
+		if s := r.Header.Get("X-Echo-Status"); s != "" {
+			fmt.Sscan(s, &status)
+		}
+		w.WriteHeader(status)
+		fmt.Fprintf(w, "fastcgi saw %s %s %d\n", r.Method, r.URL.RequestURI(), len(body))
+	}))
+	return ln, nil
 }

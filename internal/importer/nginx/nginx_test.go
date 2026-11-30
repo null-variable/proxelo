@@ -148,17 +148,17 @@ http {
     }
 }`,
 	})
-	var cache, off *model.CachePolicy
+	// The server's cache goes to the routes that proxy; /live/ has none.
+	var cache *model.CachePolicy
 	for _, p := range cfg.Policies {
 		if c := p.Spec.Cache; c != nil {
-			if c.Enabled != nil {
-				off = c
-			} else {
-				cache = c
+			if c.Enabled != nil || cache != nil {
+				t.Fatalf("policies: %+v", cfg.Policies)
 			}
+			cache = c
 		}
 	}
-	if cache == nil || off == nil {
+	if cache == nil {
 		t.Fatalf("policies: %+v", cfg.Policies)
 	}
 	if cache.Path != "/var/cache/nginx" || cache.MaxSize != "1g" || cache.Inactive != "1h" || cache.MaxEntries != 81920 ||
@@ -1110,5 +1110,98 @@ stream {
 	}
 	if cfg.Certificates[0].Spec.OCSPResponse == "" {
 		t.Error("stapling file not attached")
+	}
+}
+
+func TestGatewayModuleSettings(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    fastcgi_cache_path /var/cache/fcgi keys_zone=php:1m;
+    upstream app { server 10.0.0.1:9000; }
+    proxy_hide_header X-Proxy-Only;
+    proxy_cache_path /var/cache/p keys_zone=p:1m;
+    proxy_cache p;
+    server {
+        listen 80;
+        fastcgi_hide_header X-Powered-By;
+        fastcgi_cache php;
+        fastcgi_cache_key $request_uri;
+        fastcgi_cache_valid 200 1m;
+        fastcgi_ignore_headers Cache-Control Expires;
+        location /php/ {
+            fastcgi_buffering off;
+            fastcgi_request_buffering off;
+            fastcgi_force_ranges on;
+            fastcgi_catch_stderr "PHP Fatal";
+            fastcgi_next_upstream_tries 2;
+            fastcgi_read_timeout 5s;
+            fastcgi_pass app;
+        }
+        location /u/ { uwsgi_hide_header X-U; uwsgi_cache off; uwsgi_pass app; }
+        location /p/ { proxy_pass http://app; }
+        location /nocache/ { fastcgi_cache off; fastcgi_pass app; }
+    }
+}`})
+	for _, e := range rep.Entries {
+		if e.Class == Unsupported {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	byPath := map[string]*model.Route{}
+	for _, r := range cfg.Routes {
+		byPath[r.Spec.Match.Path.Value] = r
+		if es := model.Validate(r); es != nil {
+			t.Errorf("%s: %v", r.Spec.Match.Path.Value, es)
+		}
+	}
+	cacheOf := func(r *model.Route) *model.CachePolicy {
+		for _, id := range r.Spec.Policies {
+			for _, p := range cfg.Policies {
+				if p.ID == id && p.Spec.Cache != nil {
+					return p.Spec.Cache
+				}
+			}
+		}
+		return nil
+	}
+	g := byPath["/php/"].Spec.Action.Gateway
+	if g == nil || !slices.Equal(g.HideHeaders, []string{"X-Powered-By"}) || g.Buffering == nil ||
+		g.Buffering.Response == nil || *g.Buffering.Response || g.Buffering.Request == nil || *g.Buffering.Request ||
+		!g.Buffering.ForceRanges || !slices.Equal(g.CatchStderr, []string{"PHP Fatal"}) ||
+		g.Retry == nil || g.Retry.Tries != 2 || !slices.Equal(g.Retry.On, []string{"error", "timeout"}) || g.Timeouts.Read != "5s" {
+		t.Errorf("/php/ = %+v", g)
+	}
+	if c := cacheOf(byPath["/php/"]); c == nil || c.Path != "/var/cache/fcgi" || c.Key != "$request_uri" ||
+		len(c.Valid) != 1 || !slices.Equal(c.Ignore, []string{"Cache-Control", "Expires"}) {
+		t.Errorf("/php/ cache = %+v", c)
+	}
+	if u := byPath["/u/"].Spec.Action.Gateway; u == nil || !slices.Equal(u.HideHeaders, []string{"X-U"}) || u.Buffering != nil {
+		t.Errorf("/u/ = %+v", u)
+	}
+	if c := cacheOf(byPath["/u/"]); c != nil {
+		t.Errorf("/u/ cache = %+v", c)
+	}
+	if p := byPath["/p/"].Spec.Action.Proxy; p == nil || !slices.Equal(p.HideHeaders, []string{"X-Proxy-Only"}) {
+		t.Errorf("/p/ = %+v", p)
+	}
+	if c := cacheOf(byPath["/p/"]); c == nil || c.Path != "/var/cache/p" {
+		t.Errorf("/p/ cache = %+v", c)
+	}
+	if c := cacheOf(byPath["/nocache/"]); c != nil {
+		t.Errorf("/nocache/ cache = %+v", c)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		ga := r.GetAction().GetGateway()
+		if ga == nil || r.GetCache() == nil {
+			continue
+		}
+		if !r.GetCache().GetKeepHead() || !slices.Equal(ga.GetCatchStderr(), []string{"PHP Fatal"}) ||
+			!slices.Equal(ga.GetProxy().GetHideHeaders(), []string{"x-powered-by"}) || !ga.GetProxy().GetNoBuffering() {
+			t.Errorf("snapshot route %v", r)
+		}
 	}
 }

@@ -751,11 +751,13 @@ directives:
   - name: fastcgi_buffering
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.response
   - name: fastcgi_request_buffering
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.request
   - name: fastcgi_ignore_client_abort
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -832,7 +834,8 @@ directives:
   - name: fastcgi_force_ranges
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.forceRanges
   - name: fastcgi_limit_rate
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -841,63 +844,85 @@ directives:
   - name: fastcgi_cache
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache
+    note: cache policy; off becomes enabled false
   - name: fastcgi_cache_key
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.key
   - name: fastcgi_cache_path
     module: ngx_http_fastcgi_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.path
+    note: one cache policy per zone; keys_zone size becomes maxEntries
   - name: fastcgi_cache_bypass
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Policy.spec.cache.bypass
+    note: a CEL condition
   - name: fastcgi_no_cache
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Policy.spec.cache.noStore
+    note: a CEL condition
   - name: fastcgi_cache_valid
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.valid
   - name: fastcgi_cache_min_uses
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.minUses
   - name: fastcgi_cache_max_range_offset
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    field: Policy.spec.cache
+    note: ranges are served from whole entries
   - name: fastcgi_cache_use_stale
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.useStale
+    note: also stale-while-revalidate and stale-if-error
   - name: fastcgi_cache_methods
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.methods
   - name: fastcgi_cache_lock
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.lock
   - name: fastcgi_cache_lock_timeout
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.lockTimeout
   - name: fastcgi_cache_lock_age
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    field: Policy.spec.cache
+    note: the lock lasts as long as the request holding it
   - name: fastcgi_cache_revalidate
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.revalidate
   - name: fastcgi_cache_background_update
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.backgroundUpdate
   - name: fastcgi_temp_path
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -942,15 +967,18 @@ directives:
   - name: fastcgi_hide_header
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.hideHeaders
   - name: fastcgi_ignore_headers
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.ignore
   - name: fastcgi_catch_stderr
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.catchStderr
   - name: fastcgi_keep_conn
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -1044,7 +1072,8 @@ directives:
   - name: grpc_next_upstream_tries
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.grpc.retry.tries
   - name: grpc_next_upstream_timeout
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1063,7 +1092,8 @@ directives:
   - name: grpc_hide_header
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.grpc.hideHeaders
   - name: grpc_ignore_headers
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1883,11 +1913,14 @@ directives:
   - name: scgi_buffering
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.response
   - name: scgi_request_buffering
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Route.spec.action.gateway.buffering.request
+    note: a chunked body is still read in full first, as uwsgi and SCGI carry the length in the head
   - name: scgi_ignore_client_abort
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -1935,7 +1968,8 @@ directives:
   - name: scgi_pass_request_body
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: "on"
   - name: scgi_intercept_errors
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -1959,7 +1993,8 @@ directives:
   - name: scgi_force_ranges
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.forceRanges
   - name: scgi_limit_rate
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -1968,63 +2003,85 @@ directives:
   - name: scgi_cache
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache
+    note: cache policy; off becomes enabled false
   - name: scgi_cache_key
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.key
   - name: scgi_cache_path
     module: ngx_http_scgi_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.path
+    note: one cache policy per zone; keys_zone size becomes maxEntries
   - name: scgi_cache_bypass
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Policy.spec.cache.bypass
+    note: a CEL condition
   - name: scgi_no_cache
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Policy.spec.cache.noStore
+    note: a CEL condition
   - name: scgi_cache_valid
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.valid
   - name: scgi_cache_min_uses
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.minUses
   - name: scgi_cache_max_range_offset
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    field: Policy.spec.cache
+    note: ranges are served from whole entries
   - name: scgi_cache_use_stale
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.useStale
+    note: also stale-while-revalidate and stale-if-error
   - name: scgi_cache_methods
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.methods
   - name: scgi_cache_lock
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.lock
   - name: scgi_cache_lock_timeout
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.lockTimeout
   - name: scgi_cache_lock_age
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    field: Policy.spec.cache
+    note: the lock lasts as long as the request holding it
   - name: scgi_cache_revalidate
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.revalidate
   - name: scgi_cache_background_update
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.backgroundUpdate
   - name: scgi_temp_path
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2048,7 +2105,8 @@ directives:
   - name: scgi_next_upstream_tries
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.retry.tries
   - name: scgi_next_upstream_timeout
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2068,11 +2126,13 @@ directives:
   - name: scgi_hide_header
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.hideHeaders
   - name: scgi_ignore_headers
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.ignore
   - name: secure_link
     module: ngx_http_secure_link_module
     contexts: [http, server, location]
@@ -2514,11 +2574,14 @@ directives:
   - name: uwsgi_buffering
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.response
   - name: uwsgi_request_buffering
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Route.spec.action.gateway.buffering.request
+    note: a chunked body is still read in full first, as uwsgi and SCGI carry the length in the head
   - name: uwsgi_ignore_client_abort
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2566,7 +2629,8 @@ directives:
   - name: uwsgi_pass_request_body
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: "on"
   - name: uwsgi_intercept_errors
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2590,7 +2654,8 @@ directives:
   - name: uwsgi_force_ranges
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.forceRanges
   - name: uwsgi_limit_rate
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2599,63 +2664,85 @@ directives:
   - name: uwsgi_cache
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache
+    note: cache policy; off becomes enabled false
   - name: uwsgi_cache_key
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.key
   - name: uwsgi_cache_path
     module: ngx_http_uwsgi_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.path
+    note: one cache policy per zone; keys_zone size becomes maxEntries
   - name: uwsgi_cache_bypass
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Policy.spec.cache.bypass
+    note: a CEL condition
   - name: uwsgi_no_cache
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Policy.spec.cache.noStore
+    note: a CEL condition
   - name: uwsgi_cache_valid
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.valid
   - name: uwsgi_cache_min_uses
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.minUses
   - name: uwsgi_cache_max_range_offset
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    field: Policy.spec.cache
+    note: ranges are served from whole entries
   - name: uwsgi_cache_use_stale
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.useStale
+    note: also stale-while-revalidate and stale-if-error
   - name: uwsgi_cache_methods
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.methods
   - name: uwsgi_cache_lock
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.lock
   - name: uwsgi_cache_lock_timeout
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.lockTimeout
   - name: uwsgi_cache_lock_age
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    field: Policy.spec.cache
+    note: the lock lasts as long as the request holding it
   - name: uwsgi_cache_revalidate
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.revalidate
   - name: uwsgi_cache_background_update
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.backgroundUpdate
   - name: uwsgi_temp_path
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2679,7 +2766,8 @@ directives:
   - name: uwsgi_next_upstream_tries
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.retry.tries
   - name: uwsgi_next_upstream_timeout
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2703,11 +2791,13 @@ directives:
   - name: uwsgi_hide_header
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.hideHeaders
   - name: uwsgi_ignore_headers
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.cache.ignore
   - name: uwsgi_ssl_session_reuse
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]

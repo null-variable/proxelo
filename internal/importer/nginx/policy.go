@@ -46,7 +46,7 @@ func (c *converter) realIPPolicy(r *model.RealIPPolicy) string {
 // inherited ones (HeaderOps.Replace).
 func (c *converter) scopePolicies(s, parent scope) []string {
 	var out []string
-	if s.set["add_header"] || s.set["proxy_set_header"] || s.set["proxy_hide_header"] {
+	if s.set["add_header"] || s.set["proxy_set_header"] {
 		h := &model.HeadersPolicy{}
 		if s.set["add_header"] {
 			always := false
@@ -73,9 +73,6 @@ func (c *converter) scopePolicies(s, parent scope) []string {
 			}
 			h.Request.Replace = len(parent.setHeader) > 0
 		}
-		if s.set["proxy_hide_header"] {
-			h.Response.Remove = slices.Clone(s.hideHeader)
-		}
 		out = append(out, c.policy("headers", model.PolicySpec{Type: model.PolicyHeaders, Headers: h}))
 	}
 	if s.set["access"] && len(s.rules) > 0 {
@@ -96,9 +93,6 @@ func (c *converter) scopePolicies(s, parent scope) []string {
 			z.Status, z.DryRun = s.connStatus, s.connDry
 			out = append(out, c.policy("conn-"+l.zone, model.PolicySpec{Type: model.PolicyConnLimit, ConnLimit: &z}))
 		}
-	}
-	if id, ok := c.cachePolicy(s, parent); ok {
-		out = append(out, id)
 	}
 	if s.basicRealm != "" && len(s.basicUsers) > 0 && (s.basicRealm != parent.basicRealm || !slices.Equal(s.basicUsers, parent.basicUsers)) {
 		out = append(out, c.policy("basic-auth", model.PolicySpec{Type: model.PolicyBasicAuth, BasicAuth: &model.BasicAuthPolicy{Realm: s.basicRealm, Users: s.basicUsers}}))
@@ -267,24 +261,26 @@ func (c *converter) cachePath(d *Directive) {
 }
 
 // cacheDirective reads proxy_cache and the proxy_cache_* settings into s.
-func (c *converter) cacheDirective(d *Directive, s *scope) {
+// cacheDirective reads a *_cache directive of an upstream module, rest
+// being its name without the module prefix.
+func (c *converter) cacheDirective(d *Directive, u *upstreamSettings, rest string) {
 	a := d.Args
-	k := &s.cache
+	k := &u.cache
 	note := ""
-	switch d.Name {
-	case "proxy_cache":
+	switch rest {
+	case "cache":
 		switch {
 		case firstArg(a) == "off":
-			s.cacheZone = ""
+			u.cacheZone = ""
 		case c.cacheZones[firstArg(a)] == nil:
 			c.note(d, Unsupported, "zone "+firstArg(a)+" not defined, or named by a variable")
 			return
 		default:
-			s.cacheZone = firstArg(a)
+			u.cacheZone = firstArg(a)
 		}
-	case "proxy_cache_key":
+	case "cache_key":
 		k.Key = firstArg(a)
-	case "proxy_cache_valid":
+	case "cache_valid":
 		v := model.CacheValid{}
 		for i, x := range a {
 			if i == len(a)-1 {
@@ -294,7 +290,7 @@ func (c *converter) cacheDirective(d *Directive, s *scope) {
 			}
 		}
 		k.Valid = append(k.Valid, v)
-	case "proxy_cache_methods":
+	case "cache_methods":
 		k.Methods = nil
 		for _, m := range a {
 			k.Methods = append(k.Methods, strings.ToUpper(m))
@@ -305,25 +301,25 @@ func (c *converter) cacheDirective(d *Directive, s *scope) {
 		if !slices.Contains(k.Methods, "GET") {
 			k.Methods = append(k.Methods, "GET")
 		}
-	case "proxy_cache_min_uses":
+	case "cache_min_uses":
 		k.MinUses = atou(firstArg(a))
-	case "proxy_cache_bypass", "proxy_no_cache":
+	case "cache_bypass", "no_cache":
 		expr := varsExpr(a)
 		if expr == "" {
 			c.note(d, Unsupported, "only $arg_ and $http_ variables become conditions")
 			return
 		}
-		if d.Name == "proxy_cache_bypass" {
+		if rest == "cache_bypass" {
 			k.Bypass = expr
 		} else {
 			k.NoStore = expr
 		}
 		note = "becomes a CEL condition: set when the variables are non-empty"
-	case "proxy_cache_lock":
+	case "cache_lock":
 		k.Lock = firstArg(a) == "on"
-	case "proxy_cache_lock_timeout":
+	case "cache_lock_timeout":
 		k.LockTimeout = duration(firstArg(a))
-	case "proxy_cache_use_stale":
+	case "cache_use_stale":
 		k.UseStale = nil
 		for _, x := range a {
 			switch {
@@ -339,13 +335,13 @@ func (c *converter) cacheDirective(d *Directive, s *scope) {
 				note = x + " not supported"
 			}
 		}
-	case "proxy_cache_background_update":
+	case "cache_background_update":
 		k.BackgroundUpdate = firstArg(a) == "on"
-	case "proxy_cache_revalidate":
+	case "cache_revalidate":
 		k.Revalidate = firstArg(a) == "on"
-	case "proxy_cache_convert_head":
+	case "cache_convert_head":
 		k.KeepHead = firstArg(a) == "off"
-	case "proxy_ignore_headers":
+	case "ignore_headers":
 		k.Ignore = nil
 		for _, x := range a {
 			if slices.ContainsFunc(model.CacheIgnore, func(v string) bool { return strings.EqualFold(v, x) }) {
@@ -358,27 +354,36 @@ func (c *converter) cacheDirective(d *Directive, s *scope) {
 	c.noteOr(d, note)
 }
 
-// cachePolicy is the cache policy of s when it differs from its parent's.
-func (c *converter) cachePolicy(s, parent scope) (string, bool) {
-	if s.cacheZone == "" {
-		if parent.cacheZone == "" {
-			return "", false
-		}
+// cachePolicy is the cache policy of a route passing to upstream module m
+// with settings s: "" for none, or one turning off a cache it inherits.
+// nginx keeps each module's cache apart, so it is decided where the module
+// is known; sc.cacheIn records it for nested locations.
+func (c *converter) cachePolicy(s *scope, m upstreamModule) string {
+	id := c.moduleCache(s.up[m])
+	if id == "" && s.cacheIn != "" {
 		off := false
-		return c.policy("cache-off", model.PolicySpec{Type: model.PolicyCache, Cache: &model.CachePolicy{Enabled: &off}}), true
+		id = c.policy("cache-off", model.PolicySpec{Type: model.PolicyCache, Cache: &model.CachePolicy{Enabled: &off}})
 	}
-	p := cloneCache(*c.cacheZones[s.cacheZone])
-	k := s.cache
+	if id == s.cacheIn {
+		return ""
+	}
+	s.cacheIn = id
+	return id
+}
+
+func (c *converter) moduleCache(u upstreamSettings) string {
+	if u.cacheZone == "" {
+		return ""
+	}
+	p := cloneCache(*c.cacheZones[u.cacheZone])
+	k := u.cache
 	p.Key, p.Valid, p.Methods, p.MinUses, p.Bypass, p.NoStore = k.Key, k.Valid, k.Methods, k.MinUses, k.Bypass, k.NoStore
 	p.Lock, p.LockTimeout, p.UseStale, p.BackgroundUpdate = k.Lock, k.LockTimeout, k.UseStale, k.BackgroundUpdate
 	p.Revalidate, p.KeepHead, p.Ignore, p.Slice = k.Revalidate, k.KeepHead, k.Ignore, k.Slice
 	if p.BackgroundUpdate && !slices.Contains(p.UseStale, "updating") {
 		p.BackgroundUpdate = false
 	}
-	if s.cacheZone == parent.cacheZone && fmt.Sprintf("%+v", s.cache) == fmt.Sprintf("%+v", parent.cache) {
-		return "", false
-	}
-	return c.policy("cache-"+s.cacheZone, model.PolicySpec{Type: model.PolicyCache, Cache: &p}), true
+	return c.policy("cache-"+u.cacheZone, model.PolicySpec{Type: model.PolicyCache, Cache: &p})
 }
 
 // varsExpr turns proxy_cache_bypass variables into a CEL condition that

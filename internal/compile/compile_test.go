@@ -1297,7 +1297,9 @@ func TestCompileProxyBuffering(t *testing.T) {
 	}
 
 	for path, a := range map[string]model.Action{
-		"spec.action.gateway.buffering":         {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{ForceRanges: true}}}},
+		"spec.action.gateway.catchStderr":       {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayUwsgi, ProxyAction: model.ProxyAction{Upstream: "u"}, CatchStderr: []string{"x"}}},
+		"spec.action.gateway.catchStderr[0]":    {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u"}, CatchStderr: []string{""}}},
+		"spec.action.memcached.hideHeaders":     {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", HideHeaders: []string{"x"}}}},
 		"spec.action.grpc.buffering":            {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}},
 		"spec.action.memcached.buffering":       {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}}},
 		"spec.action.proxy.nextUpstreamTimeout": {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", NextUpstreamTimeout: "soon"}},
@@ -1308,9 +1310,10 @@ func TestCompileProxyBuffering(t *testing.T) {
 			t.Errorf("%s: %v", path, es)
 		}
 	}
-	// Gateways take ignoreClientAbort.
+	// Gateways take all of buffering.
 	g := &model.Route{Meta: meta("rt_g", "g"), Spec: model.RouteSpec{Match: model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}},
-		Action: model.Action{Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}}}}}
+		Action: model.Action{Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u",
+			Buffering: &model.ProxyBuffering{IgnoreClientAbort: true, Response: &off, Request: &off, ForceRanges: true}}}}}}
 	if es := model.Validate(g); es != nil {
 		t.Errorf("gateway: %v", es)
 	}

@@ -58,6 +58,8 @@ const (
 	listenPort    = 18480
 	upstreamPort  = 18481
 	upstreamPorts = 4
+	// The FastCGI echo, for fastcgi_pass cases.
+	fastcgiPort = 18485
 )
 
 type config struct {
@@ -144,6 +146,11 @@ func run(ctx context.Context, c config) (bool, error) {
 		return false, err
 	}
 	defer up.Close()
+	fcgiLn, err := startFastCGI(fmt.Sprintf("127.0.0.1:%d", fastcgiPort))
+	if err != nil {
+		return false, err
+	}
+	defer fcgiLn.Close()
 
 	var results []CaseResult
 	for _, k := range cases {

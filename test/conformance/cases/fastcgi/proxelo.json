@@ -1,0 +1,210 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_plain",
+          "rt_hide",
+          "rt_unbuf",
+          "rt_cache",
+          "rt_ignore"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_plain",
+      "name": "plain",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/plain/"
+          }
+        },
+        "action": {
+          "type": "gateway",
+          "gateway": {
+            "protocol": "fastcgi",
+            "upstream": "up_php"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_hide",
+      "name": "hide",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/hide/"
+          }
+        },
+        "action": {
+          "type": "gateway",
+          "gateway": {
+            "protocol": "fastcgi",
+            "upstream": "up_php",
+            "hideHeaders": [
+              "X-Powered-By"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_unbuf",
+      "name": "unbuf",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/unbuf/"
+          }
+        },
+        "action": {
+          "type": "gateway",
+          "gateway": {
+            "protocol": "fastcgi",
+            "upstream": "up_php",
+            "buffering": {
+              "response": false,
+              "request": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_cache",
+      "name": "cache",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/cache/"
+          }
+        },
+        "action": {
+          "type": "gateway",
+          "gateway": {
+            "protocol": "fastcgi",
+            "upstream": "up_php"
+          }
+        },
+        "policies": [
+          "pol_xcache",
+          "pol_cache"
+        ]
+      }
+    },
+    {
+      "id": "rt_ignore",
+      "name": "ignore",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/ignore/"
+          }
+        },
+        "action": {
+          "type": "gateway",
+          "gateway": {
+            "protocol": "fastcgi",
+            "upstream": "up_php"
+          }
+        },
+        "policies": [
+          "pol_xcache",
+          "pol_cache_ignore"
+        ]
+      }
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "up_php",
+      "name": "php",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18485"
+          }
+        ]
+      }
+    }
+  ],
+  "policies": [
+    {
+      "id": "pol_xcache",
+      "name": "xcache",
+      "spec": {
+        "type": "headers",
+        "headers": {
+          "response": {
+            "set": {
+              "X-Cache": "$upstream_cache_status"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "pol_cache",
+      "name": "cache",
+      "spec": {
+        "type": "cache",
+        "cache": {
+          "path": "/tmp/fcgi-cache",
+          "key": "$request_uri",
+          "valid": [
+            {
+              "statuses": [
+                "200"
+              ],
+              "time": "1m"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pol_cache_ignore",
+      "name": "cache-ignore",
+      "spec": {
+        "type": "cache",
+        "cache": {
+          "path": "/tmp/fcgi-cache",
+          "key": "$request_uri",
+          "ignore": [
+            "Cache-Control"
+          ]
+        }
+      }
+    }
+  ]
+}

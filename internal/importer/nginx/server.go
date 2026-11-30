@@ -862,17 +862,12 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 		action = c.gatewayPass(scgiPass, model.GatewaySCGI, sc)
 	case grpcPass != nil:
 		if up, ok := c.passUpstream(grpcPass, "grpc://", "grpcs://"); ok {
-			p := c.proxyBase(up, sc)
-			// nginx grpc has no limit_rate, and grpc_bind is not
-			// supported; the proxy_* ones around it do not apply.
-			p.LimitRate, p.Bind = "", ""
+			p := c.proxyBase(up, sc, modGrpc)
 			action = &model.Action{Type: model.ActionGrpc, Grpc: &p}
 		}
 	case memcachedPass != nil:
 		if up, ok := c.passUpstream(memcachedPass, ""); ok {
-			p := c.proxyBase(up, sc)
-			// nginx memcached has neither pass_header nor limit_rate.
-			p.PassHeaders, p.LimitRate = nil, ""
+			p := c.proxyBase(up, sc, modMemcached)
 			action = &model.Action{Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: p, Key: memcachedKey}}
 		}
 	}
@@ -913,6 +908,11 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	}
 	// Policies: what this location sets over its parent.
 	r.Spec.Policies = c.scopePolicies(sc, parentScope)
+	if m, ok := actionModule(r.Spec.Action); ok {
+		if id := c.cachePolicy(&sc, m); id != "" {
+			r.Spec.Policies = append(r.Spec.Policies, id)
+		}
+	}
 	if f := sc.authRequest; f != "" && f != parentScope.authRequest {
 		s.pending = append(s.pending, func() { c.forwardAuth(s, r, f) })
 	}
@@ -985,6 +985,13 @@ func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.
 		}
 	}
 	r.Spec.Policies = c.scopePolicies(sc, parent)
+	if action != nil {
+		if m, ok := actionModule(*action); ok {
+			if id := c.cachePolicy(&sc, m); id != "" {
+				r.Spec.Policies = append(r.Spec.Policies, id)
+			}
+		}
+	}
 	// The location's action is known once the location is converted.
 	s.pending = append(s.pending, func() {
 		switch {
@@ -1068,20 +1075,30 @@ func (c *converter) upstreamTLS(id string) {
 	}
 }
 
-func (c *converter) proxyBase(up string, sc scope) model.ProxyAction {
+// proxyBase is the upstream settings of module m at sc.
+func (c *converter) proxyBase(up string, sc scope, m upstreamModule) model.ProxyAction {
+	u := sc.up[m]
 	p := model.ProxyAction{
-		Upstream: up, Timeouts: sc.timeouts, InterceptErrors: sc.intercept,
-		PassHeaders: slices.Clone(sc.passHeaders), LimitRate: sc.limitRate, Bind: sc.bind,
-		NextUpstreamTimeout: sc.nextTimeout, SocketKeepalive: sc.socketKeep,
+		Upstream: up, Timeouts: u.timeouts, InterceptErrors: u.intercept,
+		PassHeaders: slices.Clone(u.passHeaders), HideHeaders: slices.Clone(u.hideHeaders),
+		LimitRate: u.limitRate, Bind: u.bind,
+		NextUpstreamTimeout: u.nextTimeout, SocketKeepalive: u.socketKeep,
 	}
-	if len(sc.nextUpstream) > 0 {
+	if len(u.nextUpstream) > 0 || u.nextTries != 0 {
 		on := []string{}
-		for _, x := range sc.nextUpstream {
+		next := u.nextUpstream
+		if next == nil {
+			next = []string{"error", "timeout"}
+		}
+		for _, x := range next {
 			if x != "off" && x != "invalid_header" {
 				on = append(on, x)
 			}
 		}
-		p.Retry = &model.Retry{On: on, Tries: sc.nextTries}
+		p.Retry = &model.Retry{On: on, Tries: u.nextTries}
+	}
+	if b := u.buffering; b != (model.ProxyBuffering{}) {
+		p.Buffering = &b
 	}
 	return p
 }
@@ -1124,7 +1141,7 @@ func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Act
 			c.note(d, Unsupported, "a URI part in a regex location is not allowed")
 		}
 	}
-	p := c.proxyBase(up, sc)
+	p := c.proxyBase(up, sc, modProxy)
 	p.Redirects = redirects
 	if cs := sc.cookies; len(cs.Domains) > 0 || len(cs.Paths) > 0 || len(cs.Flags) > 0 {
 		p.Cookies = &cs
@@ -1132,10 +1149,22 @@ func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Act
 	if rq := sc.request; rq != (model.UpstreamRequest{}) {
 		p.Request = &rq
 	}
-	if b := sc.buffering; b != (model.ProxyBuffering{}) {
-		p.Buffering = &b
-	}
 	return &model.Action{Type: model.ActionProxy, Proxy: &p}
+}
+
+// actionModule is the upstream module whose cache applies to action a.
+func actionModule(a model.Action) (upstreamModule, bool) {
+	switch {
+	case a.Type == model.ActionProxy:
+		return modProxy, true
+	case a.Type == model.ActionGateway && a.Gateway != nil:
+		return gatewayModules[a.Gateway.Protocol], true
+	}
+	return 0, false
+}
+
+var gatewayModules = map[model.GatewayProtocol]upstreamModule{
+	model.GatewayFastCGI: modFastCGI, model.GatewayUwsgi: modUwsgi, model.GatewaySCGI: modSCGI,
 }
 
 func (c *converter) gatewayPass(d *Directive, proto model.GatewayProtocol, sc scope) *model.Action {
@@ -1143,12 +1172,10 @@ func (c *converter) gatewayPass(d *Directive, proto model.GatewayProtocol, sc sc
 	if !ok {
 		return nil
 	}
-	g := &model.GatewayAction{Protocol: proto, ProxyAction: c.proxyBase(up, sc), DocumentRoot: sc.root}
-	if sc.buffering.IgnoreClientAbort {
-		g.Buffering = &model.ProxyBuffering{IgnoreClientAbort: true}
-	}
+	g := &model.GatewayAction{Protocol: proto, ProxyAction: c.proxyBase(up, sc, gatewayModules[proto]), DocumentRoot: sc.root}
 	if proto == model.GatewayFastCGI {
 		g.Index, g.SplitPathInfo = sc.gatewayIndex, sc.splitPath
+		g.CatchStderr = slices.Clone(sc.up[modFastCGI].catchStderr)
 	}
 	// The standard params are included by default; listed params that
 	// repeat a standard value are dropped so overrides stand out.
