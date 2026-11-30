@@ -133,6 +133,12 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 		es.add("spec.http3", "requires tls")
 	}
 	s.RequestHead.validate(es, "spec.requestHead")
+	if _, err := ParseSoKeepalive(s.SoKeepalive); err != "" {
+		es.add("spec.soKeepalive", "%s", err)
+	}
+	if s.DualStack && !isIPv6Host(s.Address) {
+		es.add("spec.dualStack", "only for an IPv6 address")
+	}
 }
 
 func (s *StreamSpec) validate(es *FieldErrors) {
@@ -142,14 +148,29 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	switch s.Protocol {
 	case "", StreamTCP:
 	case StreamUDP:
-		if s.TLS != nil || s.SSLPreread || s.ProxyProtocol {
-			es.add("spec.protocol", "tls, sslPreread and proxyProtocol need tcp")
+		if s.TLS != nil || s.SSLPreread || s.ProxyProtocol || s.AcceptProxyProtocol {
+			es.add("spec.protocol", "tls, sslPreread, proxyProtocol and acceptProxyProtocol need tcp")
 		}
 	default:
 		es.add("spec.protocol", "must be tcp or udp")
 	}
 	if s.Protocol != StreamUDP && s.Responses != nil {
 		es.add("spec.responses", "only for udp")
+	}
+	checkDuration(es, "spec.proxyProtocolTimeout", s.ProxyProtocolTimeout)
+	if len(s.RealIPFrom) > 0 && !s.AcceptProxyProtocol {
+		es.add("spec.realIpFrom", "needs acceptProxyProtocol")
+	}
+	for i, f := range s.RealIPFrom {
+		if !validCIDR(f) {
+			es.add(fmt.Sprintf("spec.realIpFrom[%d]", i), "must be a CIDR or an address")
+		}
+	}
+	if _, err := ParseSoKeepalive(s.SoKeepalive); err != "" {
+		es.add("spec.soKeepalive", "%s", err)
+	}
+	if s.DualStack && !isIPv6Host(s.Address) {
+		es.add("spec.dualStack", "only for an IPv6 address")
 	}
 	if t := s.TLS; t != nil {
 		if t.DefaultCertificate == "" {
@@ -508,8 +529,8 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 				es.add(fmt.Sprintf("spec.realIp.from[%d]", i), "must be a CIDR or an address")
 			}
 		}
-		if r.Header != "" && !headerNameRE.MatchString(r.Header) {
-			es.add("spec.realIp.header", "must be a header name")
+		if r.Header != "" && r.Header != RealIPProxyProtocol && !headerNameRE.MatchString(r.Header) {
+			es.add("spec.realIp.header", "must be a header name or %q", RealIPProxyProtocol)
 		}
 	case PolicyCompression:
 		s.Compression.validate(es)
@@ -1768,6 +1789,67 @@ func ParseStatusRange(s string) (from, to uint32, ok bool) {
 }
 
 // checkHostPort returns a message if addr is not host:port with a numeric port.
+// RealIPProxyProtocol is the realIp header that takes the PROXY protocol
+// source (nginx real_ip_header proxy_protocol).
+const RealIPProxyProtocol = "proxy_protocol"
+
+// SoKeepalive is a parsed soKeepalive: On false turns keepalive off; zero
+// durations and count keep the system's.
+type SoKeepalive struct {
+	On             bool
+	Idle, Interval time.Duration
+	Count          uint32
+}
+
+// ParseSoKeepalive reads nginx's so_keepalive value. Empty is nil.
+func ParseSoKeepalive(v string) (*SoKeepalive, string) {
+	switch v {
+	case "":
+		return nil, ""
+	case "on":
+		return &SoKeepalive{On: true}, ""
+	case "off":
+		return &SoKeepalive{}, ""
+	}
+	parts := strings.Split(v, ":")
+	if len(parts) != 3 {
+		return nil, `must be "on", "off" or "[idle]:[interval]:[count]"`
+	}
+	k := &SoKeepalive{On: true}
+	for i, p := range parts[:2] {
+		if p == "" {
+			continue
+		}
+		d, err := time.ParseDuration(p)
+		if err != nil || d < time.Second || d%time.Second != 0 {
+			return nil, "idle and interval must be whole seconds such as \"30m\""
+		}
+		if i == 0 {
+			k.Idle = d
+		} else {
+			k.Interval = d
+		}
+	}
+	if parts[2] != "" {
+		n, err := strconv.ParseUint(parts[2], 10, 32)
+		if err != nil || n == 0 {
+			return nil, "count must be a positive number"
+		}
+		k.Count = uint32(n)
+	}
+	return k, ""
+}
+
+// isIPv6Host is whether host:port has an IPv6 host.
+func isIPv6Host(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Is6()
+}
+
 func checkHostPort(addr string) string {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {

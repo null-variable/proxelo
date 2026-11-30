@@ -1314,3 +1314,44 @@ func TestCompileProxyBuffering(t *testing.T) {
 		t.Errorf("gateway: %v", es)
 	}
 }
+
+func TestCompileListenerSocket(t *testing.T) {
+	cfg := validConfig()
+	l := cfg.Listeners[0]
+	l.Spec.ProxyProtocol, l.Spec.SoKeepalive = true, "30m:1m:5"
+	if es := model.Validate(l); es != nil {
+		t.Fatal(es)
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls := snap.GetListeners()[0]
+	k := ls.GetSoKeepalive()
+	if !ls.GetProxyProtocol() || !k.GetOn() || k.GetIdleS() != 1800 || k.GetIntervalS() != 60 || k.GetCount() != 5 {
+		t.Errorf("listener = %v", ls)
+	}
+	l.Spec.SoKeepalive = "off"
+	snap, _ = Compile(cfg, 2)
+	if k := snap.GetListeners()[0].GetSoKeepalive(); k == nil || k.GetOn() {
+		t.Errorf("off = %v", k)
+	}
+
+	for v, ok := range map[string]bool{"on": true, "::": true, "1s::": true, "::3": true, "1": false, "1ms::": false, "a:b:c": false, "::0": false} {
+		if _, err := model.ParseSoKeepalive(v); (err == "") != ok {
+			t.Errorf("ParseSoKeepalive(%q) = %q", v, err)
+		}
+	}
+	bad := map[string]model.Resource{
+		"spec.dualStack":   &model.Listener{Meta: meta("lst_x", "x"), Spec: model.ListenerSpec{Address: "0.0.0.0:80", DualStack: true}},
+		"spec.soKeepalive": &model.Listener{Meta: meta("lst_x", "x"), Spec: model.ListenerSpec{Address: "[::]:80", SoKeepalive: "maybe"}},
+		"spec.realIpFrom":  &model.Stream{Meta: meta("str_x", "x"), Spec: model.StreamSpec{Address: "0.0.0.0:9", RealIPFrom: []string{"10.0.0.1"}}},
+		"spec.protocol":    &model.Stream{Meta: meta("str_x", "x"), Spec: model.StreamSpec{Address: "0.0.0.0:9", Protocol: model.StreamUDP, AcceptProxyProtocol: true}},
+	}
+	for path, o := range bad {
+		es := model.Validate(o)
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
+			t.Errorf("%s: %v", path, es)
+		}
+	}
+}

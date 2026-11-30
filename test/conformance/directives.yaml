@@ -326,7 +326,7 @@ directives:
     contexts: [server]
     status: partial
     field: Listener.spec.address
-    note: address, reuseport, backlog, ssl, http2 and quic (Listener.spec.http3); no default_server flag (Listener.spec.defaultSite instead), no ipv6only, so_keepalive, fastopen, deferred, bind
+    note: address, reuseport, backlog, ssl, http2, quic (Listener.spec.http3), proxy_protocol, so_keepalive and ipv6only (Listener.spec.dualStack); no default_server flag (Listener.spec.defaultSite instead), no fastopen, deferred, bind, rcvbuf, sndbuf
   - name: server_name
     module: ngx_http_core_module
     contexts: [server]
@@ -1741,9 +1741,8 @@ directives:
   - name: real_ip_header
     module: ngx_http_realip_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Policy.spec.realIp.header
-    note: a header name; no proxy_protocol
   - name: real_ip_recursive
     module: ngx_http_realip_module
     contexts: [http, server, location]
@@ -3061,8 +3060,8 @@ directives:
     module: ngx_stream_core_module
     contexts: [stream server]
     status: partial
-    field: Stream.spec.address, protocol, reusePort, backlog
-    note: no proxy_protocol receive, no so_keepalive
+    field: Stream.spec.address, protocol, reusePort, backlog, acceptProxyProtocol, soKeepalive, dualStack
+    note: no fastopen, deferred, bind, rcvbuf, sndbuf
   - name: server_name
     module: ngx_stream_core_module
     contexts: [stream server]
@@ -3083,7 +3082,8 @@ directives:
   - name: proxy_protocol_timeout
     module: ngx_stream_core_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.proxyProtocolTimeout
   - name: tcp_nodelay
     module: ngx_stream_core_module
     contexts: [stream, stream server]
@@ -3335,7 +3335,9 @@ directives:
   - name: set_real_ip_from
     module: ngx_stream_realip_module
     contexts: [stream, stream server]
-    status: missing
+    status: partial
+    field: Stream.spec.realIpFrom
+    note: addresses and CIDRs; no unix
   - name: return
     module: ngx_stream_return_module
     contexts: [stream server]

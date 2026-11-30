@@ -187,6 +187,9 @@ type Req struct {
 	Target  string            `yaml:"target"`
 	Headers map[string]string `yaml:"headers,omitempty"`
 	Body    string            `yaml:"body,omitempty"`
+	// Sent before the request on its connection, such as a PROXY protocol
+	// line; "\r\n" in it is a line end.
+	Preface string `yaml:"preface,omitempty"`
 }
 
 func (r Req) String() string {
@@ -518,17 +521,38 @@ func waitListening(ctx context.Context, port int) error {
 }
 
 func sendAll(ctx context.Context, reqs []Req, up *echo) []Response {
-	client := &http.Client{
+	out := make([]Response, len(reqs))
+	for i, r := range reqs {
+		out[i] = send(ctx, newClient(r.Preface), r, up)
+	}
+	return out
+}
+
+// newClient makes a client of one connection per request that writes
+// preface on each connection first.
+func newClient(preface string) *http.Client {
+	t := &http.Transport{DisableKeepAlives: true, DisableCompression: true}
+	if preface != "" {
+		pre := strings.ReplaceAll(preface, `\r\n`, "\r\n")
+		var d net.Dialer
+		t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+			c, err := d.DialContext(ctx, network, addr)
+			if err != nil {
+				return nil, err
+			}
+			if _, err := io.WriteString(c, pre); err != nil {
+				c.Close()
+				return nil, err
+			}
+			return c, nil
+		}
+	}
+	return &http.Client{
 		Timeout: 10 * time.Second,
 		// Redirects are compared, not followed.
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		Transport:     &http.Transport{DisableKeepAlives: true, DisableCompression: true},
+		Transport:     t,
 	}
-	out := make([]Response, len(reqs))
-	for i, r := range reqs {
-		out[i] = send(ctx, client, r, up)
-	}
-	return out
 }
 
 func send(ctx context.Context, client *http.Client, r Req, up *echo) Response {

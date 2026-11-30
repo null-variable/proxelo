@@ -107,6 +107,16 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		case "proxy_protocol":
 			sp.ProxyProtocol = firstArg(a) == "on"
 			c.note(e, Converted, "")
+		case "proxy_protocol_timeout":
+			sp.ProxyProtocolTimeout = duration(firstArg(a))
+			c.note(e, Converted, "")
+		case "set_real_ip_from":
+			if strings.HasPrefix(firstArg(a), "unix:") {
+				c.note(e, Unsupported, "unix sockets are not supported")
+				continue
+			}
+			sp.RealIPFrom = append(sp.RealIPFrom, firstArg(a))
+			c.note(e, Converted, "")
 		case "proxy_timeout":
 			sp.Timeout = duration(firstArg(a))
 			c.note(e, Converted, "")
@@ -171,6 +181,12 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		s := &model.Stream{Meta: meta(model.StreamKind, c.name("streams", label)), Spec: sp}
 		s.Spec.Address = l.addr
 		s.Spec.ReusePort, s.Spec.Backlog = l.reusePort, l.backlog
+		s.Spec.AcceptProxyProtocol = l.proxyProtocol && !l.udp
+		s.Spec.SoKeepalive = l.soKeepalive
+		s.Spec.DualStack = l.dualStack && strings.HasPrefix(l.addr, "[")
+		if !s.Spec.AcceptProxyProtocol {
+			s.Spec.RealIPFrom = nil
+		}
 		if l.udp {
 			s.Spec.Protocol = model.StreamUDP
 		} else if s.Spec.Responses != nil {

@@ -1560,6 +1560,10 @@
           "description": "Site ID served when no hostname matches (nginx default_server).",
           "x-ref": "sites"
         },
+        "dualStack": {
+          "type": "boolean",
+          "description": "An IPv6 wildcard address also accepts IPv4 (nginx listen ipv6only=off)."
+        },
         "http2": {
           "type": "boolean",
           "description": "Offer HTTP/2 through ALPN; requires TLS."
@@ -1568,6 +1572,10 @@
           "type": "boolean",
           "description": "HTTP3 also serves HTTP/3 over QUIC on the same UDP address (TLS 1.3, the same certificates) and advertises it with Alt-Svc."
         },
+        "proxyProtocol": {
+          "type": "boolean",
+          "description": "Connections start with a PROXY protocol v1 or v2 header, read before TLS (nginx listen proxy_protocol); a connection without one is closed. It sets $proxy_protocol_addr and the others, and a realIp policy with header \"proxy_protocol\" takes its source as the client."
+        },
         "requestHead": {
           "$ref": "#/$defs/RequestHead",
           "description": "How request heads are read. Nil: nginx's defaults.",
@@ -1575,6 +1583,10 @@
         },
         "reusePort": {
           "type": "boolean"
+        },
+        "soKeepalive": {
+          "type": "string",
+          "description": "TCP keepalive on accepted connections: \"on\", \"off\", or \"[idle]:[interval]:[count]\" such as \"30m::10\" (nginx listen so_keepalive). Empty: the system default."
         },
         "tls": {
           "$ref": "#/$defs/ListenerTLS",
@@ -1590,7 +1602,10 @@
         "tls",
         "http2",
         "http3",
-        "requestHead"
+        "requestHead",
+        "proxyProtocol",
+        "soKeepalive",
+        "dualStack"
       ],
       "required": [
         "address"
@@ -2354,7 +2369,7 @@
         },
         "header": {
           "type": "string",
-          "description": "Default \"X-Real-IP\"; \"X-Forwarded-For\" is read from the right."
+          "description": "Default \"X-Real-IP\"; \"X-Forwarded-For\" is read from the right; \"proxy_protocol\" takes the PROXY protocol source of a listener with proxyProtocol."
         },
         "recursive": {
           "type": "boolean",
@@ -2981,6 +2996,10 @@
     "StreamSpec": {
       "type": "object",
       "properties": {
+        "acceptProxyProtocol": {
+          "type": "boolean",
+          "description": "Sessions start with a PROXY protocol v1 or v2 header (nginx listen proxy_protocol); without a valid one the session ends with $status 400. TCP only."
+        },
         "address": {
           "type": "string",
           "description": "host:port. A TCP stream must not share it with a listener."
@@ -2992,6 +3011,10 @@
         "connectTimeout": {
           "type": "string",
           "description": "nginx proxy_connect_timeout. Empty: \"60s\"."
+        },
+        "dualStack": {
+          "type": "boolean",
+          "description": "As ListenerSpec.dualStack."
         },
         "nextUpstreamTimeout": {
           "type": "string",
@@ -3021,6 +3044,17 @@
           "type": "boolean",
           "description": "Send a PROXY protocol v1 header to the upstream (nginx proxy_protocol on). TCP only."
         },
+        "proxyProtocolTimeout": {
+          "type": "string",
+          "description": "Time to read that header. Empty: \"30s\" (nginx proxy_protocol_timeout)."
+        },
+        "realIpFrom": {
+          "type": "array",
+          "description": "Trusted proxies, as CIDRs or addresses, whose PROXY protocol source replaces the client address (nginx stream set_real_ip_from). Needs acceptProxyProtocol.",
+          "items": {
+            "type": "string"
+          }
+        },
         "responses": {
           "type": "integer",
           "description": "UDP: responses expected per datagram; the session ends after them (nginx proxy_responses). Nil: until the timeout.",
@@ -3036,6 +3070,10 @@
           "items": {
             "$ref": "#/$defs/StreamRoute"
           }
+        },
+        "soKeepalive": {
+          "type": "string",
+          "description": "As ListenerSpec.soKeepalive."
         },
         "socketKeepalive": {
           "type": "boolean",
@@ -3070,6 +3108,11 @@
         "routes",
         "policies",
         "proxyProtocol",
+        "acceptProxyProtocol",
+        "proxyProtocolTimeout",
+        "realIpFrom",
+        "soKeepalive",
+        "dualStack",
         "connectTimeout",
         "timeout",
         "responses",

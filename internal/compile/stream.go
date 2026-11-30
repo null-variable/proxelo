@@ -31,6 +31,8 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 			ConnectTimeoutMs: millis(sp.ConnectTimeout), TimeoutMs: millis(sp.Timeout),
 			NoNextUpstream: sp.NoNextUpstream, Tries: sp.Tries,
 			NextUpstreamTimeoutMs: millis(sp.NextUpstreamTimeout), SocketKeepalive: sp.SocketKeepalive,
+			AcceptProxyProtocol: sp.AcceptProxyProtocol, ProxyProtocolTimeoutMs: millis(sp.ProxyProtocolTimeout),
+			RealIpFrom: sp.RealIPFrom, SoKeepalive: soKeepalive(sp.SoKeepalive), DualStack: sp.DualStack,
 		}
 		if sp.Responses != nil {
 			out.Responses = proto.Uint32(*sp.Responses)
@@ -100,4 +102,13 @@ func accessRules(ip *model.IPAccessPolicy) []*snapshotv1.AccessRule {
 		out = append(out, &snapshotv1.AccessRule{Allow: r.Action == "allow", Cidr: cidr})
 	}
 	return out
+}
+
+// soKeepalive compiles a validated soKeepalive.
+func soKeepalive(v string) *snapshotv1.SoKeepalive {
+	k, _ := model.ParseSoKeepalive(v)
+	if k == nil {
+		return nil
+	}
+	return &snapshotv1.SoKeepalive{On: k.On, IdleS: uint32(k.Idle.Seconds()), IntervalS: uint32(k.Interval.Seconds()), Count: k.Count}
 }

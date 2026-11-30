@@ -23,6 +23,9 @@ type listen struct {
 	reusePort     bool
 	backlog       uint32
 	udp           bool
+	proxyProtocol bool
+	soKeepalive   string
+	dualStack     bool
 }
 
 func parseListen(a []string) (listen, string) {
@@ -66,12 +69,45 @@ func parseListen(a []string) (listen, string) {
 		case "quic":
 			l.quic, l.ssl = true, true
 		case "proxy_protocol":
-			notes = append(notes, k+" is not supported")
+			l.proxyProtocol = true
+		case "so_keepalive":
+			if ka, ok := soKeepalive(v); ok {
+				l.soKeepalive = ka
+			} else {
+				notes = append(notes, "so_keepalive="+v+" is not valid")
+			}
+		case "ipv6only":
+			l.dualStack = v == "off"
+		case "deferred", "fastopen", "bind", "accept_filter", "rcvbuf", "sndbuf", "setfib":
+			notes = append(notes, k+" ignored: the proxy uses the system default")
 		default:
 			notes = append(notes, k+" ignored")
 		}
 	}
 	return l, strings.Join(notes, "; ")
+}
+
+// soKeepalive converts nginx so_keepalive's value: on, off, or
+// [keepidle]:[keepintvl]:[keepcnt] with nginx times.
+func soKeepalive(v string) (string, bool) {
+	switch v {
+	case "on", "off":
+		return v, true
+	}
+	parts := strings.Split(v, ":")
+	if len(parts) != 3 {
+		return "", false
+	}
+	for i := range 2 {
+		if parts[i] != "" {
+			parts[i] = duration(parts[i])
+		}
+	}
+	out := strings.Join(parts, ":")
+	if _, err := model.ParseSoKeepalive(out); err != "" {
+		return "", false
+	}
+	return out, true
 }
 
 // listener returns the listener for an address, creating it. nginx sets
@@ -89,6 +125,9 @@ func (c *converter) listener(l listen) *model.Listener {
 	x.Spec.Address = l.addr
 	x.Spec.ReusePort = l.reusePort
 	x.Spec.Backlog = l.backlog
+	x.Spec.ProxyProtocol = l.proxyProtocol
+	x.Spec.SoKeepalive = l.soKeepalive
+	x.Spec.DualStack = l.dualStack && strings.HasPrefix(l.addr, "[")
 	if l.ssl {
 		x.Spec.TLS = &model.ListenerTLS{}
 		x.Spec.HTTP2 = l.http2

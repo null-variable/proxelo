@@ -764,3 +764,66 @@ stream {
 		t.Errorf("stream = %+v", s)
 	}
 }
+
+func TestListenProxyProtocolKeepalive(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    server {
+        listen 80 proxy_protocol so_keepalive=30m::10 deferred;
+        listen [::]:8080 ipv6only=off so_keepalive=off;
+        set_real_ip_from 10.0.0.0/8;
+        real_ip_header proxy_protocol;
+        location / { return 200 "$proxy_protocol_addr"; }
+    }
+}
+stream {
+    upstream db { server 10.0.0.2:5432; }
+    server {
+        listen 5432 proxy_protocol so_keepalive=on;
+        proxy_protocol_timeout 5s;
+        set_real_ip_from 192.0.2.0/24;
+        proxy_pass db;
+    }
+}`})
+	byAddr := map[string]model.ListenerSpec{}
+	for _, l := range cfg.Listeners {
+		byAddr[l.Spec.Address] = l.Spec
+		if es := model.Validate(l); es != nil {
+			t.Errorf("%s: %v", l.Spec.Address, es)
+		}
+	}
+	if l := byAddr["0.0.0.0:80"]; !l.ProxyProtocol || l.SoKeepalive != "30m::10" || l.DualStack {
+		t.Errorf(":80 = %+v", l)
+	}
+	if l := byAddr["[::]:8080"]; l.ProxyProtocol || l.SoKeepalive != "off" || !l.DualStack {
+		t.Errorf("[::]:8080 = %+v", l)
+	}
+	var realIP *model.RealIPPolicy
+	for _, p := range cfg.Policies {
+		if p.Spec.RealIP != nil {
+			realIP = p.Spec.RealIP
+			if es := model.Validate(p); es != nil {
+				t.Errorf("policy: %v", es)
+			}
+		}
+	}
+	if realIP == nil || realIP.Header != "proxy_protocol" {
+		t.Errorf("realIp = %+v", realIP)
+	}
+	s := cfg.Streams[0]
+	if es := model.Validate(s); es != nil {
+		t.Errorf("stream: %v", es)
+	}
+	if sp := s.Spec; !sp.AcceptProxyProtocol || sp.ProxyProtocolTimeout != "5s" || sp.SoKeepalive != "on" ||
+		len(sp.RealIPFrom) != 1 || sp.RealIPFrom[0] != "192.0.2.0/24" {
+		t.Errorf("stream = %+v", sp)
+	}
+	for _, e := range rep.Entries {
+		if e.Directive == "listen" && e.Line == 4 && !strings.Contains(e.Note, "deferred ignored") {
+			t.Errorf("listen :80 note = %q", e.Note)
+		}
+		if (e.Directive == "set_real_ip_from" || e.Directive == "proxy_protocol_timeout") && e.Class != Converted {
+			t.Errorf("%s:%d %s", e.Directive, e.Line, e.Class)
+		}
+	}
+}

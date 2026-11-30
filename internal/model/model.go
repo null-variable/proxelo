@@ -99,6 +99,18 @@ type ListenerSpec struct {
 	HTTP3 bool `json:"http3,omitempty"`
 	// How request heads are read. Nil: nginx's defaults.
 	RequestHead *RequestHead `json:"requestHead,omitempty"`
+	// Connections start with a PROXY protocol v1 or v2 header, read before
+	// TLS (nginx listen proxy_protocol); a connection without one is closed.
+	// It sets $proxy_protocol_addr and the others, and a realIp policy with
+	// header "proxy_protocol" takes its source as the client.
+	ProxyProtocol bool `json:"proxyProtocol,omitempty"`
+	// TCP keepalive on accepted connections: "on", "off", or
+	// "[idle]:[interval]:[count]" such as "30m::10" (nginx listen
+	// so_keepalive). Empty: the system default.
+	SoKeepalive string `json:"soKeepalive,omitempty"`
+	// An IPv6 wildcard address also accepts IPv4 (nginx listen
+	// ipv6only=off).
+	DualStack bool `json:"dualStack,omitempty"`
 }
 
 // RequestHead is how a listener reads request heads, before a site is
@@ -1300,7 +1312,9 @@ type OIDCPolicy struct {
 type RealIPPolicy struct {
 	// Trusted proxies, as CIDRs or addresses.
 	From []string `json:"from"`
-	// Default "X-Real-IP"; "X-Forwarded-For" is read from the right.
+	// Default "X-Real-IP"; "X-Forwarded-For" is read from the right;
+	// "proxy_protocol" takes the PROXY protocol source of a listener with
+	// proxyProtocol.
 	Header string `json:"header,omitempty"`
 	// Skip trusted addresses from the right of the header.
 	Recursive bool `json:"recursive,omitempty"`
@@ -1638,6 +1652,20 @@ type StreamSpec struct {
 	// Send a PROXY protocol v1 header to the upstream (nginx
 	// proxy_protocol on). TCP only.
 	ProxyProtocol bool `json:"proxyProtocol,omitempty"`
+	// Sessions start with a PROXY protocol v1 or v2 header (nginx listen
+	// proxy_protocol); without a valid one the session ends with $status
+	// 400. TCP only.
+	AcceptProxyProtocol bool `json:"acceptProxyProtocol,omitempty"`
+	// Time to read that header. Empty: "30s" (nginx proxy_protocol_timeout).
+	ProxyProtocolTimeout string `json:"proxyProtocolTimeout,omitempty"`
+	// Trusted proxies, as CIDRs or addresses, whose PROXY protocol source
+	// replaces the client address (nginx stream set_real_ip_from). Needs
+	// acceptProxyProtocol.
+	RealIPFrom []string `json:"realIpFrom,omitempty"`
+	// As ListenerSpec.soKeepalive.
+	SoKeepalive string `json:"soKeepalive,omitempty"`
+	// As ListenerSpec.dualStack.
+	DualStack bool `json:"dualStack,omitempty"`
 	// nginx proxy_connect_timeout. Empty: "60s".
 	ConnectTimeout string `json:"connectTimeout,omitempty"`
 	// Idle time after which the session ends (nginx proxy_timeout). Empty:

@@ -1,0 +1,73 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main",
+        "proxyProtocol": true,
+        "soKeepalive": "30m::10"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_root"
+        ],
+        "policies": [
+          "pol_realip"
+        ]
+      }
+    }
+  ],
+  "policies": [
+    {
+      "id": "pol_realip",
+      "name": "realip",
+      "spec": {
+        "type": "realIp",
+        "realIp": {
+          "from": [
+            "127.0.0.1"
+          ],
+          "header": "proxy_protocol"
+        }
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_root",
+      "name": "root",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "$remote_addr:$remote_port $realip_remote_addr pp=$proxy_protocol_addr:$proxy_protocol_port $proxy_protocol_server_addr:$proxy_protocol_server_port\n"
+          }
+        }
+      }
+    }
+  ]
+}
