@@ -711,7 +711,8 @@ directives:
   - name: fastcgi_ignore_client_abort
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.ignoreClientAbort
   - name: fastcgi_bind
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -721,7 +722,8 @@ directives:
   - name: fastcgi_socket_keepalive
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socketKeepalive
   - name: fastcgi_socket_rcvbuf
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -870,7 +872,8 @@ directives:
   - name: fastcgi_next_upstream_timeout
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.nextUpstreamTimeout
   - name: fastcgi_param
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -943,7 +946,8 @@ directives:
   - name: grpc_socket_keepalive
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.grpc.socketKeepalive
   - name: grpc_socket_rcvbuf
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -989,7 +993,8 @@ directives:
   - name: grpc_next_upstream_timeout
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.grpc.nextUpstreamTimeout
   - name: grpc_set_header
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1284,7 +1289,8 @@ directives:
   - name: memcached_socket_keepalive
     module: ngx_http_memcached_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.memcached.socketKeepalive
   - name: memcached_connect_timeout
     module: ngx_http_memcached_module
     contexts: [http, server, location]
@@ -1316,7 +1322,8 @@ directives:
   - name: memcached_next_upstream_timeout
     module: ngx_http_memcached_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.memcached.nextUpstreamTimeout
   - name: memcached_gzip_flag
     module: ngx_http_memcached_module
     contexts: [http, server, location]
@@ -1405,15 +1412,18 @@ directives:
   - name: proxy_buffering
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.buffering.response
   - name: proxy_request_buffering
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.buffering.request
   - name: proxy_ignore_client_abort
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.buffering.ignoreClientAbort
   - name: proxy_bind
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1423,7 +1433,8 @@ directives:
   - name: proxy_socket_keepalive
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.socketKeepalive
   - name: proxy_socket_rcvbuf
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1508,7 +1519,8 @@ directives:
   - name: proxy_force_ranges
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.buffering.forceRanges
   - name: proxy_limit_rate
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1625,7 +1637,8 @@ directives:
   - name: proxy_next_upstream_timeout
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.nextUpstreamTimeout
   - name: proxy_pass_header
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1809,7 +1822,8 @@ directives:
   - name: scgi_ignore_client_abort
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.ignoreClientAbort
   - name: scgi_bind
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -1819,7 +1833,8 @@ directives:
   - name: scgi_socket_keepalive
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socketKeepalive
   - name: scgi_socket_rcvbuf
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -1962,7 +1977,8 @@ directives:
   - name: scgi_next_upstream_timeout
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.nextUpstreamTimeout
   - name: scgi_param
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2423,7 +2439,8 @@ directives:
   - name: uwsgi_ignore_client_abort
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.buffering.ignoreClientAbort
   - name: uwsgi_bind
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2433,7 +2450,8 @@ directives:
   - name: uwsgi_socket_keepalive
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socketKeepalive
   - name: uwsgi_socket_rcvbuf
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -2576,7 +2594,8 @@ directives:
   - name: uwsgi_next_upstream_timeout
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.nextUpstreamTimeout
   - name: uwsgi_param
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -3164,7 +3183,8 @@ directives:
   - name: proxy_socket_keepalive
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.socketKeepalive
   - name: proxy_socket_rcvbuf
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3226,7 +3246,8 @@ directives:
   - name: proxy_next_upstream_timeout
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.nextUpstreamTimeout
   - name: proxy_protocol
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]

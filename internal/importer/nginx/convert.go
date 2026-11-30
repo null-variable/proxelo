@@ -235,10 +235,15 @@ type scope struct {
 	intercept bool
 	// *_pass_header, *_limit_rate, *_bind; proxy_method, proxy_set_body,
 	// proxy_pass_request_headers and proxy_pass_request_body.
-	passHeaders  []string
-	limitRate    string
-	bind         string
-	request      model.UpstreamRequest
+	passHeaders []string
+	limitRate   string
+	bind        string
+	request     model.UpstreamRequest
+	// *_buffering, proxy_request_buffering, *_ignore_client_abort,
+	// *_force_ranges, *_next_upstream_timeout and *_socket_keepalive.
+	buffering    model.ProxyBuffering
+	nextTimeout  string
+	socketKeep   bool
 	fastcgi      []model.GatewayParam
 	gatewayIndex string
 	splitPath    string
@@ -725,6 +730,21 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.nextUpstream = slices.Clone(a)
 	case "proxy_next_upstream_tries":
 		s.nextTries = atou(arg(0))
+	case "proxy_next_upstream_timeout", "fastcgi_next_upstream_timeout", "uwsgi_next_upstream_timeout",
+		"scgi_next_upstream_timeout", "grpc_next_upstream_timeout", "memcached_next_upstream_timeout":
+		s.nextTimeout = zeroOff(duration(arg(0)))
+	case "proxy_socket_keepalive", "fastcgi_socket_keepalive", "uwsgi_socket_keepalive", "scgi_socket_keepalive",
+		"grpc_socket_keepalive", "memcached_socket_keepalive":
+		s.socketKeep = arg(0) == "on"
+	case "proxy_buffering":
+		s.buffering.Response = onOff(arg(0))
+	case "proxy_request_buffering":
+		s.buffering.Request = onOff(arg(0))
+	case "proxy_ignore_client_abort", "fastcgi_ignore_client_abort", "uwsgi_ignore_client_abort",
+		"scgi_ignore_client_abort":
+		s.buffering.IgnoreClientAbort = arg(0) == "on"
+	case "proxy_force_ranges":
+		s.buffering.ForceRanges = arg(0) == "on"
 	case "proxy_intercept_errors", "fastcgi_intercept_errors", "uwsgi_intercept_errors", "scgi_intercept_errors",
 		"grpc_intercept_errors":
 		s.intercept = arg(0) == "on"
@@ -902,7 +922,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "merge_slashes":
 		s.head.MergeSlashes = onOff(arg(0))
 	case "sendfile", "tcp_nopush", "tcp_nodelay", "client_body_buffer_size", "types_hash_max_size", "types_hash_bucket_size", "server_names_hash_bucket_size",
-		"server_names_hash_max_size", "proxy_buffering", "proxy_buffer_size", "proxy_buffers", "proxy_busy_buffers_size",
+		"server_names_hash_max_size", "proxy_buffer_size", "proxy_buffers", "proxy_busy_buffers_size",
 		"open_file_cache", "open_file_cache_valid", "open_file_cache_min_uses", "open_file_cache_errors", "reset_timedout_connection",
 		"output_buffers", "postpone_output", "fastcgi_buffers", "fastcgi_buffer_size", "proxy_temp_path", "client_body_temp_path",
 		"fastcgi_temp_path", "uwsgi_temp_path", "scgi_temp_path", "proxy_max_temp_file_size", "aio", "directio",
@@ -1074,6 +1094,14 @@ func atou(s string) uint32 {
 // duration converts an nginx time ("60", "30s", "1m", "500ms", "1h") to a Go
 // duration string. Unreadable values are returned as is for validation to
 // report.
+// zeroOff is nginx's 0 for "no limit": empty.
+func zeroOff(d string) string {
+	if strings.TrimLeft(d, "0") == "s" || strings.TrimLeft(d, "0") == "ms" {
+		return ""
+	}
+	return d
+}
+
 func duration(v string) string {
 	if v == "" {
 		return ""

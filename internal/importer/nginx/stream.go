@@ -123,6 +123,12 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		case "proxy_next_upstream_tries":
 			sp.Tries = atou(firstArg(a))
 			c.note(e, Converted, "")
+		case "proxy_next_upstream_timeout":
+			sp.NextUpstreamTimeout = zeroOff(duration(firstArg(a)))
+			c.note(e, Converted, "")
+		case "proxy_socket_keepalive":
+			sp.SocketKeepalive = firstArg(a) == "on"
+			c.note(e, Converted, "")
 		case "allow", "deny":
 			rules = append(rules[:len(rules):len(rules)], model.IPRule{Action: e.Name, From: firstArg(a)})
 			c.note(e, Converted, "")

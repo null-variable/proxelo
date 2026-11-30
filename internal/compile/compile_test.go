@@ -1269,3 +1269,48 @@ func TestValidateRewriteSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileProxyBuffering(t *testing.T) {
+	cfg := validConfig()
+	off, on := false, true
+	p := cfg.Routes[0].Spec.Action.Proxy
+	p.Buffering = &model.ProxyBuffering{Response: &off, Request: &off, IgnoreClientAbort: true, ForceRanges: true}
+	p.NextUpstreamTimeout, p.SocketKeepalive = "1500ms", true
+	if es := model.Validate(cfg.Routes[0]); es != nil {
+		t.Fatal(es)
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pa := snap.GetSites()[0].GetRoutes()[0].GetAction().GetProxy()
+	if !pa.GetNoBuffering() || !pa.GetNoRequestBuffering() || !pa.GetIgnoreClientAbort() || !pa.GetForceRanges() ||
+		pa.GetNextUpstreamTimeoutMs() != 1500 || !pa.GetSocketKeepalive() {
+		t.Errorf("proxy = %v", pa)
+	}
+	// on is the default and compiles to the unset fields.
+	p.Buffering = &model.ProxyBuffering{Response: &on, Request: &on}
+	snap, _ = Compile(cfg, 2)
+	if pa := snap.GetSites()[0].GetRoutes()[0].GetAction().GetProxy(); pa.GetNoBuffering() || pa.GetNoRequestBuffering() {
+		t.Errorf("on = %v", pa)
+	}
+
+	for path, a := range map[string]model.Action{
+		"spec.action.gateway.buffering":         {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{ForceRanges: true}}}},
+		"spec.action.grpc.buffering":            {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}},
+		"spec.action.memcached.buffering":       {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}}},
+		"spec.action.proxy.nextUpstreamTimeout": {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", NextUpstreamTimeout: "soon"}},
+	} {
+		r := &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{Match: model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, Action: a}}
+		es := model.Validate(r)
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
+			t.Errorf("%s: %v", path, es)
+		}
+	}
+	// Gateways take ignoreClientAbort.
+	g := &model.Route{Meta: meta("rt_g", "g"), Spec: model.RouteSpec{Match: model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}},
+		Action: model.Action{Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}}}}}
+	if es := model.Validate(g); es != nil {
+		t.Errorf("gateway: %v", es)
+	}
+}

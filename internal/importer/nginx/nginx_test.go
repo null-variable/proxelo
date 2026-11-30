@@ -705,3 +705,62 @@ func TestIfCondition(t *testing.T) {
 		t.Errorf("empty operand: %+v %v", c, ok)
 	}
 }
+
+func TestProxyBufferingAndTimeouts(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 10.0.0.1:8080; }
+    proxy_next_upstream_timeout 5s;
+    server {
+        listen 80;
+        location /a/ {
+            proxy_buffering off;
+            proxy_request_buffering off;
+            proxy_ignore_client_abort on;
+            proxy_force_ranges on;
+            proxy_socket_keepalive on;
+            proxy_pass http://app;
+        }
+        location /b/ { proxy_next_upstream_timeout 0; proxy_pass http://app; }
+        location /cgi/ { fastcgi_ignore_client_abort on; fastcgi_next_upstream_timeout 2s; fastcgi_pass app; }
+        location /g/ { grpc_socket_keepalive on; grpc_pass grpc://app; }
+    }
+}
+stream {
+    upstream db { server 10.0.0.2:5432; }
+    server { listen 5432; proxy_next_upstream_timeout 3s; proxy_socket_keepalive on; proxy_pass db; }
+}`})
+	for _, e := range rep.Entries {
+		if e.Class != Converted && strings.Contains(e.Directive, "_") &&
+			(strings.HasSuffix(e.Directive, "buffering") || strings.HasSuffix(e.Directive, "abort") ||
+				strings.HasSuffix(e.Directive, "ranges") || strings.HasSuffix(e.Directive, "keepalive") ||
+				strings.HasSuffix(e.Directive, "upstream_timeout")) {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	byPath := map[string]model.Action{}
+	for _, r := range cfg.Routes {
+		byPath[r.Spec.Match.Path.Value] = r.Spec.Action
+		if es := model.Validate(r); es != nil {
+			t.Errorf("%s: %v", r.Spec.Match.Path.Value, es)
+		}
+	}
+	a := byPath["/a/"].Proxy
+	if a == nil || a.Buffering == nil || a.Buffering.Response == nil || *a.Buffering.Response || a.Buffering.Request == nil ||
+		*a.Buffering.Request || !a.Buffering.IgnoreClientAbort || !a.Buffering.ForceRanges || !a.SocketKeepalive ||
+		a.NextUpstreamTimeout != "5s" {
+		t.Errorf("/a/ = %+v %+v", a, a.Buffering)
+	}
+	if b := byPath["/b/"].Proxy; b == nil || b.NextUpstreamTimeout != "" || b.Buffering != nil {
+		t.Errorf("/b/ = %+v", b)
+	}
+	if g := byPath["/cgi/"].Gateway; g == nil || g.Buffering == nil || !g.Buffering.IgnoreClientAbort || g.NextUpstreamTimeout != "2s" {
+		t.Errorf("/cgi/ = %+v", g)
+	}
+	if g := byPath["/g/"].Grpc; g == nil || !g.SocketKeepalive || g.Buffering != nil {
+		t.Errorf("/g/ = %+v", g)
+	}
+	if s := cfg.Streams[0].Spec; s.NextUpstreamTimeout != "3s" || !s.SocketKeepalive {
+		t.Errorf("stream = %+v", s)
+	}
+}

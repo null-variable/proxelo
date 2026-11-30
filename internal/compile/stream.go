@@ -30,6 +30,7 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 			SslPreread: sp.SSLPreread, ProxyProtocol: sp.ProxyProtocol,
 			ConnectTimeoutMs: millis(sp.ConnectTimeout), TimeoutMs: millis(sp.Timeout),
 			NoNextUpstream: sp.NoNextUpstream, Tries: sp.Tries,
+			NextUpstreamTimeoutMs: millis(sp.NextUpstreamTimeout), SocketKeepalive: sp.SocketKeepalive,
 		}
 		if sp.Responses != nil {
 			out.Responses = proto.Uint32(*sp.Responses)

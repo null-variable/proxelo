@@ -925,6 +925,11 @@
           "type": "string",
           "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind). Not for grpc."
         },
+        "buffering": {
+          "$ref": "#/$defs/ProxyBuffering",
+          "description": "Buffering of the request and response bodies. Only for proxy actions, except ignoreClientAbort, which gateway actions also take.",
+          "x-nullable": true
+        },
         "cookies": {
           "$ref": "#/$defs/CookieEdits",
           "description": "Only for proxy actions.",
@@ -945,6 +950,10 @@
         "limitRate": {
           "type": "string",
           "description": "Bytes per second read from the upstream for one request, such as \"100k\" (nginx proxy_limit_rate). Not for grpc and memcached."
+        },
+        "nextUpstreamTimeout": {
+          "type": "string",
+          "description": "No other target is tried once this long has passed since the first, such as \"10s\" (nginx proxy_next_upstream_timeout)."
         },
         "noDefaultParams": {
           "type": "boolean",
@@ -990,6 +999,10 @@
           "$ref": "#/$defs/Retry",
           "x-nullable": true
         },
+        "socketKeepalive": {
+          "type": "boolean",
+          "description": "SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive)."
+        },
         "splitPathInfo": {
           "type": "string",
           "description": "PCRE2 with two groups over $uri, the script name and the path info, for example \"^(.+\\.php)(/.+)$\" (fastcgi_split_path_info)."
@@ -1015,6 +1028,9 @@
         "limitRate",
         "bind",
         "request",
+        "buffering",
+        "nextUpstreamTimeout",
+        "socketKeepalive",
         "params",
         "noDefaultParams",
         "noRequestHeaders",
@@ -1800,6 +1816,11 @@
           "type": "string",
           "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind). Not for grpc."
         },
+        "buffering": {
+          "$ref": "#/$defs/ProxyBuffering",
+          "description": "Buffering of the request and response bodies. Only for proxy actions, except ignoreClientAbort, which gateway actions also take.",
+          "x-nullable": true
+        },
         "cookies": {
           "$ref": "#/$defs/CookieEdits",
           "description": "Only for proxy actions.",
@@ -1816,6 +1837,10 @@
         "limitRate": {
           "type": "string",
           "description": "Bytes per second read from the upstream for one request, such as \"100k\" (nginx proxy_limit_rate). Not for grpc and memcached."
+        },
+        "nextUpstreamTimeout": {
+          "type": "string",
+          "description": "No other target is tried once this long has passed since the first, such as \"10s\" (nginx proxy_next_upstream_timeout)."
         },
         "passHeaders": {
           "type": "array",
@@ -1838,6 +1863,10 @@
           "$ref": "#/$defs/Retry",
           "x-nullable": true
         },
+        "socketKeepalive": {
+          "type": "boolean",
+          "description": "SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive)."
+        },
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
@@ -1858,6 +1887,9 @@
         "limitRate",
         "bind",
         "request",
+        "buffering",
+        "nextUpstreamTimeout",
+        "socketKeepalive",
         "key"
       ],
       "required": [
@@ -2112,6 +2144,11 @@
           "type": "string",
           "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind). Not for grpc."
         },
+        "buffering": {
+          "$ref": "#/$defs/ProxyBuffering",
+          "description": "Buffering of the request and response bodies. Only for proxy actions, except ignoreClientAbort, which gateway actions also take.",
+          "x-nullable": true
+        },
         "cookies": {
           "$ref": "#/$defs/CookieEdits",
           "description": "Only for proxy actions.",
@@ -2124,6 +2161,10 @@
         "limitRate": {
           "type": "string",
           "description": "Bytes per second read from the upstream for one request, such as \"100k\" (nginx proxy_limit_rate). Not for grpc and memcached."
+        },
+        "nextUpstreamTimeout": {
+          "type": "string",
+          "description": "No other target is tried once this long has passed since the first, such as \"10s\" (nginx proxy_next_upstream_timeout)."
         },
         "passHeaders": {
           "type": "array",
@@ -2146,6 +2187,10 @@
           "$ref": "#/$defs/Retry",
           "x-nullable": true
         },
+        "socketKeepalive": {
+          "type": "boolean",
+          "description": "SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive)."
+        },
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
@@ -2165,10 +2210,43 @@
         "passHeaders",
         "limitRate",
         "bind",
-        "request"
+        "request",
+        "buffering",
+        "nextUpstreamTimeout",
+        "socketKeepalive"
       ],
       "required": [
         "upstream"
+      ]
+    },
+    "ProxyBuffering": {
+      "type": "object",
+      "description": "ProxyBuffering is how bodies move between the client and the upstream.",
+      "properties": {
+        "forceRanges": {
+          "type": "boolean",
+          "description": "A single byte range of a 200 response is answered whatever the upstream's Accept-Ranges (nginx proxy_force_ranges)."
+        },
+        "ignoreClientAbort": {
+          "type": "boolean",
+          "description": "The upstream response is read to its end after the client left (nginx proxy_ignore_client_abort)."
+        },
+        "request": {
+          "type": "boolean",
+          "description": "The request body is read in full before the upstream sees it, so a retry can send it again (nginx proxy_request_buffering). Nil: on.",
+          "x-nullable": true
+        },
+        "response": {
+          "type": "boolean",
+          "description": "The upstream response goes to the client as it is read (nginx proxy_buffering off); X-Accel-Buffering overrides it per response.",
+          "x-nullable": true
+        }
+      },
+      "x-order": [
+        "response",
+        "request",
+        "ignoreClientAbort",
+        "forceRanges"
       ]
     },
     "ProxyTimeouts": {
@@ -2915,6 +2993,10 @@
           "type": "string",
           "description": "nginx proxy_connect_timeout. Empty: \"60s\"."
         },
+        "nextUpstreamTimeout": {
+          "type": "string",
+          "description": "No other target once this long has passed since the first (nginx proxy_next_upstream_timeout)."
+        },
         "noNextUpstream": {
           "type": "boolean",
           "description": "Do not try another target when connecting fails (nginx proxy_next_upstream off)."
@@ -2955,6 +3037,10 @@
             "$ref": "#/$defs/StreamRoute"
           }
         },
+        "socketKeepalive": {
+          "type": "boolean",
+          "description": "SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive)."
+        },
         "sslPreread": {
           "type": "boolean",
           "description": "Read the SNI name and ALPN from the ClientHello without terminating TLS (nginx ssl_preread), for routing by serverNames. TCP only."
@@ -2988,7 +3074,9 @@
         "timeout",
         "responses",
         "noNextUpstream",
-        "tries"
+        "tries",
+        "nextUpstreamTimeout",
+        "socketKeepalive"
       ],
       "required": [
         "address",

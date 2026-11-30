@@ -1,0 +1,24 @@
+directives:
+  - proxy_force_ranges
+  - proxy_buffering
+  - proxy_request_buffering
+  - proxy_ignore_client_abort
+  - ngx_http_proxy_module/proxy_next_upstream_timeout
+  - ngx_http_proxy_module/proxy_socket_keepalive
+# The echo answers 200 without Accept-Ranges, so only proxy_force_ranges
+# turns a Range into 206. A chunked client body is not sent: Go's client
+# frames a string body with Content-Length.
+requests:
+  - {target: /plain/a, headers: {Host: example.com, Range: "bytes=0-7"}}
+  - {target: /range/a, headers: {Host: example.com, Range: "bytes=0-7"}}
+  - {target: /range/a, headers: {Host: example.com, Range: "bytes=9-"}}
+  - {target: /range/a, headers: {Host: example.com, Range: "bytes=-5"}}
+  - {target: /range/a, headers: {Host: example.com, Range: "bytes=0-3,5-6"}}
+  - {target: /range/a, headers: {Host: example.com, Range: "bytes=900-"}}
+  - {target: /range/a, headers: {Host: example.com, Range: "bytes=0-7", If-Range: "\"nope\""}}
+  - {target: /range/a, headers: {Host: example.com, Range: "bytes=0-7", X-Echo-Status: "404"}}
+  - {target: /unbuf/a, headers: {Host: example.com}}
+  - {target: /unbuf/a, headers: {Host: example.com, X-Echo-Header: "X-Accel-Buffering: yes"}}
+  - {method: POST, target: /unbuf/a, headers: {Host: example.com}, body: "abc"}
+  - {method: POST, target: /stream/a, headers: {Host: example.com}, body: "streamed body"}
+  - {method: POST, target: /plain/a, headers: {Host: example.com}, body: "spooled body"}

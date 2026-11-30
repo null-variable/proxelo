@@ -875,6 +875,7 @@ func (c *converter) proxyBase(up string, sc scope) model.ProxyAction {
 	p := model.ProxyAction{
 		Upstream: up, Timeouts: sc.timeouts, InterceptErrors: sc.intercept,
 		PassHeaders: slices.Clone(sc.passHeaders), LimitRate: sc.limitRate, Bind: sc.bind,
+		NextUpstreamTimeout: sc.nextTimeout, SocketKeepalive: sc.socketKeep,
 	}
 	if len(sc.nextUpstream) > 0 {
 		on := []string{}
@@ -934,6 +935,9 @@ func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Act
 	if rq := sc.request; rq != (model.UpstreamRequest{}) {
 		p.Request = &rq
 	}
+	if b := sc.buffering; b != (model.ProxyBuffering{}) {
+		p.Buffering = &b
+	}
 	return &model.Action{Type: model.ActionProxy, Proxy: &p}
 }
 
@@ -943,6 +947,9 @@ func (c *converter) gatewayPass(d *Directive, proto model.GatewayProtocol, sc sc
 		return nil
 	}
 	g := &model.GatewayAction{Protocol: proto, ProxyAction: c.proxyBase(up, sc), DocumentRoot: sc.root}
+	if sc.buffering.IgnoreClientAbort {
+		g.Buffering = &model.ProxyBuffering{IgnoreClientAbort: true}
+	}
 	if proto == model.GatewayFastCGI {
 		g.Index, g.SplitPathInfo = sc.gatewayIndex, sc.splitPath
 	}

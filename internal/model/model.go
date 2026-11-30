@@ -705,6 +705,30 @@ type ProxyAction struct {
 	Bind string `json:"bind,omitempty"`
 	// Only for proxy actions.
 	Request *UpstreamRequest `json:"request,omitempty"`
+	// Buffering of the request and response bodies. Only for proxy actions,
+	// except ignoreClientAbort, which gateway actions also take.
+	Buffering *ProxyBuffering `json:"buffering,omitempty"`
+	// No other target is tried once this long has passed since the first,
+	// such as "10s" (nginx proxy_next_upstream_timeout).
+	NextUpstreamTimeout string `json:"nextUpstreamTimeout,omitempty"`
+	// SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive).
+	SocketKeepalive bool `json:"socketKeepalive,omitempty"`
+}
+
+// ProxyBuffering is how bodies move between the client and the upstream.
+type ProxyBuffering struct {
+	// The upstream response goes to the client as it is read (nginx
+	// proxy_buffering off); X-Accel-Buffering overrides it per response.
+	Response *bool `json:"response,omitempty"`
+	// The request body is read in full before the upstream sees it, so a
+	// retry can send it again (nginx proxy_request_buffering). Nil: on.
+	Request *bool `json:"request,omitempty"`
+	// The upstream response is read to its end after the client left
+	// (nginx proxy_ignore_client_abort).
+	IgnoreClientAbort bool `json:"ignoreClientAbort,omitempty"`
+	// A single byte range of a 200 response is answered whatever the
+	// upstream's Accept-Ranges (nginx proxy_force_ranges).
+	ForceRanges bool `json:"forceRanges,omitempty"`
 }
 
 // UpstreamRequest changes the request a proxy action sends upstream.
@@ -1627,6 +1651,11 @@ type StreamSpec struct {
 	NoNextUpstream bool `json:"noNextUpstream,omitempty"`
 	// Targets tried at most. Zero: all (nginx proxy_next_upstream_tries).
 	Tries uint32 `json:"tries,omitempty"`
+	// No other target once this long has passed since the first (nginx
+	// proxy_next_upstream_timeout).
+	NextUpstreamTimeout string `json:"nextUpstreamTimeout,omitempty"`
+	// SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive).
+	SocketKeepalive bool `json:"socketKeepalive,omitempty"`
 }
 
 type StreamRoute struct {

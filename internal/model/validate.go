@@ -175,6 +175,7 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		}
 	}
 	checkDuration(es, "spec.connectTimeout", s.ConnectTimeout)
+	checkDuration(es, "spec.nextUpstreamTimeout", s.NextUpstreamTimeout)
 	checkDuration(es, "spec.timeout", s.Timeout)
 }
 
@@ -1386,6 +1387,9 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		if a.Grpc.Bind != "" {
 			es.add("spec.action.grpc.bind", "is not supported for grpc")
 		}
+		if a.Grpc.Buffering != nil {
+			es.add("spec.action.grpc.buffering", "is not supported for grpc")
+		}
 	case ActionMemcached:
 		if a.Memcached == nil {
 			es.add("spec.action.memcached", "is required when type is %q", a.Type)
@@ -1401,6 +1405,9 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		}
 		if a.Memcached.LimitRate != "" {
 			es.add("spec.action.memcached.limitRate", "is not supported for memcached")
+		}
+		if a.Memcached.Buffering != nil {
+			es.add("spec.action.memcached.buffering", "is not supported for memcached")
 		}
 	case ActionGateway:
 		if a.Gateway == nil {
@@ -1459,6 +1466,7 @@ func (p *ProxyAction) validate(es *FieldErrors, path string) {
 			}
 		}
 	}
+	checkDuration(es, path+".nextUpstreamTimeout", p.NextUpstreamTimeout)
 	if r := p.Request; r != nil && r.Method != "" && !strings.Contains(r.Method, "$") && !headerNameRE.MatchString(r.Method) {
 		es.add(path+".request.method", "must be an HTTP method or a template")
 	}
@@ -1511,6 +1519,9 @@ func (p *ProxyAction) onlyProxy(es *FieldErrors, path string) {
 	}
 	if p.Request != nil {
 		es.add(path+".request", "only for proxy actions")
+	}
+	if b := p.Buffering; b != nil && (b.Response != nil || b.Request != nil || b.ForceRanges) {
+		es.add(path+".buffering", "only ignoreClientAbort outside proxy actions")
 	}
 }
 

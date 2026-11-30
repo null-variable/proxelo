@@ -822,6 +822,14 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	}
 	pa.LimitRate, _ = model.ParseSize(p.LimitRate)
 	pa.Bind = p.Bind
+	pa.NextUpstreamTimeoutMs = millis(p.NextUpstreamTimeout)
+	pa.SocketKeepalive = p.SocketKeepalive
+	if b := p.Buffering; b != nil {
+		pa.NoBuffering = b.Response != nil && !*b.Response
+		pa.NoRequestBuffering = b.Request != nil && !*b.Request
+		pa.IgnoreClientAbort = b.IgnoreClientAbort
+		pa.ForceRanges = b.ForceRanges
+	}
 	if r := p.Request; r != nil {
 		pa.Method, pa.Body = r.Method, r.Body
 		pa.NoRequestHeaders, pa.NoRequestBody = r.NoHeaders, r.NoBody

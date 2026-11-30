@@ -1,0 +1,134 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_plain",
+          "rt_range",
+          "rt_unbuf",
+          "rt_stream"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_plain",
+      "name": "plain",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/plain/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_range",
+      "name": "range",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/range/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "buffering": {
+              "forceRanges": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_unbuf",
+      "name": "unbuf",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/unbuf/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "buffering": {
+              "response": false
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_stream",
+      "name": "stream",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/stream/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "buffering": {
+              "request": false,
+              "ignoreClientAbort": true
+            },
+            "nextUpstreamTimeout": "5s",
+            "socketKeepalive": true
+          }
+        }
+      }
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "up_backend",
+      "name": "backend",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18481"
+          }
+        ]
+      }
+    }
+  ]
+}
