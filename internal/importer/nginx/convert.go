@@ -862,6 +862,8 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.http.SatisfyAny = &any
 	case "auth_delay":
 		s.http.AuthDelay = duration(arg(0))
+	case "expires":
+		s.http.Expires = strings.Join(a, " ")
 	case "client_max_body_size":
 		s.http.MaxBodySize = strings.ToLower(arg(0))
 	case "client_body_timeout":

@@ -1145,6 +1145,10 @@
           "description": "Static files have an ETag (etag). Nil: true.",
           "x-nullable": true
         },
+        "expires": {
+          "type": "string",
+          "description": "Expires and Cache-Control on success and redirect responses, in nginx expires syntax: \"1h\", \"-1\", \"@15h30m\" (daily, local time), \"modified 1d\" (after Last-Modified), \"epoch\", \"max\" or \"off\"; it may use variables (expires). Empty: inherited, off at the top."
+        },
         "ifModifiedSince": {
           "type": "string",
           "description": "How If-Modified-Since is compared: off, exact or before (if_modified_since). Empty: exact."
@@ -1250,7 +1254,8 @@
         "typesOnly",
         "recursiveErrorPages",
         "satisfyAny",
-        "authDelay"
+        "authDelay",
+        "expires"
       ]
     },
     "HeaderOps": {

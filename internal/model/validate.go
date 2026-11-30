@@ -1128,6 +1128,9 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	checkDuration(es, path+".bodyTimeout", h.BodyTimeout)
 	checkDuration(es, path+".sendTimeout", h.SendTimeout)
 	checkDuration(es, path+".authDelay", h.AuthDelay)
+	if err := CheckExpires(h.Expires); err != "" {
+		es.add(path+".expires", "%s", err)
+	}
 	if h.KeepaliveTimeout != "0s" && h.KeepaliveTimeout != "0" {
 		checkDuration(es, path+".keepaliveTimeout", h.KeepaliveTimeout)
 	}
@@ -1960,4 +1963,89 @@ func checkValueMatches(es *FieldErrors, path string, ms []ValueMatch) {
 				OpPresent, OpAbsent, OpEquals, OpPrefix, OpSuffix, OpContains, OpRegex)
 		}
 	}
+}
+
+// CheckExpires reports what is wrong with an nginx expires value, or "".
+// A value with variables is checked when it is used.
+func CheckExpires(v string) string {
+	if v == "" || strings.Contains(v, "$") {
+		return ""
+	}
+	rest, modified := strings.CutPrefix(v, "modified ")
+	if !modified {
+		switch rest {
+		case "epoch", "max", "off":
+			return ""
+		}
+	}
+	daily := false
+	switch {
+	case strings.HasPrefix(rest, "@"):
+		if modified {
+			return `daily time cannot be used with "modified"`
+		}
+		daily, rest = true, rest[1:]
+	case strings.HasPrefix(rest, "+"), strings.HasPrefix(rest, "-"):
+		rest = rest[1:]
+	}
+	t, ok := parseNginxSeconds(rest)
+	if !ok {
+		return `must be a time such as "1h", "-1", "@15h30m", "modified 1d", epoch, max or off`
+	}
+	if daily && t > 24*60*60 {
+		return "daily time value must be less than 24 hours"
+	}
+	return ""
+}
+
+// parseNginxSeconds is nginx's ngx_parse_time in seconds: units y, M, w,
+// d, h, m and s in that order, each at most once; a bare number is seconds.
+func parseNginxSeconds(v string) (int64, bool) {
+	units := []struct {
+		u     byte
+		scale int64
+	}{{'y', 365 * 86400}, {'M', 30 * 86400}, {'w', 7 * 86400}, {'d', 86400}, {'h', 3600}, {'m', 60}, {'s', 1}}
+	var total, value int64
+	step, valid := -1, false
+	for i := 0; i < len(v); {
+		c := v[i]
+		i++
+		if c >= '0' && c <= '9' {
+			if value > (math.MaxInt64-9)/10 {
+				return 0, false
+			}
+			value = value*10 + int64(c-'0')
+			valid = true
+			continue
+		}
+		at, scale := -1, int64(1)
+		if c == ' ' {
+			if step >= 6 {
+				return 0, false
+			}
+			at = 7
+		} else {
+			if c == 'm' && i < len(v) && v[i] == 's' {
+				return 0, false
+			}
+			for j, u := range units {
+				if u.u == c {
+					at, scale = j, u.scale
+				}
+			}
+			if at < 0 || step >= at {
+				return 0, false
+			}
+		}
+		step = at
+		if value > math.MaxInt64/scale || total > math.MaxInt64-value*scale {
+			return 0, false
+		}
+		total += value * scale
+		value = 0
+		for i < len(v) && v[i] == ' ' {
+			i++
+		}
+	}
+	return total + value, valid
 }

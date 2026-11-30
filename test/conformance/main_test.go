@@ -72,6 +72,20 @@ func TestCompare(t *testing.T) {
 	if d := compare(base, other, []string{"Content-Type", "ETag"}); len(d) != 2 {
 		t.Errorf("ignore list not applied: %v", d)
 	}
+	// Clock-derived values may differ by the seconds between the answers.
+	at := func(exp, cc string) Response {
+		return Response{Status: 200, Headers: map[string]string{"expires": exp, "cache-control": cc}, BodyHash: "x"}
+	}
+	a := at("Thu, 01 Jan 2026 00:00:00 GMT", "max-age=3600")
+	if d := compare(a, at("Thu, 01 Jan 2026 00:00:02 GMT", "max-age=3598"), nil); len(d) != 0 {
+		t.Errorf("clock slack not applied: %v", d)
+	}
+	if d := compare(a, at("Thu, 01 Jan 2026 00:00:03 GMT", "max-age=3597"), nil); len(d) != 2 {
+		t.Errorf("want expires and cache-control past the slack, got %v", d)
+	}
+	if d := compare(a, at("Thu, 01 Jan 2026 00:00:00 GMT", "no-cache"), nil); len(d) != 1 {
+		t.Errorf("want cache-control kind compared, got %v", d)
+	}
 	up := &EchoRecord{Method: "GET", URI: "/a", Headers: []string{"host: backend", "connection: close", "x: 1"}}
 	up2 := &EchoRecord{Method: "GET", URI: "/a", Headers: []string{"x: 1", "host: backend"}}
 	if d := up.diff(up2); len(d) != 0 {

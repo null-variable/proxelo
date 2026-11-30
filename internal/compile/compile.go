@@ -423,6 +423,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		Types:                h.Types,
 		TypesOnly:            on(h.TypesOnly),
 		RecursiveErrorPages:  on(h.RecursiveErrorPages),
+		Expires:              h.Expires,
 	}
 	switch h.MaxBodySize {
 	case "":

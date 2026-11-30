@@ -816,8 +816,6 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			"proxy_ssl_protocols", "proxy_ssl_ciphers", "proxy_ssl_certificate", "proxy_ssl_certificate_key", "proxy_ssl_verify_depth",
 			"proxy_ssl_crl", "proxy_ssl_session_reuse":
 			c.note(e, ConvertedWithNote, "set it on the upstream (tls) or the route's policies")
-		case "expires":
-			c.note(e, Replaced, "set Cache-Control with a headers policy")
 		default:
 			if !c.common(e, &sc) {
 				c.note(e, Unsupported, "")

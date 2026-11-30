@@ -1,0 +1,26 @@
+directives: [expires, add_header]
+# Expires and Cache-Control from the request time, the file's mtime and the
+# upstream's Last-Modified; the comparison allows two seconds between the
+# servers' clocks.
+requests:
+  - {target: /index.html, headers: {Host: example.com}}
+  - {target: /static/a.txt, headers: {Host: example.com}}
+  - {target: /static/none, headers: {Host: example.com}}
+  - {target: /epoch, headers: {Host: example.com}}
+  - {target: /max, headers: {Host: example.com}}
+  - {target: /past, headers: {Host: example.com}}
+  - {target: /zero, headers: {Host: example.com}}
+  - {target: /off, headers: {Host: example.com}}
+  - {target: "/var?e=2h", headers: {Host: example.com}}
+  - {target: "/var?e=-5m", headers: {Host: example.com}}
+  - {target: "/var?e=epoch", headers: {Host: example.com}}
+  - {target: "/var?e=soon", headers: {Host: example.com}}
+  - {target: /var, headers: {Host: example.com}}
+  - {target: /hdr, headers: {Host: example.com}}
+  - {target: /moved, headers: {Host: example.com}}
+  - {target: /gone, headers: {Host: example.com}}
+  - {target: /up/a, headers: {Host: example.com}}
+  - {target: /up/b, headers: {Host: example.com, X-Echo-Header: "Cache-Control: private|Expires: 0"}}
+  - {target: /up/c, headers: {Host: example.com, X-Echo-Status: "404"}}
+  - {target: /upmod/a, headers: {Host: example.com, X-Echo-Header: "Last-Modified: Tue, 01 Jan 2030 00:00:00 GMT"}}
+  - {target: /upmod/b, headers: {Host: example.com}}

@@ -670,6 +670,27 @@ func send(ctx context.Context, client *http.Client, r Req, up *echo, scheme ...s
 // volatile headers differ between any two servers or runs.
 var volatile = map[string]bool{"date": true, "server": true}
 
+// clockSlack is how far apart two servers answering the same request may
+// set times taken from their clocks (expires).
+const clockSlack = 2
+
+// clockClose reports whether Expires dates or Cache-Control max-age values
+// differ only by when each server answered.
+func clockClose(name, a, b string) bool {
+	switch name {
+	case "expires":
+		ta, ea := http.ParseTime(a)
+		tb, eb := http.ParseTime(b)
+		return ea == nil && eb == nil && max(ta.Sub(tb), tb.Sub(ta)) <= clockSlack*time.Second
+	case "cache-control":
+		na, ea := strconv.ParseInt(strings.TrimPrefix(a, "max-age="), 10, 64)
+		nb, eb := strconv.ParseInt(strings.TrimPrefix(b, "max-age="), 10, 64)
+		return strings.HasPrefix(a, "max-age=") && strings.HasPrefix(b, "max-age=") && ea == nil && eb == nil &&
+			max(na-nb, nb-na) <= clockSlack
+	}
+	return false
+}
+
 func compare(n, p Response, ignore []string) []string {
 	var d []string
 	if n.Err != "" || p.Err != "" {
@@ -702,7 +723,7 @@ func compare(n, p Response, ignore []string) []string {
 			d = append(d, fmt.Sprintf("header %s: nginx %q, proxelo absent", k, nv))
 		case !nok:
 			d = append(d, fmt.Sprintf("header %s: nginx absent, proxelo %q", k, pv))
-		case nv != pv:
+		case nv != pv && !clockClose(k, nv, pv):
 			d = append(d, fmt.Sprintf("header %s: nginx %q, proxelo %q", k, nv, pv))
 		}
 	}

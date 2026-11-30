@@ -440,6 +440,11 @@ type HTTPSettings struct {
 	SatisfyAny *bool `json:"satisfyAny,omitempty"`
 	// A 401 waits this long, such as "1s" (nginx auth_delay). Empty: none.
 	AuthDelay string `json:"authDelay,omitempty"`
+	// Expires and Cache-Control on success and redirect responses, in
+	// nginx expires syntax: "1h", "-1", "@15h30m" (daily, local time),
+	// "modified 1d" (after Last-Modified), "epoch", "max" or "off"; it may
+	// use variables (expires). Empty: inherited, off at the top.
+	Expires string `json:"expires,omitempty"`
 }
 
 // Merge returns parent with the fields h sets replaced. Types and
@@ -488,6 +493,7 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	flag(&out.RecursiveErrorPages, h.RecursiveErrorPages)
 	flag(&out.SatisfyAny, h.SatisfyAny)
 	str(&out.AuthDelay, h.AuthDelay)
+	str(&out.Expires, h.Expires)
 	return out
 }
 

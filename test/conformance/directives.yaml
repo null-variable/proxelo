@@ -1188,7 +1188,8 @@ directives:
   - name: expires
     module: ngx_http_headers_filter_module
     contexts: [http, server, location, location if]
-    status: missing
+    status: implemented
+    field: Site/Route.spec.http.expires
   - name: add_header
     module: ngx_http_headers_filter_module
     contexts: [http, server, location, location if]

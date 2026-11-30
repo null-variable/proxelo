@@ -895,6 +895,47 @@ http {
 	}
 }
 
+func TestExpires(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    expires 1h;
+    server {
+        listen 80;
+        location /static/ { expires modified 1d; root /srv; }
+        location /api/ { expires off; return 200 ok; }
+        location / { root /srv; }
+    }
+}`,
+	})
+	routes := map[string]*model.Route{}
+	for _, r := range cfg.Routes {
+		routes[r.Spec.Match.Path.Value] = r
+		if es := model.Validate(r); es != nil {
+			t.Errorf("%s: %v", r.Spec.Match.Path.Value, es)
+		}
+	}
+	if h := cfg.Sites[0].Spec.HTTP; h == nil || h.Expires != "1h" {
+		t.Errorf("site http = %+v", h)
+	}
+	for path, want := range map[string]string{"/static/": "modified 1d", "/api/": "off", "/": ""} {
+		h := routes[path].Spec.HTTP
+		if got := ""; h != nil {
+			got = h.Expires
+			if got != want {
+				t.Errorf("%s expires = %q, want %q", path, got, want)
+			}
+		} else if want != "" {
+			t.Errorf("%s expires unset, want %q", path, want)
+		}
+	}
+	for _, e := range rep.Entries {
+		if e.Directive == "expires" && e.Class != Converted {
+			t.Errorf("expires:%d = %s", e.Line, e.Class)
+		}
+	}
+}
+
 func TestTLSSessionsStaplingReject(t *testing.T) {
 	key := strings.Repeat("k", 80)
 	cfg, rep := convert(t, Files{

@@ -1126,14 +1126,14 @@ func TestCompileHTTPSettings(t *testing.T) {
 	off, on, zero := false, true, uint32(0)
 	merge := false
 	cfg.Listeners[0].Spec.RequestHead = &model.RequestHead{BufferSize: "2k", MaxSize: "64k", MaxHeaders: 50, Timeout: "10s", Underscores: true, IgnoreInvalidHeaders: &off, MergeSlashes: &merge}
-	cfg.Sites[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "10m", ServerTokens: "off", KeepaliveTimeout: "30s", KeepaliveHeader: "25s", ETag: &off}
+	cfg.Sites[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "10m", ServerTokens: "off", KeepaliveTimeout: "30s", KeepaliveHeader: "25s", ETag: &off, Expires: "1h"}
 	// A child of /api/ overrides one field and keeps the rest.
 	cfg.Routes[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "0", MaxRanges: &zero, KeepaliveDisable: []string{"safari"}}
 	cfg.Routes[0].Spec.Children = []string{"rt_child"}
 	cfg.Routes = append(cfg.Routes, &model.Route{Meta: meta("rt_child", "child"), Spec: model.RouteSpec{
 		Match:  model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/api/v1/"}},
 		Action: model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "up_api"}},
-		HTTP:   &model.HTTPSettings{ETag: &on, KeepaliveTimeout: "0s", Types: map[string]string{"x": "text/x"}, TypesOnly: &on, RecursiveErrorPages: &on},
+		HTTP:   &model.HTTPSettings{ETag: &on, KeepaliveTimeout: "0s", Types: map[string]string{"x": "text/x"}, TypesOnly: &on, RecursiveErrorPages: &on, Expires: "modified -1"},
 	}})
 	for _, r := range []model.Resource{cfg.Listeners[0], cfg.Sites[0], cfg.Routes[0], cfg.Routes[2]} {
 		if es := model.Validate(r); es != nil {
@@ -1151,18 +1151,18 @@ func TestCompileHTTPSettings(t *testing.T) {
 	}
 	site := snap.GetSites()[0]
 	if h := site.GetHttp(); h.GetMaxBody() != 10<<20 || h.GetServerTokens() != snapshotv1.ServerTokens_SERVER_TOKENS_OFF ||
-		h.GetKeepaliveTimeoutMs() != 30000 || h.GetKeepaliveHeaderS() != 25 || !h.GetNoEtag() {
+		h.GetKeepaliveTimeoutMs() != 30000 || h.GetKeepaliveHeaderS() != 25 || !h.GetNoEtag() || h.GetExpires() != "1h" {
 		t.Errorf("site http = %v", h)
 	}
 	api := site.GetRoutes()[0]
 	if h := api.GetHttp(); h.GetMaxBody() != math.MaxUint64 || h.MaxRanges == nil || h.GetMaxRanges() != 0 ||
 		h.GetServerTokens() != snapshotv1.ServerTokens_SERVER_TOKENS_OFF || !h.GetNoEtag() ||
-		!slices.Equal(h.GetKeepaliveDisable(), []snapshotv1.KeepaliveDisable{snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_SAFARI}) {
+		!slices.Equal(h.GetKeepaliveDisable(), []snapshotv1.KeepaliveDisable{snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_SAFARI}) || h.GetExpires() != "1h" {
 		t.Errorf("api http = %v", h)
 	}
 	child := api.GetChildren()[0]
 	if h := child.GetHttp(); h.GetMaxBody() != math.MaxUint64 || h.GetNoEtag() || !h.GetNoKeepalive() || h.GetKeepaliveTimeoutMs() != 0 ||
-		h.GetKeepaliveHeaderS() != 25 || h.GetTypes()["x"] != "text/x" || !h.GetTypesOnly() || !h.GetRecursiveErrorPages() {
+		h.GetKeepaliveHeaderS() != 25 || h.GetTypes()["x"] != "text/x" || !h.GetTypesOnly() || !h.GetRecursiveErrorPages() || h.GetExpires() != "modified -1" {
 		t.Errorf("child http = %v", h)
 	}
 	// A route under a site without settings gets the site's (none here).

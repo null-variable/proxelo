@@ -1,0 +1,356 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "http": {
+          "expires": "1h"
+        },
+        "routes": [
+          "rt_root",
+          "rt_static",
+          "rt_epoch",
+          "rt_max",
+          "rt_past",
+          "rt_zero",
+          "rt_off",
+          "rt_var",
+          "rt_moved",
+          "rt_gone",
+          "rt_up",
+          "rt_upmod",
+          "rt_hdr"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_root",
+      "name": "root",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_static",
+      "name": "static",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/static/"
+          }
+        },
+        "http": {
+          "expires": "modified 1d"
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_epoch",
+      "name": "epoch",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/epoch"
+          }
+        },
+        "http": {
+          "expires": "epoch"
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "epoch\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_max",
+      "name": "max",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/max"
+          }
+        },
+        "http": {
+          "expires": "max"
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "max\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_past",
+      "name": "past",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/past"
+          }
+        },
+        "http": {
+          "expires": "-1"
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "past\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_zero",
+      "name": "zero",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/zero"
+          }
+        },
+        "http": {
+          "expires": "0"
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "zero\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_off",
+      "name": "off",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/off"
+          }
+        },
+        "http": {
+          "expires": "off"
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "off\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_var",
+      "name": "var",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/var"
+          }
+        },
+        "http": {
+          "expires": "$arg_e"
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "var\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_moved",
+      "name": "moved",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/moved"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 302,
+            "text": "/"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_gone",
+      "name": "gone",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/gone"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 410
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_up",
+      "name": "up",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/up/"
+          }
+        },
+        "http": {
+          "expires": "30m"
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_upmod",
+      "name": "upmod",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/upmod/"
+          }
+        },
+        "http": {
+          "expires": "modified 1h"
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_hdr",
+      "name": "hdr",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/hdr"
+          }
+        },
+        "policies": [
+          "pol_hdr"
+        ],
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "hdr\n"
+          }
+        }
+      }
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "up_backend",
+      "name": "backend",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18481"
+          }
+        ]
+      }
+    }
+  ],
+  "policies": [
+    {
+      "id": "pol_hdr",
+      "name": "hdr",
+      "spec": {
+        "type": "headers",
+        "headers": {
+          "response": {
+            "set": {
+              "X-U": "$uri"
+            }
+          }
+        }
+      }
+    }
+  ]
+}
