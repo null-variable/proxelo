@@ -351,7 +351,7 @@ func (c *converter) http(h *Directive) {
 	for _, d := range h.Block {
 		switch d.Name {
 		case "upstream":
-			c.upstream(d)
+			c.upstream(d, blockResolver(h))
 		case "log_format":
 			c.logFormat(d)
 		case "limit_req_zone":
@@ -374,6 +374,9 @@ func (c *converter) http(h *Directive) {
 			"uwsgi_cache_path", "scgi_cache_path", "oidc_provider", "charset_map", "map", "geo", "split_clients":
 		case "server":
 			servers = append(servers, d)
+		case "resolver", "resolver_timeout":
+			// blockResolver hands it to the upstreams.
+			c.note(d, Converted, "")
 		default:
 			c.common(d, &top)
 		}
@@ -947,7 +950,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		"fastcgi_temp_path", "uwsgi_temp_path", "scgi_temp_path", "proxy_max_temp_file_size", "aio", "directio",
 		"ssl_buffer_size", "variables_hash_max_size", "variables_hash_bucket_size", "map_hash_bucket_size", "map_hash_max_size",
 
-		"proxy_http_version", "chunked_transfer_encoding", "resolver", "resolver_timeout",
+		"proxy_http_version", "chunked_transfer_encoding",
 		"aio_write", "read_ahead", "directio_alignment", "sendfile_max_chunk", "open_file_cache_events",
 		"client_body_in_single_buffer", "connection_pool_size", "request_pool_size", "subrequest_output_buffer_size",
 		"postpone_gzipping", "gzip_no_buffer", "proxy_headers_hash_max_size", "proxy_headers_hash_bucket_size",
@@ -958,6 +961,11 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		"grpc_buffer_size", "memcached_buffer_size", "http2_recv_buffer_size", "http2_pool_size", "http2_chunk_size",
 		"http2_body_preread_size", "http2_streams_index_size", "http2_max_field_size", "http2_max_header_size":
 		c.note(d, Replaced, "the proxy uses fixed buffers, timeouts and HTTP/1.1 upstream connections")
+		return true
+	case "resolver", "resolver_timeout":
+		// In server and location nginx uses it only for proxy_pass with
+		// variables, which is not converted.
+		c.note(d, Replaced, "upstream resolve targets use the http or upstream resolver")
 		return true
 	case "error_log", "log_not_found", "open_log_file_cache":
 		c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
@@ -1408,7 +1416,57 @@ func (c *converter) noteOr(d *Directive, note string) {
 
 // upstream converts an upstream block. Servers are host:port; a unix: socket
 // is not supported.
-func (c *converter) upstream(d *Directive) {
+// blockResolver is the resolver and resolver_timeout of an http or stream
+// block, which its upstreams inherit; nil without a resolver.
+func blockResolver(b *Directive) *model.Resolver {
+	var r *model.Resolver
+	timeout := ""
+	for _, d := range b.Block {
+		switch d.Name {
+		case "resolver":
+			r = resolver(d.Args)
+		case "resolver_timeout":
+			timeout = duration(firstArg(d.Args))
+		}
+	}
+	if r != nil && r.Timeout == "" {
+		r.Timeout = timeout
+	}
+	return r
+}
+
+// resolverNote is what of resolver's arguments is not carried over.
+func resolverNote(a []string) string {
+	for _, x := range a {
+		if strings.HasPrefix(x, "status_zone=") {
+			return "status_zone is not carried over"
+		}
+	}
+	return ""
+}
+
+// resolver converts nginx resolver arguments: addresses, then valid=,
+// ipv4= and ipv6=. status_zone= is not carried over.
+func resolver(a []string) *model.Resolver {
+	r := &model.Resolver{}
+	for _, x := range a {
+		k, v, ok := strings.Cut(x, "=")
+		switch {
+		case ok && k == "valid":
+			r.Valid = duration(v)
+		case ok && k == "ipv4":
+			r.IPv4 = onOff(v)
+		case ok && k == "ipv6":
+			r.IPv6 = onOff(v)
+		case ok:
+		default:
+			r.Servers = append(r.Servers, x)
+		}
+	}
+	return r
+}
+
+func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 	if len(d.Args) != 1 {
 		c.note(d, Unsupported, "needs a name")
 		return
@@ -1491,8 +1549,22 @@ func (c *converter) upstream(d *Directive) {
 				}
 			}
 			c.note(e, Converted, "")
-		case "zone", "resolver", "resolver_timeout":
+		case "zone":
 			c.note(e, Replaced, "upstream state is kept by the proxy")
+		case "resolver":
+			timeout := ""
+			if sp.Resolver != nil {
+				timeout = sp.Resolver.Timeout
+			}
+			sp.Resolver = resolver(a)
+			sp.Resolver.Timeout = timeout
+			c.noteOr(e, resolverNote(a))
+		case "resolver_timeout":
+			if sp.Resolver == nil {
+				sp.Resolver = &model.Resolver{}
+			}
+			sp.Resolver.Timeout = duration(firstArg(a))
+			c.note(e, Converted, "")
 		case "sticky":
 			st, note := sticky(a)
 			if st == nil {
@@ -1504,6 +1576,25 @@ func (c *converter) upstream(d *Directive) {
 		default:
 			c.note(e, Unsupported, "")
 		}
+	}
+	// The upstream's own resolver, else the block's; its timeout falls
+	// back to the block's (nginx 1.27.3).
+	switch r := sp.Resolver; {
+	case r == nil:
+		sp.Resolver = inherited
+	case len(r.Servers) == 0 && inherited != nil:
+		t := r.Timeout
+		cp := *inherited
+		sp.Resolver = &cp
+		sp.Resolver.Timeout = t
+	case len(r.Servers) == 0:
+		// resolver_timeout alone.
+		sp.Resolver = nil
+	case r.Timeout == "" && inherited != nil:
+		r.Timeout = inherited.Timeout
+	}
+	if !slices.ContainsFunc(sp.Targets, func(t model.Target) bool { return t.Resolve }) {
+		sp.Resolver = nil
 	}
 	c.upstreams[d.Args[0]] = u.ID
 	c.cfg.Upstreams = append(c.cfg.Upstreams, u)

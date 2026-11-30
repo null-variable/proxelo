@@ -1742,6 +1742,24 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 			es.add("spec.tls.serverName", "must be a host name")
 		}
 	}
+	if r := s.Resolver; r != nil {
+		if len(r.Servers) == 0 {
+			es.add("spec.resolver.servers", "at least one is required")
+		}
+		for i, a := range r.Servers {
+			if _, err := netip.ParseAddr(a); err == nil {
+				continue
+			}
+			if _, err := netip.ParseAddrPort(a); err != nil {
+				es.add(fmt.Sprintf("spec.resolver.servers[%d]", i), "must be an ip or ip:port")
+			}
+		}
+		checkDuration(es, "spec.resolver.valid", r.Valid)
+		checkDuration(es, "spec.resolver.timeout", r.Timeout)
+		if r.IPv4 != nil && !*r.IPv4 && r.IPv6 != nil && !*r.IPv6 {
+			es.add("spec.resolver", "ipv4 and ipv6 cannot both be off")
+		}
+	}
 	primary := 0
 	for i, t := range s.Targets {
 		p := fmt.Sprintf("spec.targets[%d]", i)

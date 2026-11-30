@@ -329,6 +329,7 @@ func TestCompileUpstreamFeatures(t *testing.T) {
 }
 
 func TestValidateUpstreamFeatures(t *testing.T) {
+	off := false
 	bad := []model.UpstreamSpec{
 		{Targets: []model.Target{{Address: "a:1"}}, Balancing: model.Balancing{Algorithm: model.Hash}},
 		{Targets: []model.Target{{Address: "a:1"}, {Address: "b:1", Backup: true}}, Balancing: model.Balancing{Algorithm: model.IPHash}},
@@ -337,6 +338,17 @@ func TestValidateUpstreamFeatures(t *testing.T) {
 		{Targets: []model.Target{{Address: "a:1"}}, Sticky: &model.Sticky{Type: model.StickyRoute, Route: []string{"$cookie_r"}}},
 		{Targets: []model.Target{{Address: "a:1"}}, HealthCheck: &model.HealthCheck{Statuses: []string{"399-200"}}},
 		{Targets: []model.Target{{Address: "a:1"}}, HealthCheck: &model.HealthCheck{Type: model.HealthTCP, Path: "/"}},
+		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{}},
+		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"dns.local"}}},
+		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"10.0.0.53"}, Timeout: "soon"}},
+		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"10.0.0.53"}, IPv4: &off, IPv6: &off}},
+	}
+	ok := &model.Upstream{Meta: model.Meta{ID: "up_x", Name: "x"}, Spec: model.UpstreamSpec{
+		Targets:  []model.Target{{Address: "a:1", Resolve: true}},
+		Resolver: &model.Resolver{Servers: []string{"10.0.0.53", "[::1]:5353"}, Valid: "10s", Timeout: "2s", IPv6: &off},
+	}}
+	if es := model.Validate(ok); es != nil {
+		t.Errorf("resolver: %v", es)
 	}
 	for i, sp := range bad {
 		u := &model.Upstream{Meta: model.Meta{ID: "up_x", Name: "x"}, Spec: sp}

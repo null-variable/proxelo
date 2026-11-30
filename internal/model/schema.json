@@ -2596,6 +2596,47 @@
         "mergeSlashes"
       ]
     },
+    "Resolver": {
+      "type": "object",
+      "description": "Resolver is nginx resolver: the name servers that look up resolve targets.",
+      "properties": {
+        "ipv4": {
+          "type": "boolean",
+          "description": "Look up IPv4 addresses (ipv4=). Nil: true.",
+          "x-nullable": true
+        },
+        "ipv6": {
+          "type": "boolean",
+          "description": "Look up IPv6 addresses (ipv6=). Nil: true.",
+          "x-nullable": true
+        },
+        "servers": {
+          "type": "array",
+          "description": "Name server addresses, \"ip\" or \"ip:port\" (port 53 by default).",
+          "items": {
+            "type": "string"
+          }
+        },
+        "timeout": {
+          "type": "string",
+          "description": "One lookup gives up after this long (resolver_timeout). Empty: 30s."
+        },
+        "valid": {
+          "type": "string",
+          "description": "Answers are used this long instead of their TTL, such as \"30s\" (valid=). Empty: the TTL."
+        }
+      },
+      "x-order": [
+        "servers",
+        "valid",
+        "ipv4",
+        "ipv6",
+        "timeout"
+      ],
+      "required": [
+        "servers"
+      ]
+    },
     "Retry": {
       "type": "object",
       "description": "Retry is nginx proxy_next_upstream. Nil: on error and timeout.",
@@ -3362,11 +3403,11 @@
         },
         "resolve": {
           "type": "boolean",
-          "description": "Re-resolve the host name while running (nginx resolve)."
+          "description": "Re-resolve the host name while running (nginx resolve), with the upstream's resolver."
         },
         "resolveInterval": {
           "type": "string",
-          "description": "How often a resolve target is looked up again. Empty: \"30s\"."
+          "description": "How often a resolve target is looked up again. Empty: the resolver's valid, else the answer's TTL (\"30s\" with the system resolver)."
         },
         "route": {
           "type": "string",
@@ -3488,6 +3529,11 @@
           "$ref": "#/$defs/Queue",
           "description": "Requests waiting when every target is at maxConns (nginx queue)."
         },
+        "resolver": {
+          "$ref": "#/$defs/Resolver",
+          "description": "DNS servers for resolve targets (nginx resolver and resolver_timeout). Nil: the system resolver.",
+          "x-nullable": true
+        },
         "sticky": {
           "$ref": "#/$defs/Sticky",
           "description": "Session affinity (nginx sticky). Nil: none.",
@@ -3514,7 +3560,8 @@
         "queue",
         "keepalive",
         "tls",
-        "discovery"
+        "discovery",
+        "resolver"
       ],
       "required": [
         "targets",

@@ -316,6 +316,15 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			})
 		}
 		out.Discovered = sp.Discovery != nil
+		if r := sp.Resolver; r != nil {
+			out.Resolver = &snapshotv1.Resolver{
+				Servers:   r.Servers,
+				ValidMs:   millis(r.Valid),
+				NoIpv4:    r.IPv4 != nil && !*r.IPv4,
+				NoIpv6:    r.IPv6 != nil && !*r.IPv6,
+				TimeoutMs: millis(r.Timeout),
+			}
+		}
 		snap.Upstreams = append(snap.Upstreams, out)
 	}
 	listenerAddrs := map[string]string{}

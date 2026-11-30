@@ -19,7 +19,7 @@ func (c *converter) stream(st *Directive) {
 	for _, d := range st.Block {
 		switch d.Name {
 		case "upstream":
-			c.upstream(d)
+			c.upstream(d, blockResolver(st))
 		case "log_format":
 			c.logFormat(d)
 		case "limit_conn_zone":
@@ -49,8 +49,10 @@ func (c *converter) stream(st *Directive) {
 			c.note(d, Converted, "")
 		case "error_log", "open_log_file_cache":
 			c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
-		case "proxy_timeout", "proxy_connect_timeout", "preread_timeout", "resolver", "tcp_nodelay", "proxy_buffer_size":
+		case "proxy_timeout", "proxy_connect_timeout", "preread_timeout", "tcp_nodelay", "proxy_buffer_size":
 			c.note(d, ConvertedWithNote, "set it on each stream")
+		case "resolver", "resolver_timeout":
+			c.note(d, Converted, "")
 		default:
 			c.note(d, Unsupported, "")
 		}
@@ -183,7 +185,9 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			c.note(e, Replaced, "the proxy logs errors to stderr and keeps access log files open")
 		case "proxy_ssl":
 			c.note(e, ConvertedWithNote, "set tls on the upstream")
-		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout", "resolver",
+		case "resolver", "resolver_timeout":
+			c.note(e, Replaced, "stream upstreams use the stream block's resolver or their own")
+		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout",
 			"proxy_downstream_buffer", "proxy_upstream_buffer", "variables_hash_max_size", "variables_hash_bucket_size",
 			"server_names_hash_max_size", "server_names_hash_bucket_size", "map_hash_max_size", "map_hash_bucket_size":
 			c.note(e, Replaced, "fixed in the proxy")

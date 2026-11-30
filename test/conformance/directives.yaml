@@ -669,11 +669,15 @@ directives:
   - name: resolver
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Upstream.spec.resolver (from http)
+    note: only for upstream resolve targets; no proxy_pass with variables
   - name: resolver_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Upstream.spec.resolver.timeout (from http)
+    note: only for upstream resolve targets; no proxy_pass with variables
   - name: gzip_vary
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -2485,13 +2489,14 @@ directives:
   - name: resolver
     module: ngx_http_upstream_module
     contexts: [upstream]
-    status: partial
-    field: Upstream.spec.targets[].resolveInterval
-    note: system resolver, re-resolved on an interval
+    status: implemented
+    field: Upstream.spec.resolver
+    note: status_zone is not carried over
   - name: resolver_timeout
     module: ngx_http_upstream_module
     contexts: [upstream]
-    status: missing
+    status: implemented
+    field: Upstream.spec.resolver.timeout
   - name: random
     module: ngx_http_upstream_random_module
     contexts: [upstream]
@@ -3277,11 +3282,15 @@ directives:
   - name: resolver
     module: ngx_stream_core_module
     contexts: [stream, stream server]
-    status: missing
+    status: partial
+    field: Upstream.spec.resolver (from stream)
+    note: only for upstream resolve targets; no stream proxy_pass with variables
   - name: resolver_timeout
     module: ngx_stream_core_module
     contexts: [stream, stream server]
-    status: missing
+    status: partial
+    field: Upstream.spec.resolver.timeout (from stream)
+    note: only for upstream resolve targets; no stream proxy_pass with variables
   - name: proxy_protocol_timeout
     module: ngx_stream_core_module
     contexts: [stream, stream server]
@@ -3740,11 +3749,14 @@ directives:
   - name: resolver
     module: ngx_stream_upstream_module
     contexts: [stream upstream]
-    status: missing
+    status: implemented
+    field: Upstream.spec.resolver
+    note: status_zone is not carried over
   - name: resolver_timeout
     module: ngx_stream_upstream_module
     contexts: [stream upstream]
-    status: missing
+    status: implemented
+    field: Upstream.spec.resolver.timeout
   - name: random
     module: ngx_stream_upstream_random_module
     contexts: [stream upstream]

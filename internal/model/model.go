@@ -928,6 +928,25 @@ type UpstreamSpec struct {
 	// Targets found at run time and added to Targets, which may then be
 	// empty. Nil: only Targets.
 	Discovery *Discovery `json:"discovery,omitempty"`
+	// DNS servers for resolve targets (nginx resolver and
+	// resolver_timeout). Nil: the system resolver.
+	Resolver *Resolver `json:"resolver,omitempty"`
+}
+
+// Resolver is nginx resolver: the name servers that look up resolve
+// targets.
+type Resolver struct {
+	// Name server addresses, "ip" or "ip:port" (port 53 by default).
+	Servers []string `json:"servers"`
+	// Answers are used this long instead of their TTL, such as "30s"
+	// (valid=). Empty: the TTL.
+	Valid string `json:"valid,omitempty"`
+	// Look up IPv4 addresses (ipv4=). Nil: true.
+	IPv4 *bool `json:"ipv4,omitempty"`
+	// Look up IPv6 addresses (ipv6=). Nil: true.
+	IPv6 *bool `json:"ipv6,omitempty"`
+	// One lookup gives up after this long (resolver_timeout). Empty: 30s.
+	Timeout string `json:"timeout,omitempty"`
 }
 
 type DiscoveryProvider string
@@ -1015,9 +1034,12 @@ type Target struct {
 	// After recovering, the weight grows from 1 over this time, e.g. "30s"
 	// (nginx slow_start).
 	SlowStart string `json:"slowStart,omitempty"`
-	// Re-resolve the host name while running (nginx resolve).
+	// Re-resolve the host name while running (nginx resolve), with the
+	// upstream's resolver.
 	Resolve bool `json:"resolve,omitempty"`
-	// How often a resolve target is looked up again. Empty: "30s".
+	// How often a resolve target is looked up again. Empty: the
+	// resolver's valid, else the answer's TTL ("30s" with the system
+	// resolver).
 	ResolveInterval string `json:"resolveInterval,omitempty"`
 	// Sticky route value naming this target (nginx server route=).
 	Route string `json:"route,omitempty"`

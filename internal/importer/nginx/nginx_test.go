@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -1258,5 +1259,71 @@ http {
 	}
 	if !found {
 		t.Errorf("snapshot logs = %v", snap.GetAccessLogs())
+	}
+}
+
+func TestUpstreamResolver(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    resolver 10.0.0.53 valid=30s ipv6=off;
+    resolver_timeout 5s;
+    upstream a { zone z 64k; server a.internal:80 resolve; }
+    upstream b { zone z 64k; resolver [::1]:5353 status_zone=x; server b.internal:80 resolve; }
+    upstream c { zone z 64k; resolver_timeout 2s; server c.internal:80 resolve; }
+    upstream d { server 127.0.0.1:80; }
+    server {
+        listen 80;
+        resolver 8.8.8.8;
+        location /a/ { proxy_pass http://a; }
+        location /b/ { proxy_pass http://b; }
+        location /c/ { proxy_pass http://c; }
+        location /d/ { proxy_pass http://d; }
+    }
+}
+stream {
+    resolver 10.0.0.54;
+    upstream s { zone y 64k; server s.internal:9 resolve; }
+    server { listen 9000; proxy_pass s; }
+}`})
+	ups := map[string]*model.Upstream{}
+	for _, u := range cfg.Upstreams {
+		ups[u.Name] = u
+	}
+	off := false
+	want := map[string]*model.Resolver{
+		"a": {Servers: []string{"10.0.0.53"}, Valid: "30s", IPv6: &off, Timeout: "5s"},
+		"b": {Servers: []string{"[::1]:5353"}, Timeout: "5s"},
+		"c": {Servers: []string{"10.0.0.53"}, Valid: "30s", IPv6: &off, Timeout: "2s"},
+		"d": nil,
+		"s": {Servers: []string{"10.0.0.54"}},
+	}
+	for name, w := range want {
+		u := ups[name]
+		if u == nil || !reflect.DeepEqual(u.Spec.Resolver, w) {
+			t.Errorf("%s resolver = %+v, want %+v", name, u.Spec.Resolver, w)
+		}
+		if es := model.Validate(u); es != nil {
+			t.Errorf("%s: %v", name, es)
+		}
+	}
+	for _, e := range rep.Entries {
+		switch {
+		case e.Directive == "resolver" && e.Line == 6 && (e.Class != ConvertedWithNote || !strings.Contains(e.Note, "status_zone")),
+			e.Directive == "resolver" && e.Line == 11 && e.Class != Replaced,
+			(e.Directive == "resolver" || e.Directive == "resolver_timeout") && (e.Line < 6 || e.Line == 7 || e.Line == 19) && e.Class != Converted:
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range snap.GetUpstreams() {
+		if u.GetId() == ups["a"].ID {
+			r := u.GetResolver()
+			if !slices.Equal(r.GetServers(), []string{"10.0.0.53"}) || r.GetValidMs() != 30000 || !r.GetNoIpv6() || r.GetNoIpv4() || r.GetTimeoutMs() != 5000 {
+				t.Errorf("snapshot resolver = %v", r)
+			}
+		}
 	}
 }
