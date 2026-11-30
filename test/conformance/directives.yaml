@@ -1727,9 +1727,9 @@ directives:
   - name: proxy_next_upstream
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Route.spec.action.proxy.retry.on
-    note: error, timeout, http_500, http_502, http_503, http_504, off
+    note: invalid_header counts as error
   - name: proxy_next_upstream_tries
     module: ngx_http_proxy_module
     contexts: [http, server, location]
