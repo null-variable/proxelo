@@ -1,0 +1,109 @@
+{
+ "listeners": [
+  {
+   "id": "lst_main",
+   "name": "main",
+   "spec": {
+    "address": "127.0.0.1:18480",
+    "defaultSite": "site_default",
+    "tls": {
+     "sessionTimeout": "10m",
+     "sessionTicketKeys": [
+      "wOsbHCJMsYRuuZeo/j+bYcFXmHQf7h+oMCX1GRmSJWrLbG5jWAdGXF1qRMA+PK3gZxqCUGJCfcS2ynW9NBfxCplCDgWWKhuOmJdD3FLtp2M="
+     ]
+    }
+   }
+  }
+ ],
+ "certificates": [
+  {
+   "id": "cert_example",
+   "name": "example",
+   "spec": {
+    "chainPem": "-----BEGIN CERTIFICATE-----\nMIIBRzCB7qADAgECAhQ5/VVRoVJf6Tq8dsuntAVuHZRodTAKBggqhkjOPQQDAjAU\nMRIwEAYDVQQDDAlzdGFwbGUtY2EwIBcNMjYxMTMwMDQwNTI1WhgPMjEyNjExMDYw\nNDA1MjVaMBYxFDASBgNVBAMMC2V4YW1wbGUuY29tMFkwEwYHKoZIzj0CAQYIKoZI\nzj0DAQcDQgAEXau1oNH7GSUb19E5obO9cmHRWivrp4lyQYiCPkbkeuk+ggcsNhHh\nR8tZWYAT1kWHvZ+nfxc2hzQ6QGv1gs/yzaMaMBgwFgYDVR0RBA8wDYILZXhhbXBs\nZS5jb20wCgYIKoZIzj0EAwIDSAAwRQIgN4WqIuMaucxqSJan+dHUr+/HkmFAOzKg\nR8N91KWTXisCIQDx3FWgZaV2EYth4yJqkIbI+yX0HeNZ/K4haJbf60imzg==\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBXzCCAQSgAwIBAgIUQw0rZYbtOAHFC/Pn3eaEo6+gNg4wCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJc3RhcGxlLWNhMCAXDTI2MTEzMDA0MDUyNVoYDzIxMjYxMTA2\nMDQwNTI1WjAUMRIwEAYDVQQDDAlzdGFwbGUtY2EwWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAASomP152EOkJ7dB/PRE1HB9uD6XdFdv+PJCGBnJNzFghqbUU/NXL1sf\nJL3Hxm/bLH3mVieO63LWADZ6JfY4umQBozIwMDAdBgNVHQ4EFgQUD0RUgjPXA7h9\nAhuitJYxs3fDaS4wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEA\n2LbDUihYnrYbKpRvVGnH/Vmll2HZWpMQ45nxBlEaW/oCIQDnksQIMGIp8ndc8Dmv\nrkUStQXtbKXBl32uSdTDt1CBrQ==\n-----END CERTIFICATE-----\n",
+    "keyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgB9Ez2PZyGUgqbGlP\nQbZRRRXidqE4MNnLkU/cXzqPLOmhRANCAARdq7Wg0fsZJRvX0Tmhs71yYdFaK+un\niXJBiII+RuR66T6CByw2EeFHy1lZgBPWRYe9n6d/FzaHNDpAa/WCz/LN\n-----END PRIVATE KEY-----\n",
+    "ocspResponse": "MIIChQoBAKCCAn4wggJ6BgkrBgEFBQcwAQEEggJrMIICZzCBoqEWMBQxEjAQBgNVBAMMCXN0YXBsZS1jYRgPMjAyNjExMzAwNDA1MjVaMHcwdTBNMAkGBSsOAwIaBQAEFFTqMvn5sn2boSIUo8VAFIzcrwT1BBQPRFSCM9cDuH0CG6K0ljGzd8NpLgIUOf1VUaFSX+k6vHbLp7QFbh2UaHWAABgPMjAyNjExMzAwNDA1MjVaoBEYDzIxMjYxMTA2MDQwNTI1WjAKBggqhkjOPQQDAgNJADBGAiEAqBmfjueDIBrjsQ6O3AYC4ZQB+zvmkfEmlgE79iLX9xsCIQCITv7qMKAmuPn++FMZzUt0GWrGS1GLtpWbbN4vDydxhaCCAWcwggFjMIIBXzCCAQSgAwIBAgIUQw0rZYbtOAHFC/Pn3eaEo6+gNg4wCgYIKoZIzj0EAwIwFDESMBAGA1UEAwwJc3RhcGxlLWNhMCAXDTI2MTEzMDA0MDUyNVoYDzIxMjYxMTA2MDQwNTI1WjAUMRIwEAYDVQQDDAlzdGFwbGUtY2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASomP152EOkJ7dB/PRE1HB9uD6XdFdv+PJCGBnJNzFghqbUU/NXL1sfJL3Hxm/bLH3mVieO63LWADZ6JfY4umQBozIwMDAdBgNVHQ4EFgQUD0RUgjPXA7h9AhuitJYxs3fDaS4wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEA2LbDUihYnrYbKpRvVGnH/Vmll2HZWpMQ45nxBlEaW/oCIQDnksQIMGIp8ndc8DmvrkUStQXtbKXBl32uSdTDt1CBrQ=="
+   }
+  },
+  {
+   "id": "cert_other",
+   "name": "other",
+   "spec": {
+    "chainPem": "-----BEGIN CERTIFICATE-----\nMIIBejCCASCgAwIBAgIULC5oxdP7pg/q4eYFKQZEWyyMK44wCgYIKoZIzj0EAwIw\nFjEUMBIGA1UEAwwLZXhhbXBsZS5jb20wIBcNMjYxMTI2MDQwNTIxWhgPMjEyNjEx\nMDIwNDA1MjFaMBYxFDASBgNVBAMMC2V4YW1wbGUuY29tMFkwEwYHKoZIzj0CAQYI\nKoZIzj0DAQcDQgAETCEw/wDuNWjDzlfXD5TrtwL1KdSMup2j1NAnEQkOsyjBc7Pa\nnQo/jrWkn370otu8YDHeJDgS2yBl0x1G87ZOx6NKMEgwHQYDVR0OBBYEFIf66DqV\nnx4HxWQjNFzJ3oJunKEOMA8GA1UdEwEB/wQFMAMBAf8wFgYDVR0RBA8wDYILZXhh\nbXBsZS5jb20wCgYIKoZIzj0EAwIDSAAwRQIgZxYAF+Wd5HzLjAS4VbJ+d09DbaDl\nMY9+mJuutLD3sW8CIQCeWVxaqWiRZjIBCet9UaGgdZ/bcTc/kxEePvMXpmkJdA==\n-----END CERTIFICATE-----\n",
+    "keyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgMBd8Cw+YV94vxPzc\n0QVvQfhM4kIMspeFWTIEJi3HSYihRANCAARMITD/AO41aMPOV9cPlOu3AvUp1Iy6\nnaPU0CcRCQ6zKMFzs9qdCj+OtaSffvSi27xgMd4kOBLbIGXTHUbztk7H\n-----END PRIVATE KEY-----\n"
+   }
+  }
+ ],
+ "sites": [
+  {
+   "id": "site_default",
+   "name": "default",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "rejectHandshake": true
+   }
+  },
+  {
+   "id": "site_example",
+   "name": "example",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "certificates": [
+     "cert_example"
+    ],
+    "return": {
+     "status": 200,
+     "text": "example $ssl_server_name\n"
+    }
+   }
+  },
+  {
+   "id": "site_other",
+   "name": "other",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "other.example.com"
+     }
+    ],
+    "certificates": [
+     "cert_other"
+    ],
+    "return": {
+     "status": 200,
+     "text": "other $ssl_server_name\n"
+    }
+   }
+  },
+  {
+   "id": "site_closed",
+   "name": "closed",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "closed.example.com"
+     }
+    ],
+    "rejectHandshake": true
+   }
+  }
+ ]
+}

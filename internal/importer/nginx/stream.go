@@ -1,6 +1,7 @@
 package nginx
 
 import (
+	"encoding/base64"
 	"strings"
 
 	"github.com/null-variable/proxelo/internal/model"
@@ -74,6 +75,8 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 	var listens []listen
 	sp := model.StreamSpec{}
 	var tls model.ListenerTLS
+	// ssl_stapling_file contents (DER).
+	var ocsp string
 	cert, key := "", ""
 	var limits []limitConn
 	for _, e := range d.Block {
@@ -163,8 +166,17 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			key = firstArg(a)
 			c.note(e, Converted, "")
 		case "ssl_protocols", "ssl_ciphers", "ssl_prefer_server_ciphers", "ssl_ecdh_curve", "ssl_session_tickets",
-			"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth", "ssl_conf_command":
+			"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth", "ssl_conf_command",
+			"ssl_session_timeout", "ssl_session_ticket_key", "ssl_crl", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate",
+			"ssl_stapling_responder":
 			c.tlsDirective(e, &tls)
+		case "ssl_stapling_file":
+			if der, ok := c.lookupFile(firstArg(a)); ok {
+				ocsp = der
+				c.note(e, Converted, "")
+			} else {
+				c.note(e, ConvertedWithNote, "the response file is not in the upload")
+			}
 		case "proxy_ssl":
 			c.note(e, ConvertedWithNote, "set tls on the upstream")
 		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout", "resolver":
@@ -196,6 +208,9 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			t := tls
 			if id, note := c.certificate(cert, key); id != "" {
 				t.DefaultCertificate = id
+				if ocsp != "" {
+					c.certByID(id).Spec.OCSPResponse = base64.StdEncoding.EncodeToString([]byte(ocsp))
+				}
 			} else {
 				c.note(d, ConvertedWithNote, note)
 			}

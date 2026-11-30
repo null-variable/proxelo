@@ -8,6 +8,7 @@ package compile
 import (
 	"cmp"
 	"crypto/sha256"
+	"encoding/base64"
 	"fmt"
 	"math"
 	"reflect"
@@ -115,8 +116,9 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			continue
 		}
 		certPos[ct.ID] = uint32(len(snap.Certificates))
+		ocsp, _ := base64.StdEncoding.DecodeString(ct.Spec.OCSPResponse)
 		snap.Certificates = append(snap.Certificates, &snapshotv1.Certificate{
-			Id: ct.ID, ChainPem: ct.Spec.ChainPEM, KeyPem: ct.Spec.KeyPEM,
+			Id: ct.ID, ChainPem: ct.Spec.ChainPEM, KeyPem: ct.Spec.KeyPEM, OcspResponse: ocsp,
 		})
 	}
 	cert := func(path, id string) (uint32, bool) {
@@ -190,6 +192,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			}
 		}
 		out.RedirectHttps = s.Spec.RedirectHTTPToHTTPS
+		out.RejectHandshake = s.Spec.RejectHandshake
 		st := &site{
 			c: c, out: out, routes: routes, upstreams: upstreams, policies: policies,
 			snap: snap, logs: logs, zones: zs,
@@ -237,15 +240,17 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		out.QueueTimeoutMs = millis(sp.Queue.Timeout)
 		if t := sp.TLS; t != nil {
 			out.Tls = &snapshotv1.UpstreamTls{
-				ServerName:   t.ServerName,
-				Sni:          t.SNI,
-				Verify:       t.Verify,
-				Ca:           t.CA,
-				Depth:        t.Depth,
-				MinVersion:   tlsVersions[t.MinVersion],
-				MaxVersion:   tlsVersions[t.MaxVersion],
-				Ciphers:      t.Ciphers,
-				Ciphersuites: t.Ciphersuites,
+				ServerName:     t.ServerName,
+				Sni:            t.SNI,
+				Verify:         t.Verify,
+				Ca:             t.CA,
+				Depth:          t.Depth,
+				MinVersion:     tlsVersions[t.MinVersion],
+				MaxVersion:     tlsVersions[t.MaxVersion],
+				Ciphers:        t.Ciphers,
+				Ciphersuites:   t.Ciphersuites,
+				Crl:            t.CRL,
+				NoSessionReuse: t.NoSessionReuse,
 			}
 			if id := t.Certificate; id != "" {
 				if i, ok := cert(fmt.Sprintf("upstreams[%s].spec.tls.certificate", u.ID), id); ok {
@@ -346,9 +351,15 @@ func listenerTLS(t *model.ListenerTLS) *snapshotv1.ListenerTls {
 		NoSessionTickets:    t.NoSessionTickets,
 		SessionCacheSize:    t.SessionCacheSize,
 		DhParams:            t.DHParams,
+		SessionTimeoutS:     seconds(t.SessionTimeout),
+	}
+	for _, k := range t.SessionTicketKeys {
+		// Validation checked the encoding and size.
+		b, _ := base64.StdEncoding.DecodeString(k)
+		out.SessionTicketKeys = append(out.SessionTicketKeys, b)
 	}
 	if a := t.ClientAuth; a != nil {
-		out.ClientAuth = &snapshotv1.ClientAuth{Mode: clientAuthModes[a.Mode], Ca: a.CA, Depth: a.Depth}
+		out.ClientAuth = &snapshotv1.ClientAuth{Mode: clientAuthModes[a.Mode], Ca: a.CA, Depth: a.Depth, Crl: a.CRL}
 	}
 	return out
 }

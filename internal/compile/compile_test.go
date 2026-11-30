@@ -3,6 +3,7 @@ package compile
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -1401,4 +1402,76 @@ func TestCompileAliasLimitExceptSatisfy(t *testing.T) {
 	if es := model.Validate(bad); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == "spec.action.static.alias" }) {
 		t.Errorf("regex alias: %v", es)
 	}
+}
+
+func TestCompileTLSSessionsAndRevocation(t *testing.T) {
+	read := func(n string) string {
+		b, err := os.ReadFile("../importer/nginx/testdata/" + n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	key := bytes.Repeat([]byte{7}, 48)
+	cfg := validConfig()
+	cfg.Certificates = []*model.Certificate{{Meta: meta("cert_a", "a"), Spec: model.CertificateSpec{
+		ChainPEM: read("cert.pem"), KeyPEM: read("key.pem"), OCSPResponse: base64.StdEncoding.EncodeToString([]byte(read("ocsp.der"))),
+	}}}
+	cfg.Listeners[0].Spec.TLS = &model.ListenerTLS{
+		DefaultCertificate: "cert_a", SessionTimeout: "10m",
+		SessionTicketKeys: []string{base64.StdEncoding.EncodeToString(key)},
+		ClientAuth:        &model.ClientAuth{Mode: model.ClientAuthOptional, CA: read("ca.pem"), CRL: read("ca.crl")},
+	}
+	cfg.Sites[0].Spec.Certificates = []string{"cert_a"}
+	cfg.Sites[0].Spec.RejectHandshake = true
+	cfg.Upstreams[0].Spec.TLS = &model.UpstreamTLS{Verify: true, CRL: read("ca.crl"), NoSessionReuse: true}
+	for _, r := range []model.Resource{cfg.Listeners[0], cfg.Certificates[0], cfg.Upstreams[0]} {
+		if es := model.Validate(r); es != nil {
+			t.Fatal(es)
+		}
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lt := snap.GetListeners()[0].GetTls()
+	if lt.GetSessionTimeoutS() != 600 || len(lt.GetSessionTicketKeys()) != 1 || !bytes.Equal(lt.GetSessionTicketKeys()[0], key) {
+		t.Errorf("listener tls = %v", lt)
+	}
+	if lt.GetClientAuth().GetCrl() == "" {
+		t.Error("client crl missing")
+	}
+	if c := snap.GetCertificates()[0]; string(c.GetOcspResponse()) != read("ocsp.der") {
+		t.Error("ocsp response missing")
+	}
+	if !snap.GetSites()[0].GetRejectHandshake() {
+		t.Error("reject_handshake missing")
+	}
+	if u := snap.GetUpstreams()[0].GetTls(); u.GetCrl() == "" || !u.GetNoSessionReuse() {
+		t.Errorf("upstream tls = %v", u)
+	}
+
+	bad := func(r model.Resource, path string) {
+		t.Helper()
+		if es := model.Validate(r); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
+			t.Errorf("want error at %s, got %v", path, es)
+		}
+	}
+	l := *cfg.Listeners[0]
+	lt2 := *l.Spec.TLS
+	lt2.SessionTicketKeys = []string{base64.StdEncoding.EncodeToString(key[:32])}
+	lt2.SessionTimeout = "1500ms"
+	ca := *lt2.ClientAuth
+	ca.CRL = read("ca.pem")
+	lt2.ClientAuth = &ca
+	l.Spec.TLS = &lt2
+	bad(&l, "spec.tls.sessionTicketKeys[0]")
+	bad(&l, "spec.tls.sessionTimeout")
+	bad(&l, "spec.tls.clientAuth.crl")
+	u := *cfg.Upstreams[0]
+	u.Spec.TLS = &model.UpstreamTLS{CRL: read("ca.crl")}
+	bad(&u, "spec.tls.crl")
+	ct := *cfg.Certificates[0]
+	ct.Spec.OCSPResponse = "!!"
+	bad(&ct, "spec.ocspResponse")
 }

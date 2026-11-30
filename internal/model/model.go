@@ -166,6 +166,14 @@ type ListenerTLS struct {
 	DHParams string `json:"dhParams,omitempty"`
 	// Client certificate check (nginx ssl_verify_client). Nil: none.
 	ClientAuth *ClientAuth `json:"clientAuth,omitempty"`
+	// How long a session stays resumable, e.g. "10m" (nginx
+	// ssl_session_timeout). Empty: "5m".
+	SessionTimeout string `json:"sessionTimeout,omitempty"`
+	// Session ticket keys, base64 of 48 or 80 bytes as in nginx
+	// ssl_session_ticket_key files: the first encrypts, all decrypt. Listeners
+	// with the same keys resume each other's sessions. Empty: a random key
+	// per snapshot. Never returned by the API.
+	SessionTicketKeys []string `json:"sessionTicketKeys,omitempty"`
 }
 
 type ClientAuthMode string
@@ -185,6 +193,8 @@ type ClientAuth struct {
 	CA string `json:"ca,omitempty"`
 	// Chain length at most (nginx ssl_verify_depth). Zero: 1.
 	Depth uint32 `json:"depth,omitempty"`
+	// PEM revocation lists checked for the whole chain (nginx ssl_crl).
+	CRL string `json:"crl,omitempty"`
 }
 
 // Site groups routes served for a set of hostnames (nginx server).
@@ -209,6 +219,10 @@ type SiteSpec struct {
 	Certificates []string `json:"certificates,omitempty"`
 	// On plain listeners, answer every request with a 301 to https.
 	RedirectHTTPToHTTPS bool `json:"redirectHttpToHttps,omitempty"`
+	// Fail TLS handshakes for the site's names with unrecognized_name (nginx
+	// ssl_reject_handshake). On a listener's default site it covers
+	// handshakes without SNI and names no site serves.
+	RejectHandshake bool `json:"rejectHandshake,omitempty"`
 	// Policy IDs applied to every route of the site.
 	Policies []string `json:"policies,omitempty"`
 	// Core HTTP settings of the site's requests; routes override them
@@ -936,6 +950,11 @@ type UpstreamTLS struct {
 	Ciphers string `json:"ciphers,omitempty"`
 	// TLS 1.3 suites. Empty: OpenSSL's.
 	Ciphersuites string `json:"ciphersuites,omitempty"`
+	// PEM revocation lists checked with verify (nginx proxy_ssl_crl).
+	CRL string `json:"crl,omitempty"`
+	// Full handshake on every connection (nginx proxy_ssl_session_reuse
+	// off). Otherwise each target's last session is resumed.
+	NoSessionReuse bool `json:"noSessionReuse,omitempty"`
 }
 
 type Target struct {
@@ -1082,6 +1101,9 @@ type CertificateSpec struct {
 	KeyPEM string `json:"keyPem,omitempty"`
 	// For acme: the names to issue for.
 	Domains []string `json:"domains,omitempty"`
+	// Base64 DER OCSP response stapled when a client asks for status (nginx
+	// ssl_stapling with ssl_stapling_file). Empty: none.
+	OCSPResponse string `json:"ocspResponse,omitempty"`
 	// Set by the control plane.
 	Status CertStatus `json:"status,omitzero"`
 }

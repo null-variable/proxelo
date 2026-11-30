@@ -1,7 +1,9 @@
 package nginx
 
 import (
+	"encoding/base64"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -890,5 +892,105 @@ http {
 		if class[k] != want {
 			t.Errorf("%s = %s, want %s", k, class[k], want)
 		}
+	}
+}
+
+func TestTLSSessionsStaplingReject(t *testing.T) {
+	key := strings.Repeat("k", 80)
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    server {
+        listen 443 ssl default_server;
+        ssl_reject_handshake on;
+    }
+    server {
+        listen 443 ssl;
+        server_name example.com;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_session_timeout 10m;
+        ssl_session_ticket_key /etc/nginx/ticket.key;
+        ssl_verify_client optional;
+        ssl_client_certificate /etc/nginx/ca.pem;
+        ssl_crl /etc/nginx/ca.crl;
+        ssl_stapling on;
+        ssl_stapling_file /etc/nginx/ocsp.der;
+        return 200 ok;
+    }
+}`,
+		"/etc/nginx/c.pem":      testdata(t, "cert.pem"),
+		"/etc/nginx/k.pem":      testdata(t, "key.pem"),
+		"/etc/nginx/ca.pem":     testdata(t, "ca.pem"),
+		"/etc/nginx/ca.crl":     testdata(t, "ca.crl"),
+		"/etc/nginx/ticket.key": key,
+		"/etc/nginx/ocsp.der":   testdata(t, "ocsp.der"),
+	})
+	l := cfg.Listeners[0].Spec.TLS
+	if l.SessionTimeout != "10m" || len(l.SessionTicketKeys) != 1 || l.SessionTicketKeys[0] != base64.StdEncoding.EncodeToString([]byte(key)) {
+		t.Errorf("tls = %+v", l)
+	}
+	if l.ClientAuth == nil || !strings.Contains(l.ClientAuth.CRL, "X509 CRL") {
+		t.Errorf("clientAuth = %+v", l.ClientAuth)
+	}
+	var reject, other *model.Site
+	for _, s := range cfg.Sites {
+		if s.Spec.RejectHandshake {
+			reject = s
+		} else {
+			other = s
+		}
+	}
+	if reject == nil || other == nil || cfg.Listeners[0].Spec.DefaultSite != reject.ID {
+		t.Fatalf("sites = %+v", cfg.Sites)
+	}
+	if got := cfg.Certificates[0].Spec.OCSPResponse; got != base64.StdEncoding.EncodeToString([]byte(testdata(t, "ocsp.der"))) {
+		t.Errorf("ocsp = %q", got)
+	}
+	class := map[string]Class{}
+	for _, e := range rep.Entries {
+		class[e.Directive] = e.Class
+	}
+	for d, want := range map[string]Class{
+		"ssl_reject_handshake": Converted, "ssl_session_timeout": Converted, "ssl_session_ticket_key": Converted,
+		"ssl_crl": Converted, "ssl_stapling_file": Converted, "ssl_stapling": ConvertedWithNote,
+	} {
+		if class[d] != want {
+			t.Errorf("%s = %s, want %s", d, class[d], want)
+		}
+	}
+}
+
+func testdata(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestStreamTLSSessions(t *testing.T) {
+	cfg, _ := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+stream {
+    server {
+        listen 8443 ssl;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_session_timeout 2m;
+        ssl_stapling_file /etc/nginx/ocsp.der;
+        proxy_pass 127.0.0.1:9000;
+    }
+}`,
+		"/etc/nginx/c.pem":    testdata(t, "cert.pem"),
+		"/etc/nginx/k.pem":    testdata(t, "key.pem"),
+		"/etc/nginx/ocsp.der": testdata(t, "ocsp.der"),
+	})
+	if tls := cfg.Streams[0].Spec.TLS; tls == nil || tls.SessionTimeout != "2m" {
+		t.Errorf("stream tls = %+v", tls)
+	}
+	if cfg.Certificates[0].Spec.OCSPResponse == "" {
+		t.Error("stapling file not attached")
 	}
 }

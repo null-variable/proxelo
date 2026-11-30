@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -123,6 +124,18 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 			}
 			if a.CA != "" {
 				checkPEM(es, "spec.tls.clientAuth.ca", a.CA, "CERTIFICATE")
+			}
+			if a.CRL != "" {
+				checkPEM(es, "spec.tls.clientAuth.crl", a.CRL, "X509 CRL")
+			}
+		}
+		checkDuration(es, "spec.tls.sessionTimeout", t.SessionTimeout)
+		if d, err := time.ParseDuration(t.SessionTimeout); err == nil && d%time.Second != 0 {
+			es.add("spec.tls.sessionTimeout", "must be whole seconds")
+		}
+		for i, k := range t.SessionTicketKeys {
+			if b, err := base64.StdEncoding.DecodeString(k); err != nil || (len(b) != 48 && len(b) != 80) {
+				es.add(fmt.Sprintf("spec.tls.sessionTicketKeys[%d]", i), "must be base64 of 48 or 80 bytes")
 			}
 		}
 	}
@@ -290,6 +303,11 @@ func (s *CertificateSpec) validate(es *FieldErrors) {
 		if s.ChainPEM != "" && s.KeyPEM != "" {
 			if _, err := ParseCertificate(s.ChainPEM, s.KeyPEM); err != nil {
 				es.add("spec.chainPem", "%v", err)
+			}
+		}
+		if s.OCSPResponse != "" {
+			if _, err := base64.StdEncoding.DecodeString(s.OCSPResponse); err != nil {
+				es.add("spec.ocspResponse", "must be base64 DER")
 			}
 		}
 	case CertACME:
@@ -1675,6 +1693,12 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 		checkTLSVersions(es, "spec.tls", t.MinVersion, t.MaxVersion)
 		if t.CA != "" {
 			checkPEM(es, "spec.tls.ca", t.CA, "CERTIFICATE")
+		}
+		if t.CRL != "" {
+			checkPEM(es, "spec.tls.crl", t.CRL, "X509 CRL")
+			if !t.Verify {
+				es.add("spec.tls.crl", "needs verify")
+			}
 		}
 		if t.ServerName != "" && strings.ContainsAny(t.ServerName, " /:") {
 			es.add("spec.tls.serverName", "must be a host name")

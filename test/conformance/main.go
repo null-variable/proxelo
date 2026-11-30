@@ -19,6 +19,7 @@ import (
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -190,6 +191,10 @@ type Req struct {
 	// Sent before the request on its connection, such as a PROXY protocol
 	// line; "\r\n" in it is a line end.
 	Preface string `yaml:"preface,omitempty"`
+	// Speak TLS, sending this SNI name ("-" for none). The certificate is
+	// not checked; the answer records the handshake error and the subject
+	// and stapled OCSP status of the certificate.
+	TLS string `yaml:"tls,omitempty"`
 }
 
 func (r Req) String() string {
@@ -245,6 +250,10 @@ type Response struct {
 	Body     string // first bytes, for the report
 	Upstream *EchoRecord
 	Err      string
+	// With Req.TLS: the certificate's subject and whether an OCSP response
+	// was stapled.
+	Cert   string
+	Staple bool
 }
 
 // CaseResult is a case's outcome.
@@ -523,6 +532,10 @@ func waitListening(ctx context.Context, port int) error {
 func sendAll(ctx context.Context, reqs []Req, up *echo) []Response {
 	out := make([]Response, len(reqs))
 	for i, r := range reqs {
+		if r.TLS != "" {
+			out[i] = sendTLS(ctx, r, up)
+			continue
+		}
 		out[i] = send(ctx, newClient(r.Preface), r, up)
 	}
 	return out
@@ -555,8 +568,42 @@ func newClient(preface string) *http.Client {
 	}
 }
 
-func send(ctx context.Context, client *http.Client, r Req, up *echo) Response {
-	url := fmt.Sprintf("http://127.0.0.1:%d%s", listenPort, r.Target)
+// sendTLS sends r over TLS, recording the handshake: its error (only the
+// TLS alert, which is what servers have in common) or the certificate and
+// staple.
+func sendTLS(ctx context.Context, r Req, up *echo) Response {
+	var state tls.ConnectionState
+	cfg := &tls.Config{
+		InsecureSkipVerify: true,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			state = cs
+			return nil
+		},
+	}
+	if r.TLS != "-" {
+		cfg.ServerName = r.TLS
+	}
+	client := &http.Client{
+		Timeout:       10 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		Transport:     &http.Transport{DisableKeepAlives: true, DisableCompression: true, TLSClientConfig: cfg},
+	}
+	out := send(ctx, client, r, up, "https")
+	if out.Err != "" {
+		if _, alert, ok := strings.Cut(out.Err, "remote error: "); ok {
+			out.Err = "tls alert: " + alert
+		}
+		return out
+	}
+	if len(state.PeerCertificates) > 0 {
+		out.Cert = state.PeerCertificates[0].Subject.String()
+	}
+	out.Staple = len(state.OCSPResponse) > 0
+	return out
+}
+
+func send(ctx context.Context, client *http.Client, r Req, up *echo, scheme ...string) Response {
+	url := fmt.Sprintf("%s://127.0.0.1:%d%s", cmpOr(strings.Join(scheme, ""), "http"), listenPort, r.Target)
 	req, err := http.NewRequestWithContext(ctx, cmpOr(r.Method, http.MethodGet), url, strings.NewReader(r.Body))
 	if err != nil {
 		return Response{Err: err.Error()}
@@ -633,6 +680,12 @@ func compare(n, p Response, ignore []string) []string {
 	}
 	if n.Status != p.Status {
 		d = append(d, fmt.Sprintf("status: nginx %d, proxelo %d", n.Status, p.Status))
+	}
+	if n.Cert != p.Cert {
+		d = append(d, fmt.Sprintf("certificate: nginx %q, proxelo %q", n.Cert, p.Cert))
+	}
+	if n.Staple != p.Staple {
+		d = append(d, fmt.Sprintf("stapled: nginx %t, proxelo %t", n.Staple, p.Staple))
 	}
 	skip := map[string]bool{}
 	for _, h := range ignore {

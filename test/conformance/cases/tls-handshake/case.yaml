@@ -1,0 +1,10 @@
+directives: [ssl_reject_handshake, ssl_stapling, ssl_stapling_file, ssl_session_timeout, ssl_session_ticket_key, ssl_certificate]
+requests:
+  # The stapled certificate, then one without a response.
+  - {target: /, headers: {Host: example.com}, tls: example.com}
+  - {target: /, headers: {Host: other.example.com}, tls: other.example.com}
+  # ssl_reject_handshake: by name, and on the default server for no SNI
+  # and unknown names.
+  - {target: /, headers: {Host: closed.example.com}, tls: closed.example.com}
+  - {target: /, headers: {Host: x}, tls: "-"}
+  - {target: /, headers: {Host: unknown.test}, tls: unknown.test}

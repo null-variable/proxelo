@@ -1,6 +1,7 @@
 package nginx
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"reflect"
@@ -138,6 +139,15 @@ func (c *converter) listener(l listen) *model.Listener {
 	return x
 }
 
+func (c *converter) certByID(id string) *model.Certificate {
+	for _, ct := range c.cfg.Certificates {
+		if ct.ID == id {
+			return ct
+		}
+	}
+	panic("unknown certificate " + id)
+}
+
 // certificate makes a certificate from files in the upload.
 func (c *converter) certificate(cert, key string) (string, string) {
 	k := [2]string{cert, key}
@@ -168,6 +178,8 @@ type srv struct {
 	tls       model.ListenerTLS
 	tlsSet    bool
 	cert, key string
+	// ssl_stapling_file contents (DER).
+	ocsp string
 }
 
 func (c *converter) server(d *Directive, sc scope) {
@@ -200,11 +212,22 @@ func (c *converter) server(d *Directive, sc scope) {
 			s.cert = firstArg(a)
 		case "ssl_certificate_key":
 			s.key = firstArg(a)
+		case "ssl_stapling_file":
+			if der, ok := c.lookupFile(firstArg(a)); ok {
+				s.ocsp = der
+				c.note(e, Converted, "")
+			} else {
+				c.note(e, ConvertedWithNote, "the response file is not in the upload")
+			}
 		case "ssl_protocols", "ssl_ciphers", "ssl_prefer_server_ciphers", "ssl_ecdh_curve", "ssl_session_tickets",
 			"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth",
-			"ssl_session_timeout", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate", "ssl_conf_command":
+			"ssl_session_timeout", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate", "ssl_conf_command",
+			"ssl_session_ticket_key", "ssl_crl", "ssl_stapling_responder":
 			c.tlsDirective(e, &s.tls)
 			s.tlsSet = true
+		case "ssl_reject_handshake":
+			site.Spec.RejectHandshake = firstArg(a) == "on"
+			c.note(e, Converted, "")
 		case "ssl":
 			c.note(e, ConvertedWithNote, "use listen ... ssl")
 			for i := range listens {
@@ -269,6 +292,9 @@ func (c *converter) server(d *Directive, sc scope) {
 		id, note := c.certificate(s.cert, s.key)
 		if id != "" {
 			site.Spec.Certificates = []string{id}
+			if s.ocsp != "" {
+				c.certByID(id).Spec.OCSPResponse = base64.StdEncoding.EncodeToString([]byte(s.ocsp))
+			}
 		} else {
 			c.note(d, ConvertedWithNote, note)
 		}
@@ -437,6 +463,37 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 		}
 		t.ClientAuth.Depth = atou(firstArg(a))
 		c.note(e, Converted, "")
+	case "ssl_session_timeout":
+		t.SessionTimeout = duration(firstArg(a))
+		c.note(e, Converted, "")
+	case "ssl_session_ticket_key":
+		key, ok := c.lookupFile(firstArg(a))
+		switch {
+		case !ok:
+			c.note(e, ConvertedWithNote, "the key file is not in the upload")
+		case len(key) != 48 && len(key) != 80:
+			c.note(e, Unsupported, "a key file has 48 or 80 bytes")
+		default:
+			t.SessionTicketKeys = append(t.SessionTicketKeys, base64.StdEncoding.EncodeToString([]byte(key)))
+			c.note(e, Converted, "")
+		}
+	case "ssl_crl":
+		pem, ok := c.lookupFile(firstArg(a))
+		if !ok {
+			c.note(e, ConvertedWithNote, "the CRL file is not in the upload")
+			return
+		}
+		if t.ClientAuth == nil {
+			t.ClientAuth = &model.ClientAuth{}
+		}
+		t.ClientAuth.CRL = pem
+		c.note(e, Converted, "")
+	case "ssl_stapling":
+		if firstArg(a) == "on" {
+			c.note(e, ConvertedWithNote, "responses are stapled from ssl_stapling_file only; none are fetched")
+		} else {
+			c.note(e, Converted, "")
+		}
 	case "ssl_conf_command":
 		if len(a) == 2 && a[0] == "Ciphersuites" {
 			t.Ciphersuites = a[1]
@@ -469,6 +526,10 @@ func mergeTLS(dst *model.ListenerTLS, src model.ListenerTLS) {
 	dst.NoSessionTickets = dst.NoSessionTickets || src.NoSessionTickets
 	if dst.SessionCacheSize == 0 {
 		dst.SessionCacheSize = src.SessionCacheSize
+	}
+	set(&dst.SessionTimeout, src.SessionTimeout)
+	if len(dst.SessionTicketKeys) == 0 {
+		dst.SessionTicketKeys = src.SessionTicketKeys
 	}
 	if dst.ClientAuth == nil && src.ClientAuth != nil {
 		ca := *src.ClientAuth
@@ -752,7 +813,8 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			memcachedKey = firstArg(a)
 			c.note(e, Converted, "")
 		case "proxy_ssl_server_name", "proxy_ssl_name", "proxy_ssl_verify", "proxy_ssl_trusted_certificate",
-			"proxy_ssl_protocols", "proxy_ssl_ciphers", "proxy_ssl_certificate", "proxy_ssl_certificate_key", "proxy_ssl_verify_depth":
+			"proxy_ssl_protocols", "proxy_ssl_ciphers", "proxy_ssl_certificate", "proxy_ssl_certificate_key", "proxy_ssl_verify_depth",
+			"proxy_ssl_crl", "proxy_ssl_session_reuse":
 			c.note(e, ConvertedWithNote, "set it on the upstream (tls) or the route's policies")
 		case "expires":
 			c.note(e, Replaced, "set Cache-Control with a headers policy")

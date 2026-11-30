@@ -52,7 +52,7 @@ func Prepare(r Resource) {
 }
 
 // SecretFields are the JSON names of fields the API never returns.
-var SecretFields = []string{"keyPem", "clientSecret"}
+var SecretFields = []string{"keyPem", "clientSecret", "sessionTicketKeys"}
 
 // Redacted returns r as the API shows it: private keys and client secrets
 // are never returned.
@@ -72,6 +72,22 @@ func Redacted(r Resource) Resource {
 			out.Spec.OIDC = &oc
 			return &out
 		}
+	case *Listener:
+		if t := v.Spec.TLS; t != nil && len(t.SessionTicketKeys) > 0 {
+			out := *v
+			tc := *t
+			tc.SessionTicketKeys = nil
+			out.Spec.TLS = &tc
+			return &out
+		}
+	case *Stream:
+		if t := v.Spec.TLS; t != nil && len(t.SessionTicketKeys) > 0 {
+			out := *v
+			tc := *t
+			tc.SessionTicketKeys = nil
+			out.Spec.TLS = &tc
+			return &out
+		}
 	}
 	return r
 }
@@ -88,5 +104,19 @@ func KeepSecrets(r, cur Resource) {
 		if c, ok := cur.(*Policy); ok && v.Spec.OIDC != nil && v.Spec.OIDC.ClientSecret == "" && c.Spec.OIDC != nil {
 			v.Spec.OIDC.ClientSecret = c.Spec.OIDC.ClientSecret
 		}
+	case *Listener:
+		if c, ok := cur.(*Listener); ok {
+			keepTicketKeys(v.Spec.TLS, c.Spec.TLS)
+		}
+	case *Stream:
+		if c, ok := cur.(*Stream); ok {
+			keepTicketKeys(v.Spec.TLS, c.Spec.TLS)
+		}
+	}
+}
+
+func keepTicketKeys(t, cur *ListenerTLS) {
+	if t != nil && cur != nil && len(t.SessionTicketKeys) == 0 {
+		t.SessionTicketKeys = cur.SessionTicketKeys
 	}
 }

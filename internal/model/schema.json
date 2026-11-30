@@ -425,6 +425,10 @@
           "type": "string",
           "description": "PEM private key. Never returned by the API."
         },
+        "ocspResponse": {
+          "type": "string",
+          "description": "Base64 DER OCSP response stapled when a client asks for status (nginx ssl_stapling with ssl_stapling_file). Empty: none."
+        },
         "source": {
           "type": "string",
           "description": "\"upload\" (default) or \"acme\".",
@@ -444,6 +448,7 @@
         "chainPem",
         "keyPem",
         "domains",
+        "ocspResponse",
         "status"
       ]
     },
@@ -524,6 +529,10 @@
           "type": "string",
           "description": "PEM CA certificates that sign client certificates (nginx ssl_client_certificate). Required unless mode is optional_no_ca."
         },
+        "crl": {
+          "type": "string",
+          "description": "PEM revocation lists checked for the whole chain (nginx ssl_crl)."
+        },
         "depth": {
           "type": "integer",
           "description": "Chain length at most (nginx ssl_verify_depth). Zero: 1.",
@@ -541,7 +550,8 @@
       "x-order": [
         "mode",
         "ca",
-        "depth"
+        "depth",
+        "crl"
       ],
       "required": [
         "mode"
@@ -1698,6 +1708,17 @@
           "type": "integer",
           "description": "Sessions kept for resumption by ID, per worker (nginx ssl_session_cache builtin:N). Zero: no cache.",
           "minimum": 0
+        },
+        "sessionTicketKeys": {
+          "type": "array",
+          "description": "Session ticket keys, base64 of 48 or 80 bytes as in nginx ssl_session_ticket_key files: the first encrypts, all decrypt. Listeners with the same keys resume each other's sessions. Empty: a random key per snapshot. Never returned by the API.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "sessionTimeout": {
+          "type": "string",
+          "description": "How long a session stays resumable, e.g. \"10m\" (nginx ssl_session_timeout). Empty: \"5m\"."
         }
       },
       "x-order": [
@@ -1711,7 +1732,9 @@
         "noSessionTickets",
         "sessionCacheSize",
         "dhParams",
-        "clientAuth"
+        "clientAuth",
+        "sessionTimeout",
+        "sessionTicketKeys"
       ]
     },
     "LookupSpec": {
@@ -2829,6 +2852,10 @@
           "type": "boolean",
           "description": "On plain listeners, answer every request with a 301 to https."
         },
+        "rejectHandshake": {
+          "type": "boolean",
+          "description": "Fail TLS handshakes for the site's names with unrecognized_name (nginx ssl_reject_handshake). On a listener's default site it covers handshakes without SNI and names no site serves."
+        },
         "return": {
           "$ref": "#/$defs/ReturnAction",
           "description": "Server-level return, after Rewrite.",
@@ -2859,6 +2886,7 @@
         "errorPages",
         "certificates",
         "redirectHttpToHttps",
+        "rejectHandshake",
         "policies",
         "http"
       ],
@@ -3430,6 +3458,10 @@
           "type": "string",
           "description": "TLS 1.3 suites. Empty: OpenSSL's."
         },
+        "crl": {
+          "type": "string",
+          "description": "PEM revocation lists checked with verify (nginx proxy_ssl_crl)."
+        },
         "depth": {
           "type": "integer",
           "description": "Chain length at most (nginx proxy_ssl_verify_depth). Zero: 1.",
@@ -3441,6 +3473,10 @@
         "minVersion": {
           "type": "string",
           "description": "\"1.0\" to \"1.3\". Empty: \"1.2\" and \"1.3\" (nginx proxy_ssl_protocols)."
+        },
+        "noSessionReuse": {
+          "type": "boolean",
+          "description": "Full handshake on every connection (nginx proxy_ssl_session_reuse off). Otherwise each target's last session is resumed."
         },
         "serverName": {
           "type": "string",
@@ -3465,7 +3501,9 @@
         "minVersion",
         "maxVersion",
         "ciphers",
-        "ciphersuites"
+        "ciphersuites",
+        "crl",
+        "noSessionReuse"
       ]
     },
     "UseridFilter": {

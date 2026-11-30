@@ -18,4 +18,23 @@ func TestSecretsRedactedAndKept(t *testing.T) {
 	if back.Spec.KeyPEM != "k" {
 		t.Errorf("key %q", back.Spec.KeyPEM)
 	}
+	for _, r := range []Resource{
+		&Listener{Spec: ListenerSpec{TLS: &ListenerTLS{SessionTicketKeys: []string{"t"}}}},
+		&Stream{Spec: StreamSpec{TLS: &ListenerTLS{SessionTicketKeys: []string{"t"}}}},
+	} {
+		shown := Redacted(r)
+		tls := func(r Resource) *ListenerTLS {
+			if l, ok := r.(*Listener); ok {
+				return l.Spec.TLS
+			}
+			return r.(*Stream).Spec.TLS
+		}
+		if len(tls(shown).SessionTicketKeys) != 0 || len(tls(r).SessionTicketKeys) != 1 {
+			t.Fatalf("%T: shown %v, stored %v", r, tls(shown).SessionTicketKeys, tls(r).SessionTicketKeys)
+		}
+		KeepSecrets(shown, r)
+		if got := tls(shown).SessionTicketKeys; len(got) != 1 || got[0] != "t" {
+			t.Errorf("%T kept %v", r, got)
+		}
+	}
 }

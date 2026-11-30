@@ -1667,8 +1667,8 @@ directives:
   - name: proxy_ssl_session_reuse
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
-    note: every connection does a full handshake; idle connections are reused
+    status: implemented
+    field: Upstream.spec.tls.noSessionReuse
   - name: proxy_ssl_protocols
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1707,7 +1707,8 @@ directives:
   - name: proxy_ssl_crl
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.crl
   - name: proxy_ssl_certificate
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -2141,8 +2142,8 @@ directives:
     module: ngx_http_ssl_module
     contexts: [http, server]
     status: partial
-    field: Listener.spec.tls.sessionCacheSize
-    note: per worker only (builtin), no shared zone
+    field: Listener.spec.tls.sessionCacheSize, sessionTicketKeys
+    note: the ID cache is per listener; share sessions across listeners with ticket keys
   - name: ssl_session_tickets
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2151,15 +2152,18 @@ directives:
   - name: ssl_session_ticket_key
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.sessionTicketKeys
   - name: ssl_session_timeout
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.sessionTimeout
   - name: ssl_crl
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.clientAuth.crl
   - name: ssl_ocsp
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2175,11 +2179,14 @@ directives:
   - name: ssl_stapling
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: partial
+    field: Certificate.spec.ocspResponse
+    note: the response comes from ssl_stapling_file; none are fetched from a responder
   - name: ssl_stapling_file
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Certificate.spec.ocspResponse
   - name: ssl_stapling_responder
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2201,7 +2208,8 @@ directives:
   - name: ssl_reject_handshake
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Site.spec.rejectHandshake
   - name: stub_status
     module: ngx_http_status_module
     contexts: [server, location]
@@ -3271,7 +3279,8 @@ directives:
   - name: proxy_ssl_session_reuse
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.noSessionReuse
   - name: proxy_ssl_protocols
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3314,7 +3323,8 @@ directives:
   - name: proxy_ssl_crl
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.crl
   - name: proxy_ssl_certificate
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3436,8 +3446,8 @@ directives:
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
     status: partial
-    field: Stream.spec.tls.sessionCacheSize
-    note: per worker only
+    field: Stream.spec.tls.sessionCacheSize, sessionTicketKeys
+    note: the ID cache is per listener; share sessions across listeners with ticket keys
   - name: ssl_session_tickets
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
@@ -3446,15 +3456,18 @@ directives:
   - name: ssl_session_ticket_key
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.sessionTicketKeys
   - name: ssl_session_timeout
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.sessionTimeout
   - name: ssl_crl
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.clientAuth.crl
   - name: ssl_ocsp
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
@@ -3470,11 +3483,14 @@ directives:
   - name: ssl_stapling
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: partial
+    field: Certificate.spec.ocspResponse
+    note: the response comes from ssl_stapling_file; none are fetched from a responder
   - name: ssl_stapling_file
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Certificate.spec.ocspResponse
   - name: ssl_stapling_responder
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
