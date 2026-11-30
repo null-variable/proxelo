@@ -359,11 +359,14 @@ directives:
   - name: alias
     module: ngx_http_core_module
     contexts: [location]
-    status: missing
+    status: partial
+    field: Route.spec.action.static.root with alias
+    note: prefix and exact locations; a regex location with captures is not supported
   - name: limit_except
     module: ngx_http_core_module
     contexts: [location]
-    status: missing
+    status: implemented
+    field: Route.spec.limitExcept
   - name: client_max_body_size
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -484,11 +487,13 @@ directives:
   - name: satisfy
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Site.spec.http.satisfyAny, Route.spec.http.satisfyAny
   - name: auth_delay
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Site.spec.http.authDelay, Route.spec.http.authDelay
   - name: internal
     module: ngx_http_core_module
     contexts: [location]

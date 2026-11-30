@@ -739,8 +739,15 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 				r.Spec.Rewrite = append(r.Spec.Rewrite, rw)
 			}
 		case "limit_except":
-			c.note(e, Replaced, "use match.methods on a route and an ipAccess policy")
-			c.skipAll(e.Block, Replaced, "inside limit_except")
+			c.limitExcept(e, r, sc)
+		case "alias":
+			switch m.Type {
+			case model.PathPrefix, model.PathPrefixPriority, model.PathExact:
+				sc.alias = firstArg(a)
+				c.note(e, Converted, "")
+			default:
+				c.note(e, Unsupported, "alias in a regex location (captures in the path)")
+			}
 		case "memcached_key":
 			memcachedKey = firstArg(a)
 			c.note(e, Converted, "")
@@ -783,15 +790,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	if action == nil {
 		a := c.staticAction(sc)
 		if sc.alias != "" {
-			// alias maps the location prefix to a directory: a rewrite of
-			// the prefix with root at the alias directory's parent is not
-			// equivalent in general, so serve from the alias with the
-			// prefix stripped.
-			a.Static.Root = strings.TrimSuffix(sc.alias, "/")
-			if m.Type == model.PathPrefix || m.Type == model.PathPrefixPriority {
-				r.Spec.Rewrite = append(r.Spec.Rewrite, model.Rewrite{Regex: "^" + regexpQuote(m.Value) + "(.*)$", Replacement: "/$1", Flag: model.RewriteBreak})
-				c.note(d, ConvertedWithNote, "alias became root with a rewrite of the prefix")
-			}
+			a.Static.Root, a.Static.Alias = sc.alias, true
 		}
 		if tryFiles != nil {
 			tf := &model.TryFiles{}
@@ -1037,4 +1036,42 @@ func (c *converter) forwardAuth(s *srv, r *model.Route, uri string) {
 		c.policies[key] = id
 	}
 	r.Spec.Policies = append(r.Spec.Policies, id)
+}
+
+// limitExcept converts nginx limit_except: the access directives of its
+// block become policies for the methods it does not list.
+func (c *converter) limitExcept(d *Directive, r *model.Route, parent scope) {
+	inner := parent.clone()
+	// The block starts from the location's access settings, as nginx's
+	// nested location does; only what it sets is attached.
+	for _, e := range d.Block {
+		switch e.Name {
+		case "allow", "deny", "auth_basic", "auth_basic_user_file", "auth_jwt", "auth_jwt_key_file",
+			"limit_req", "limit_conn":
+			if !c.common(e, &inner) {
+				c.note(e, Unsupported, "")
+			}
+		default:
+			c.note(e, Unsupported, "only access directives are converted inside limit_except")
+		}
+	}
+	methods := make([]string, 0, len(d.Args))
+	for _, m := range d.Args {
+		methods = append(methods, strings.ToUpper(m))
+	}
+	pols := c.scopePolicies(inner, scope{})
+	// Only access policies apply inside limitExcept.
+	pols = slices.DeleteFunc(pols, func(id string) bool {
+		for _, p := range c.cfg.Policies {
+			if p.ID == id {
+				switch p.Spec.Type {
+				case model.PolicyIPAccess, model.PolicyBasicAuth, model.PolicyJWT, model.PolicyRateLimit, model.PolicyConnLimit:
+					return false
+				}
+			}
+		}
+		return true
+	})
+	r.Spec.LimitExcept = &model.LimitExcept{Methods: methods, Policies: pols}
+	c.note(d, Converted, "")
 }

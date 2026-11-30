@@ -347,6 +347,18 @@ type RouteSpec struct {
 	// Core HTTP settings; set fields override the parent route's, then
 	// the site's.
 	HTTP *HTTPSettings `json:"http,omitempty"`
+	// Access for methods not listed (nginx limit_except).
+	LimitExcept *LimitExcept `json:"limitExcept,omitempty"`
+}
+
+// LimitExcept applies access policies to requests whose method is not
+// listed (nginx limit_except). GET also allows HEAD.
+type LimitExcept struct {
+	Methods []string `json:"methods"`
+	// Policy IDs whose access settings (ipAccess, basicAuth, jwt, oidc,
+	// forwardAuth, rateLimit, connLimit, wasm and waf) apply to those
+	// requests instead of the route's.
+	Policies []string `json:"policies,omitempty"`
 }
 
 // HTTPSettings are nginx's core per-location settings. An unset field is
@@ -409,6 +421,11 @@ type HTTPSettings struct {
 	// An error_page target's response may use error_page again
 	// (recursive_error_pages). Nil: false.
 	RecursiveErrorPages *bool `json:"recursiveErrorPages,omitempty"`
+	// One allowing access policy is enough: ipAccess, basicAuth, jwt, oidc
+	// or forwardAuth (nginx satisfy any). Nil: all must allow.
+	SatisfyAny *bool `json:"satisfyAny,omitempty"`
+	// A 401 waits this long, such as "1s" (nginx auth_delay). Empty: none.
+	AuthDelay string `json:"authDelay,omitempty"`
 }
 
 // Merge returns parent with the fields h sets replaced. Types and
@@ -455,6 +472,8 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 		out.Types, out.TypesOnly = h.Types, h.TypesOnly
 	}
 	flag(&out.RecursiveErrorPages, h.RecursiveErrorPages)
+	flag(&out.SatisfyAny, h.SatisfyAny)
+	str(&out.AuthDelay, h.AuthDelay)
 	return out
 }
 
@@ -619,7 +638,10 @@ type MemcachedAction struct {
 
 type StaticAction struct {
 	// Absolute directory path.
-	Root     string    `json:"root"`
+	Root string `json:"root"`
+	// Root replaces the route's path prefix instead of preceding the whole
+	// path (nginx alias). Needs a prefix match.
+	Alias    bool      `json:"alias,omitempty"`
 	Index    []string  `json:"index,omitempty"`
 	TryFiles *TryFiles `json:"tryFiles,omitempty"`
 	// List directories without an index file (nginx autoindex). Nil: off.

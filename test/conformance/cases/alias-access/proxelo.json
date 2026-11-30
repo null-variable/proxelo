@@ -1,0 +1,43 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"],
+      "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_files", "rt_one", "rt_tf", "rt_ro", "rt_any", "rt_all", "rt_le"]}}
+  ],
+  "routes": [
+    {"id": "rt_files", "name": "files", "spec": {"match": {"path": {"type": "prefix", "value": "/files/"}},
+      "action": {"type": "static", "static": {"root": "/srv/www/docs/", "alias": true, "index": ["index.html"]}}}},
+    {"id": "rt_one", "name": "one", "spec": {"match": {"path": {"type": "exact", "value": "/one"}},
+      "action": {"type": "static", "static": {"root": "/srv/www/docs/notes.txt", "alias": true, "index": ["index.html"]}}}},
+    {"id": "rt_tf", "name": "tf", "spec": {"match": {"path": {"type": "prefix", "value": "/tf/"}},
+      "action": {"type": "static", "static": {"root": "/srv/www/docs/", "alias": true, "index": ["index.html"],
+        "tryFiles": {"files": ["$uri", "$uri/"], "uri": "/tf/notes.txt"}}}}},
+    {"id": "rt_ro", "name": "ro", "spec": {"match": {"path": {"type": "prefix", "value": "/ro/"}},
+      "limitExcept": {"methods": ["GET"], "policies": ["pol_denyall"]},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_any", "name": "any", "spec": {"match": {"path": {"type": "prefix", "value": "/any/"}},
+      "http": {"satisfyAny": true}, "policies": ["pol_ten", "pol_basic"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_all", "name": "all", "spec": {"match": {"path": {"type": "prefix", "value": "/all/"}},
+      "http": {"authDelay": "200ms"}, "policies": ["pol_local", "pol_basic"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_le", "name": "le", "spec": {"match": {"path": {"type": "prefix", "value": "/le/"}},
+      "limitExcept": {"methods": ["GET"], "policies": ["pol_writers"]},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}}
+  ],
+  "upstreams": [
+    {"id": "up_backend", "name": "backend", "spec": {"targets": [{"address": "127.0.0.1:18481"}]}}
+  ],
+  "policies": [
+    {"id": "pol_denyall", "name": "denyall", "spec": {"type": "ipAccess", "ipAccess": {"rules": [{"action": "deny", "from": "all"}]}}},
+    {"id": "pol_ten", "name": "ten", "spec": {"type": "ipAccess", "ipAccess": {"rules": [{"action": "allow", "from": "10.0.0.0/8"}, {"action": "deny", "from": "all"}]}}},
+    {"id": "pol_local", "name": "local", "spec": {"type": "ipAccess", "ipAccess": {"rules": [{"action": "allow", "from": "127.0.0.1"}, {"action": "deny", "from": "all"}]}}},
+    {"id": "pol_basic", "name": "basic", "spec": {"type": "basicAuth", "basicAuth": {"realm": "admin area",
+      "users": [{"name": "alice", "hash": "$apr1$abcdefgh$h9FWgUz3n9YxylKLlR5SQ/"}]}}},
+    {"id": "pol_writers", "name": "writers", "spec": {"type": "basicAuth", "basicAuth": {"realm": "writers",
+      "users": [{"name": "alice", "hash": "$apr1$abcdefgh$h9FWgUz3n9YxylKLlR5SQ/"}]}}}
+  ]
+}

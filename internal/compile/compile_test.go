@@ -1355,3 +1355,50 @@ func TestCompileListenerSocket(t *testing.T) {
 		}
 	}
 }
+
+func TestCompileAliasLimitExceptSatisfy(t *testing.T) {
+	cfg := validConfig()
+	cfg.Routes[1].Spec.Match.Path = model.PathMatch{Type: model.PathPrefix, Value: "/files/"}
+	cfg.Routes[1].Spec.Action.Static.Alias = true
+	yes := true
+	cfg.Sites[0].Spec.HTTP = &model.HTTPSettings{SatisfyAny: &yes, AuthDelay: "250ms"}
+	cfg.Policies = []*model.Policy{
+		{Meta: meta("pol_ip", "ip"), Spec: model.PolicySpec{Type: model.PolicyIPAccess, IPAccess: &model.IPAccessPolicy{Rules: []model.IPRule{{Action: "deny", From: "all"}}}}},
+		{Meta: meta("pol_hdr", "hdr"), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &model.HeadersPolicy{}}},
+	}
+	cfg.Routes[0].Spec.LimitExcept = &model.LimitExcept{Methods: []string{"GET", "OPTIONS"}, Policies: []string{"pol_ip"}}
+	for _, r := range cfg.Routes {
+		if es := model.Validate(r); es != nil {
+			t.Fatal(es)
+		}
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := snap.GetSites()[0].GetRoutes()
+	api, files := routes[0], routes[1]
+	if a := files.GetAction().GetStatic().GetAlias(); a != uint32(len("/files/")) {
+		t.Errorf("alias = %d", a)
+	}
+	le := api.GetAccess().GetLimitExcept()
+	if !slices.Equal(le.GetMethods(), []string{"GET", "OPTIONS"}) || len(le.GetAccess().GetRules()) != 1 {
+		t.Errorf("limit_except = %v", le)
+	}
+	// The inherited satisfy and auth_delay reach the inner access as well.
+	for _, a := range []*snapshotv1.Access{api.GetAccess(), le.GetAccess()} {
+		if !a.GetSatisfyAny() || a.GetAuthDelayMs() != 250 {
+			t.Errorf("access = %v", a)
+		}
+	}
+
+	cfg.Routes[0].Spec.LimitExcept.Policies = []string{"pol_hdr"}
+	if _, err := Compile(cfg, 2); err == nil || !strings.Contains(err.Error(), "does not apply inside limitExcept") {
+		t.Errorf("headers in limitExcept: %v", err)
+	}
+	bad := cfg.Routes[1]
+	bad.Spec.Match.Path = model.PathMatch{Type: model.PathRegex, Value: "^/x"}
+	if es := model.Validate(bad); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == "spec.action.static.alias" }) {
+		t.Errorf("regex alias: %v", es)
+	}
+}

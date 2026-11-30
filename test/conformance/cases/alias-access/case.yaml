@@ -1,0 +1,26 @@
+directives: [alias, limit_except, satisfy, auth_delay, allow, deny, auth_basic, auth_basic_user_file, try_files]
+requests:
+  - {target: /files/notes.txt, headers: {Host: example.com}}
+  - {target: /files/, headers: {Host: example.com}}
+  - {target: /files/sub, headers: {Host: example.com}}
+  - {target: /files/sub/, headers: {Host: example.com}}
+  - {target: /files/missing, headers: {Host: example.com}}
+  - {target: /one, headers: {Host: example.com}}
+  - {target: /tf/notes.txt, headers: {Host: example.com}}
+  - {target: /tf/sub/, headers: {Host: example.com}}
+  - {target: /tf/nope, headers: {Host: example.com}}
+  # GET and HEAD pass, other methods hit deny all
+  - {target: /ro/a, headers: {Host: example.com}}
+  - {method: HEAD, target: /ro/a, headers: {Host: example.com}}
+  - {method: POST, target: /ro/a, headers: {Host: example.com}, body: "x"}
+  - {method: DELETE, target: /ro/a, headers: {Host: example.com}}
+  # satisfy any: peer 127.0.0.1 is denied, so the password decides
+  - {target: /any/a, headers: {Host: example.com}}
+  - {target: /any/a, headers: {Host: example.com, Authorization: Basic YWxpY2U6c2VjcmV0}}
+  - {target: /any/a, headers: {Host: example.com, Authorization: Basic YWxpY2U6d3Jvbmc=}}
+  # satisfy all with auth_delay: both must pass
+  - {target: /all/a, headers: {Host: example.com}}
+  - {target: /all/a, headers: {Host: example.com, Authorization: Basic YWxpY2U6c2VjcmV0}}
+  - {target: /le/a, headers: {Host: example.com}}
+  - {method: PUT, target: /le/a, headers: {Host: example.com}, body: "x"}
+  - {method: PUT, target: /le/a, headers: {Host: example.com, Authorization: Basic YWxpY2U6c2VjcmV0}, body: "x"}

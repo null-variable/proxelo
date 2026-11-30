@@ -568,6 +568,7 @@ func (st *site) level(path, parent string, ids []string, inherited []*snapshotv1
 		}
 		merged := r.Spec.HTTP.Merge(http)
 		route.Http = httpSettings(merged)
+		st.accessSettings(r, route, merged)
 		if len(route.ErrorPages) == 0 {
 			route.ErrorPages = inherited
 		}
@@ -607,7 +608,9 @@ func (st *site) namedRoute(path, id string) (uint32, bool) {
 		if len(route.ErrorPages) == 0 {
 			route.ErrorPages = st.out.ErrorPages
 		}
-		route.Http = httpSettings(nr.Spec.HTTP.Merge(st.http))
+		merged := nr.Spec.HTTP.Merge(st.http)
+		route.Http = httpSettings(merged)
+		st.accessSettings(nr, route, merged)
 	}
 	st.out.NamedRoutes[i] = route
 	return i, true
@@ -724,6 +727,9 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 	switch {
 	case a.Type == model.ActionStatic && a.Static != nil:
 		sa := &snapshotv1.StaticAction{Root: a.Static.Root, Index: a.Static.Index, RandomIndex: a.Static.RandomIndex, Flv: a.Static.FLV}
+		if a.Static.Alias {
+			sa.Alias = uint32(len(m.Path.Value))
+		}
 		if ai := a.Static.Autoindex; ai != nil {
 			sa.Autoindex = &snapshotv1.Autoindex{
 				Format: map[model.AutoindexFormat]snapshotv1.Autoindex_Format{

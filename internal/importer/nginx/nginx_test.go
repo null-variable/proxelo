@@ -827,3 +827,68 @@ stream {
 		}
 	}
 }
+
+func TestAliasLimitExceptSatisfy(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    server {
+        listen 80;
+        satisfy any;
+        auth_delay 1s;
+        location /files/ { alias /srv/docs/; }
+        location ~ ^/re/(.*)$ { alias /srv/docs/$1; }
+        location /admin/ {
+            limit_except GET {
+                allow 10.0.0.0/8;
+                deny all;
+                auth_basic "admin";
+                auth_basic_user_file /etc/nginx/htpasswd;
+                proxy_pass http://x;
+            }
+            return 200 ok;
+        }
+    }
+}`,
+		"/etc/nginx/htpasswd": "alice:{PLAIN}secret\n",
+	})
+	routes := map[string]*model.Route{}
+	for _, r := range cfg.Routes {
+		routes[r.Spec.Match.Path.Value] = r
+		if es := model.Validate(r); es != nil {
+			t.Errorf("%s: %v", r.Spec.Match.Path.Value, es)
+		}
+	}
+	if st := routes["/files/"].Spec.Action.Static; st == nil || !st.Alias || st.Root != "/srv/docs/" || len(routes["/files/"].Spec.Rewrite) != 0 {
+		t.Errorf("/files/ = %+v", routes["/files/"].Spec)
+	}
+	l := routes["/admin/"].Spec.LimitExcept
+	if l == nil || !slices.Equal(l.Methods, []string{"GET"}) || len(l.Policies) != 2 {
+		t.Fatalf("limitExcept = %+v", l)
+	}
+	types := map[model.PolicyType]bool{}
+	for _, p := range cfg.Policies {
+		if slices.Contains(l.Policies, p.ID) {
+			types[p.Spec.Type] = true
+		}
+	}
+	if !types[model.PolicyIPAccess] || !types[model.PolicyBasicAuth] {
+		t.Errorf("limitExcept policies = %v", types)
+	}
+	if h := cfg.Sites[0].Spec.HTTP; h == nil || h.SatisfyAny == nil || !*h.SatisfyAny || h.AuthDelay != "1s" {
+		t.Errorf("site http = %+v", h)
+	}
+	class := map[string]Class{}
+	for _, e := range rep.Entries {
+		class[fmt.Sprintf("%s:%d", e.Directive, e.Line)] = e.Class
+	}
+	for k, want := range map[string]Class{
+		"alias:7": Converted, "alias:8": Unsupported, "limit_except:10": Converted,
+		"allow:11": Converted, "auth_basic_user_file:14": Converted, "proxy_pass:15": Unsupported,
+		"satisfy:5": Converted, "auth_delay:6": Converted,
+	} {
+		if class[k] != want {
+			t.Errorf("%s = %s, want %s", k, class[k], want)
+		}
+	}
+}

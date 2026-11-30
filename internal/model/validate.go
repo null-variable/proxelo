@@ -1109,6 +1109,7 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	}
 	checkDuration(es, path+".bodyTimeout", h.BodyTimeout)
 	checkDuration(es, path+".sendTimeout", h.SendTimeout)
+	checkDuration(es, path+".authDelay", h.AuthDelay)
 	if h.KeepaliveTimeout != "0s" && h.KeepaliveTimeout != "0" {
 		checkDuration(es, path+".keepaliveTimeout", h.KeepaliveTimeout)
 	}
@@ -1338,6 +1339,17 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		}
 	}
 
+	if l := s.LimitExcept; l != nil {
+		if len(l.Methods) == 0 {
+			es.add("spec.limitExcept.methods", "at least one method is required")
+		}
+		for i, m := range l.Methods {
+			if !methodRE.MatchString(m) {
+				es.add(fmt.Sprintf("spec.limitExcept.methods[%d]", i), "must be an uppercase method name")
+			}
+		}
+	}
+
 	a := s.Action
 	for _, o := range []struct {
 		t   ActionType
@@ -1358,6 +1370,9 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		}
 		if !strings.HasPrefix(a.Static.Root, "/") {
 			es.add("spec.action.static.root", "must be an absolute path")
+		}
+		if a.Static.Alias && s.Match.Path.Type != PathPrefix && s.Match.Path.Type != PathPrefixPriority && s.Match.Path.Type != PathExact {
+			es.add("spec.action.static.alias", "needs a prefix or exact path match")
 		}
 		for i, idx := range a.Static.Index {
 			if idx == "" || strings.Contains(idx, "/") {

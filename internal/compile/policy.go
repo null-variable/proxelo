@@ -469,3 +469,40 @@ func corazaConfig(w *model.WAFPolicy) []byte {
 	})
 	return b
 }
+
+// accessSettings adds the route's satisfy, auth_delay and limit_except to
+// its access.
+func (st *site) accessSettings(r *model.Route, out *snapshotv1.Route, h model.HTTPSettings) {
+	add := func(a *snapshotv1.Access) {
+		a.SatisfyAny = h.SatisfyAny != nil && *h.SatisfyAny
+		a.AuthDelayMs = millis(h.AuthDelay)
+	}
+	if l := r.Spec.LimitExcept; l != nil {
+		at := fmt.Sprintf("routes[%s].spec.limitExcept.policies", r.ID)
+		pols := st.resolvePolicies(at, l.Policies)
+		for i, p := range pols {
+			switch p.Spec.Type {
+			case model.PolicyIPAccess, model.PolicyBasicAuth, model.PolicyJWT, model.PolicyOIDC, model.PolicyForwardAuth,
+				model.PolicyRateLimit, model.PolicyConnLimit, model.PolicyWasm, model.PolicyWAF:
+			default:
+				st.c.add(fmt.Sprintf("%s[%d]", at, i), "%s policy %q does not apply inside limitExcept", p.Spec.Type, p.ID)
+			}
+		}
+		inner := st.effective(pols).access
+		if inner == nil {
+			inner = &snapshotv1.Access{}
+		}
+		add(inner)
+		if out.Access == nil {
+			out.Access = &snapshotv1.Access{}
+		}
+		methods := make([]string, len(l.Methods))
+		for i, m := range l.Methods {
+			methods[i] = strings.ToUpper(m)
+		}
+		out.Access.LimitExcept = &snapshotv1.LimitExcept{Methods: methods, Access: inner}
+	}
+	if out.Access != nil {
+		add(out.Access)
+	}
+}

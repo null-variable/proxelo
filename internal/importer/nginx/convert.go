@@ -857,6 +857,11 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		r := *s.realIP
 		r.Recursive = arg(0) == "on"
 		s.realIP = &r
+	case "satisfy":
+		any := arg(0) == "any"
+		s.http.SatisfyAny = &any
+	case "auth_delay":
+		s.http.AuthDelay = duration(arg(0))
 	case "client_max_body_size":
 		s.http.MaxBodySize = strings.ToLower(arg(0))
 	case "client_body_timeout":

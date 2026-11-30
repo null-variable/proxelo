@@ -1118,6 +1118,10 @@
           "description": "Those redirects are absolute URLs; false sends the path alone (absolute_redirect). Nil: true.",
           "x-nullable": true
         },
+        "authDelay": {
+          "type": "string",
+          "description": "A 401 waits this long, such as \"1s\" (nginx auth_delay). Empty: none."
+        },
         "bodyTimeout": {
           "type": "string",
           "description": "Between two reads of the request body. Empty: 60s (client_body_timeout)."
@@ -1184,6 +1188,11 @@
           "description": "An error_page target's response may use error_page again (recursive_error_pages). Nil: false.",
           "x-nullable": true
         },
+        "satisfyAny": {
+          "type": "boolean",
+          "description": "One allowing access policy is enough: ipAccess, basicAuth, jwt, oidc or forwardAuth (nginx satisfy any). Nil: all must allow.",
+          "x-nullable": true
+        },
         "sendTimeout": {
           "type": "string",
           "description": "Between two writes to the client. Empty: 60s (send_timeout)."
@@ -1229,7 +1238,9 @@
         "defaultType",
         "types",
         "typesOnly",
-        "recursiveErrorPages"
+        "recursiveErrorPages",
+        "satisfyAny",
+        "authDelay"
       ]
     },
     "HeaderOps": {
@@ -1542,6 +1553,33 @@
         "timeout",
         "maxRequests",
         "maxAge"
+      ]
+    },
+    "LimitExcept": {
+      "type": "object",
+      "description": "LimitExcept applies access policies to requests whose method is not listed (nginx limit_except). GET also allows HEAD.",
+      "properties": {
+        "methods": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "policies": {
+          "type": "array",
+          "description": "Policy IDs whose access settings (ipAccess, basicAuth, jwt, oidc, forwardAuth, rateLimit, connLimit, wasm and waf) apply to those requests instead of the route's.",
+          "items": {
+            "type": "string",
+            "x-ref": "policies"
+          }
+        }
+      },
+      "x-order": [
+        "methods",
+        "policies"
+      ],
+      "required": [
+        "methods"
       ]
     },
     "ListenerSpec": {
@@ -2658,6 +2696,11 @@
           "type": "boolean",
           "description": "Only internal redirects (error pages, try_files, rewrites) and subrequests reach the route; a client request for it gets 404 (nginx internal)."
         },
+        "limitExcept": {
+          "$ref": "#/$defs/LimitExcept",
+          "description": "Access for methods not listed (nginx limit_except).",
+          "x-nullable": true
+        },
         "match": {
           "$ref": "#/$defs/Match"
         },
@@ -2691,7 +2734,8 @@
         "inheritPolicies",
         "internal",
         "mirror",
-        "http"
+        "http",
+        "limitExcept"
       ],
       "required": [
         "match",
@@ -2863,6 +2907,10 @@
     "StaticAction": {
       "type": "object",
       "properties": {
+        "alias": {
+          "type": "boolean",
+          "description": "Root replaces the route's path prefix instead of preceding the whole path (nginx alias). Needs a prefix match."
+        },
         "autoindex": {
           "$ref": "#/$defs/Autoindex",
           "description": "List directories without an index file (nginx autoindex). Nil: off.",
@@ -2898,6 +2946,7 @@
       },
       "x-order": [
         "root",
+        "alias",
         "index",
         "tryFiles",
         "autoindex",
