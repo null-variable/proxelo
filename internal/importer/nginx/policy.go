@@ -42,8 +42,8 @@ func (c *converter) realIPPolicy(r *model.RealIPPolicy) string {
 // scopePolicies returns the policies a level adds over its parent. A route
 // inherits its parent's policies, so only what changed is attached; a
 // family the level resets in nginx terms (an array directive set here)
-// replaces the parent's: Proxelo merges headers by name, which matches
-// nginx when the level repeats what it keeps.
+// replaces the parent's: add_header and proxy_set_header set here drop the
+// inherited ones (HeaderOps.Replace).
 func (c *converter) scopePolicies(s, parent scope) []string {
 	var out []string
 	if s.set["add_header"] || s.set["proxy_set_header"] || s.set["proxy_hide_header"] {
@@ -62,6 +62,7 @@ func (c *converter) scopePolicies(s, parent scope) []string {
 				always = always || x.always
 			}
 			h.Response.Always = always
+			h.Response.Replace = len(parent.addHeader) > 0
 		}
 		if s.set["proxy_set_header"] {
 			for _, x := range s.setHeader {
@@ -70,6 +71,7 @@ func (c *converter) scopePolicies(s, parent scope) []string {
 				}
 				h.Request.Set[x.name] = x.value
 			}
+			h.Request.Replace = len(parent.setHeader) > 0
 		}
 		if s.set["proxy_hide_header"] {
 			h.Response.Remove = slices.Clone(s.hideHeader)

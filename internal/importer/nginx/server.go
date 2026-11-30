@@ -270,7 +270,7 @@ func (c *converter) server(d *Directive, sc scope) {
 			site.Spec.Rewrite = append(site.Spec.Rewrite, rw)
 			c.note(e, Converted, "")
 		case "if", "set", "break":
-			if rw, ok := c.rewriteStep(e); ok {
+			if rw, ok := c.rewriteStep(e, nil); ok {
 				site.Spec.Rewrite = append(site.Spec.Rewrite, rw)
 			}
 		default:
@@ -559,8 +559,10 @@ func returnAction(a []string) (*model.ReturnAction, bool) {
 }
 
 // rewriteStep converts nginx if, set and break, noting each directive.
-// An if may hold only rewrite module directives.
-func (c *converter) rewriteStep(e *Directive) (model.Rewrite, bool) {
+// block converts the other directives of an if in a location into a route
+// with the if's settings, returning its ID; it is nil in a server block,
+// where an if holds only rewrite module directives.
+func (c *converter) rewriteStep(e *Directive, block func([]*Directive) string) (model.Rewrite, bool) {
 	a := e.Args
 	switch e.Name {
 	case "set":
@@ -580,10 +582,11 @@ func (c *converter) rewriteStep(e *Directive) (model.Rewrite, bool) {
 		c.skipAll(e.Block, Unsupported, "inside an unsupported if")
 		return model.Rewrite{}, false
 	}
+	var rest []*Directive
 	for _, d := range e.Block {
 		switch d.Name {
 		case "if", "set", "break":
-			if rw, ok := c.rewriteStep(d); ok {
+			if rw, ok := c.rewriteStep(d, block); ok {
 				cond.Then = append(cond.Then, rw)
 			}
 		case "rewrite":
@@ -603,12 +606,32 @@ func (c *converter) rewriteStep(e *Directive) (model.Rewrite, bool) {
 			cond.Then = append(cond.Then, model.Rewrite{Return: rv})
 			c.note(d, Converted, "")
 		default:
-			c.note(d, Unsupported, "only rewrite, return, set, break and if are converted inside if")
-			c.skipAll(d.Block, Unsupported, "inside if")
+			if block == nil || !ifDirective(d.Name) {
+				c.note(d, Unsupported, "not allowed inside if, or not supported there")
+				c.skipAll(d.Block, Unsupported, "inside if")
+				continue
+			}
+			rest = append(rest, d)
 		}
+	}
+	if len(rest) > 0 {
+		cond.Route = block(rest)
 	}
 	c.note(e, Converted, "")
 	return model.Rewrite{If: &cond}, true
+}
+
+// ifDirective reports whether nginx allows directive name inside an if in
+// a location (NGX_HTTP_LIF_CONF) and the importer converts it there; the
+// rewrite module's are handled by rewriteStep.
+func ifDirective(name string) bool {
+	switch name {
+	case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass",
+		"add_header", "expires", "root", "error_page", "access_log", "gzip", "limit_rate", "limit_rate_after",
+		"charset", "source_charset", "override_charset", "ssi", "sendfile", "rewrite_log", "uninitialized_variable_warn":
+		return true
+	}
+	return false
 }
 
 // ifCondition reads nginx if's parenthesized condition: a variable, a
@@ -749,6 +772,8 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	var tryFiles []string
 	var proxyPass, fastcgiPass, uwsgiPass, scgiPass, grpcPass, memcachedPass *Directive
 	var memcachedKey string
+	// if blocks converted so far, to name their routes.
+	ifs := 0
 	for _, e := range d.Block {
 		a := e.Args
 		switch e.Name {
@@ -796,7 +821,11 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			r.Spec.Internal = true
 			c.note(e, Converted, "")
 		case "if", "set", "break":
-			if rw, ok := c.rewriteStep(e); ok {
+			ifs++
+			n := ifs
+			if rw, ok := c.rewriteStep(e, func(body []*Directive) string {
+				return c.ifBlock(s, body, sc, r, n)
+			}); ok {
 				r.Spec.Rewrite = append(r.Spec.Rewrite, rw)
 			}
 		case "limit_except":
@@ -901,6 +930,76 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 		// Reached only from error_page and try_files.
 		return ""
 	}
+	return r.ID
+}
+
+// ifBlock converts the directives of an if in location d other than the
+// rewrite module's into a route with the if's settings, returning its ID.
+// As in nginx the if inherits the location's settings; a *_pass inside it
+// becomes its action, otherwise it takes the location's (a static one with
+// the if's root). n numbers the ifs of the location.
+func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.Route, n int) string {
+	sc := parent.clone()
+	sc.http = model.HTTPSettings{}
+	r := c.newRoute(fmt.Sprintf("%s-if-%d", loc.Name, n), loc.Spec.Match.Path)
+	var pass *Directive
+	for _, e := range body {
+		switch e.Name {
+		case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass":
+			pass = e
+		default:
+			if !c.common(e, &sc) {
+				c.note(e, Unsupported, "")
+			}
+		}
+	}
+	var action *model.Action
+	// nginx: a *_pass inside if cannot have a URI part.
+	if pass != nil && strings.Contains(strings.TrimPrefix(strings.TrimPrefix(firstArg(pass.Args), "https://"), "http://"), "/") {
+		c.note(pass, Unsupported, "a URI part is not allowed inside if")
+		pass = nil
+	}
+	if pass != nil {
+		switch pass.Name {
+		case "proxy_pass":
+			action = c.proxyPass(pass, sc, r)
+		case "fastcgi_pass":
+			action = c.gatewayPass(pass, model.GatewayFastCGI, sc)
+		case "uwsgi_pass":
+			action = c.gatewayPass(pass, model.GatewayUwsgi, sc)
+		case "scgi_pass":
+			action = c.gatewayPass(pass, model.GatewaySCGI, sc)
+		default:
+			c.note(pass, Unsupported, "inside if")
+		}
+	}
+	if !reflect.ValueOf(sc.http).IsZero() {
+		h := sc.http
+		r.Spec.HTTP = &h
+	}
+	if len(sc.errorPages) > 0 && sc.set["error_page"] {
+		r.Spec.ErrorPages = sc.errorPages
+		for i := range r.Spec.ErrorPages {
+			ep := &r.Spec.ErrorPages[i]
+			s.pending = append(s.pending, func() { s.resolveNamed(&ep.Route) })
+		}
+	}
+	r.Spec.Policies = c.scopePolicies(sc, parent)
+	// The location's action is known once the location is converted.
+	s.pending = append(s.pending, func() {
+		switch {
+		case action != nil:
+			r.Spec.Action = *action
+		case loc.Spec.Action.Type == model.ActionStatic && sc.root != parent.root:
+			a := c.staticAction(sc)
+			if t := loc.Spec.Action.Static; t != nil {
+				a.Static.TryFiles, a.Static.Index = t.TryFiles, t.Index
+			}
+			r.Spec.Action = a
+		default:
+			r.Spec.Action = loc.Spec.Action
+		}
+	})
 	return r.ID
 }
 

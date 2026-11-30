@@ -647,17 +647,10 @@ http {
         }
     }
 }`})
-	unsupported := 0
 	for _, e := range rep.Entries {
 		if e.Class == Unsupported {
-			unsupported++
-			if e.Directive != "add_header" {
-				t.Errorf("unsupported %s:%d %s", e.Directive, e.Line, e.Note)
-			}
+			t.Errorf("unsupported %s:%d %s", e.Directive, e.Line, e.Note)
 		}
-	}
-	if unsupported != 1 {
-		t.Errorf("unsupported = %d, want add_header only", unsupported)
 	}
 	site := cfg.Sites[0].Spec.Rewrite
 	if len(site) != 2 || site[0].Set == nil || site[0].Set.Variable != "who" || site[0].Set.Value != "anon" {
@@ -669,7 +662,7 @@ http {
 	}
 	var rw []model.Rewrite
 	for _, r := range cfg.Routes {
-		if r.Spec.Match.Path.Value == "/" {
+		if r.Spec.Match.Path.Value == "/" && len(r.Spec.Rewrite) > 0 {
 			rw = r.Spec.Rewrite
 		}
 	}
@@ -683,7 +676,8 @@ http {
 	if c := rw[1].If; c == nil || c.Op != model.IfTrue || c.Value != "$arg_debug" || len(c.Then) != 1 || !c.Then[0].Break {
 		t.Errorf("truth if = %+v", c)
 	}
-	if c := rw[2].If; c == nil || c.Op != model.IfNotEqual || c.Operand != "anon" || len(c.Then) != 0 {
+	// add_header inside the if becomes the if's settings.
+	if c := rw[2].If; c == nil || c.Op != model.IfNotEqual || c.Operand != "anon" || len(c.Then) != 0 || c.Route == "" {
 		t.Errorf("!= if = %+v", c)
 	}
 	if es := model.Validate(cfg.Sites[0]); es != nil {
@@ -933,6 +927,89 @@ http {
 		if e.Directive == "expires" && e.Class != Converted {
 			t.Errorf("expires:%d = %s", e.Line, e.Class)
 		}
+	}
+}
+
+func TestIfBlockSettings(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream api { server 10.0.0.1:80; }
+    server {
+        listen 80;
+        location / {
+            root /srv/www;
+            if ($http_x_api) {
+                add_header X-Api yes;
+                proxy_pass http://api;
+            }
+            if ($arg_old) {
+                root /srv/old;
+                expires 1d;
+            }
+            if ($arg_x) {
+                deny all;
+            }
+        }
+    }
+}`,
+	})
+	byName := map[string]*model.Route{}
+	for _, r := range cfg.Routes {
+		byName[r.Name] = r
+		if es := model.Validate(r); es != nil {
+			t.Errorf("%s: %v", r.Name, es)
+		}
+	}
+	loc := byName["default"]
+	for _, r := range cfg.Routes {
+		if r.Spec.Match.Path.Value == "/" && len(r.Spec.Rewrite) > 0 {
+			loc = r
+		}
+	}
+	if loc == nil || len(loc.Spec.Rewrite) != 3 {
+		t.Fatalf("location = %+v", loc)
+	}
+	ifRoute := func(i int) *model.Route {
+		id := loc.Spec.Rewrite[i].If.Route
+		for _, r := range cfg.Routes {
+			if r.ID == id {
+				return r
+			}
+		}
+		t.Fatalf("if %d route %q not found", i, id)
+		return nil
+	}
+	api := ifRoute(0)
+	if api.Spec.Action.Type != model.ActionProxy || len(api.Spec.Policies) != 1 {
+		t.Errorf("api if = %+v", api.Spec)
+	}
+	old := ifRoute(1)
+	if st := old.Spec.Action.Static; st == nil || st.Root != "/srv/old" || old.Spec.HTTP == nil || old.Spec.HTTP.Expires != "1d" {
+		t.Errorf("old if = %+v", old.Spec)
+	}
+	if r := loc.Spec.Rewrite[2].If.Route; r != "" {
+		t.Errorf("deny inside if made route %q", r)
+	}
+	for _, rt := range cfg.Sites[0].Spec.Routes {
+		if rt == api.ID || rt == old.ID {
+			t.Errorf("if route %s listed on the site", rt)
+		}
+	}
+	class := map[string]Class{}
+	for _, e := range rep.Entries {
+		class[fmt.Sprintf("%s:%d", e.Directive, e.Line)] = e.Class
+	}
+	for k, want := range map[string]Class{
+		"if:8": Converted, "add_header:9": Converted, "proxy_pass:10": Converted,
+		"root:13": Converted, "expires:14": Converted, "deny:17": Unsupported,
+	} {
+		if class[k] != want {
+			t.Errorf("%s = %s, want %s", k, class[k], want)
+		}
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Errorf("compile: %v", err)
 	}
 }
 

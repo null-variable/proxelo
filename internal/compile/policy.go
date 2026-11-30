@@ -99,6 +99,10 @@ func newHeaderSet() *headerSet {
 }
 
 func (h *headerSet) apply(o model.HeaderOps) {
+	if o.Replace {
+		clear(h.set)
+		h.add = nil
+	}
 	for _, name := range slices.Sorted(maps.Keys(o.Set)) {
 		k := strings.ToLower(name)
 		delete(h.remove, k)

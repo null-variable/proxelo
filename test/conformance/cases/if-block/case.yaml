@@ -1,0 +1,15 @@
+directives: [if, add_header, proxy_pass, root, expires, error_page]
+# Directives inside if take over when it holds: its action, headers, root
+# and error pages replace the location's. When two ifs hold and the first
+# has proxy_pass, nginx keeps the proxy content handler with the second's
+# settings and fails with 500 ("no upstream configuration"); proxelo uses
+# the second's settings throughout, so that request is left out.
+requests:
+  - {target: /a.txt, headers: {Host: example.com}}
+  - {target: /a.txt, headers: {Host: example.com, X-Api: "1"}}
+  - {target: /a.txt, headers: {Host: example.com, X-Api: "0"}}
+  - {target: "/a.txt?old=1", headers: {Host: example.com}}
+  - {target: /missing, headers: {Host: example.com}}
+  - {target: "/missing?gone=1", headers: {Host: example.com}}
+  - {target: "/r/x?t=1", headers: {Host: example.com}}
+  - {target: /r/x, headers: {Host: example.com}}

@@ -1475,3 +1475,106 @@ func TestCompileTLSSessionsAndRevocation(t *testing.T) {
 	ct.Spec.OCSPResponse = "!!"
 	bad(&ct, "spec.ocspResponse")
 }
+
+func TestCompileIfBlockSettings(t *testing.T) {
+	cfg := validConfig()
+	on := true
+	// rt_api: if ($arg_s) { use rt_if }, nested in an if as well; rt_if
+	// adds a header policy and its own expires.
+	cfg.Routes[0].Spec.HTTP = &model.HTTPSettings{ETag: &on, Expires: "1h"}
+	cfg.Routes[0].Spec.Policies = []string{"pol_outer"}
+	cfg.Routes[0].Spec.ErrorPages = []model.ErrorPage{{Codes: []uint32{404}, URI: "/404.html"}}
+	cfg.Routes[0].Spec.Rewrite = []model.Rewrite{{If: &model.RewriteIf{Value: "$arg_a", Then: []model.Rewrite{
+		{If: &model.RewriteIf{Value: "$arg_s", Route: "rt_if"}},
+	}}}}
+	cfg.Routes = append(cfg.Routes, &model.Route{Meta: meta("rt_if", "if"), Spec: model.RouteSpec{
+		Match:    model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/api/"}},
+		Action:   model.Action{Type: model.ActionReturn, Return: &model.ReturnAction{Status: 200, Text: "if"}},
+		Policies: []string{"pol_inner"},
+		HTTP:     &model.HTTPSettings{Expires: "max"},
+	}})
+	hdr := func(id, name string) *model.Policy {
+		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &model.HeadersPolicy{
+			Response: model.HeaderOps{Set: map[string]string{name: "1"}}}}}
+	}
+	cfg.Policies = []*model.Policy{hdr("pol_outer", "X-Outer"), hdr("pol_inner", "X-Inner")}
+	for _, r := range cfg.Routes {
+		if es := model.Validate(r); es != nil {
+			t.Fatal(es)
+		}
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := snap.GetSites()[0]
+	if len(site.GetRoutes()) != 2 {
+		t.Errorf("if route placed in the tree: %d routes", len(site.GetRoutes()))
+	}
+	n := site.GetRoutes()[0].GetRewrites()[0].GetIf().GetThen()[0].GetIf().Route
+	if n == nil {
+		t.Fatal("no if route")
+	}
+	ir := site.GetNamedRoutes()[*n]
+	if ir.GetId() != "rt_if" || ir.GetAction().GetReturn().GetText() != "if" {
+		t.Errorf("if route = %v", ir)
+	}
+	names := map[string]bool{}
+	for _, h := range ir.GetResponseHeaders().GetSet() {
+		names[h.GetName()] = true
+	}
+	if !names["X-Outer"] || !names["X-Inner"] {
+		t.Errorf("if route headers = %v", names)
+	}
+	if h := ir.GetHttp(); h.GetExpires() != "max" || h.GetNoEtag() {
+		t.Errorf("if route http = %v", h)
+	}
+	if len(ir.GetErrorPages()) != 1 || ir.GetErrorPages()[0].GetUri() != "/404.html" {
+		t.Errorf("if route error pages = %v", ir.GetErrorPages())
+	}
+
+	// The same route as a tree route, or holding rewrite steps, is refused;
+	// a site's if cannot name settings.
+	bad := validConfig()
+	bad.Routes = cfg.Routes
+	bad.Policies = cfg.Policies
+	bad.Sites[0].Spec.Routes = []string{"rt_api", "rt_root", "rt_if"}
+	if _, err := Compile(bad, 1); err == nil || !strings.Contains(err.Error(), "already used") {
+		t.Errorf("tree and if route: %v", err)
+	}
+	cfg.Routes[2].Spec.Rewrite = []model.Rewrite{{Break: true}}
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "cannot have rewrite steps") {
+		t.Errorf("if route with rewrites: %v", err)
+	}
+	site2 := validConfig().Sites[0]
+	site2.Spec.Rewrite = []model.Rewrite{{If: &model.RewriteIf{Value: "$a", Route: "rt_if"}}}
+	if es := model.Validate(site2); len(es) == 0 {
+		t.Error("site if with a route accepted")
+	}
+}
+
+func TestCompileHeaderReplace(t *testing.T) {
+	cfg := validConfig()
+	pol := func(id string, o model.HeaderOps) *model.Policy {
+		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyHeaders,
+			Headers: &model.HeadersPolicy{Response: o}}}
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_site"}
+	cfg.Routes[0].Spec.Policies = []string{"pol_route"}
+	cfg.Policies = []*model.Policy{
+		pol("pol_site", model.HeaderOps{Set: map[string]string{"X-A": "1"}, Add: []model.HeaderValue{{Name: "X-B", Value: "2"}}, Remove: []string{"Server"}}),
+		pol("pol_route", model.HeaderOps{Set: map[string]string{"X-C": "3"}, Replace: true}),
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	routes := snap.GetSites()[0].GetRoutes()
+	h := routes[0].GetResponseHeaders()
+	if len(h.GetSet()) != 1 || h.GetSet()[0].GetName() != "X-C" || len(h.GetAdd()) != 0 || !slices.Equal(h.GetRemove(), []string{"server"}) {
+		t.Errorf("replaced = %v", h)
+	}
+	if h := routes[1].GetResponseHeaders(); len(h.GetSet()) != 1 || len(h.GetAdd()) != 1 {
+		t.Errorf("inherited = %v", h)
+	}
+}

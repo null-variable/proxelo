@@ -205,7 +205,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		out.RealIp = realIP(st.sitePolicies)
 		out.Compression = compression(st.sitePolicies)
 		out.Filters = filters(st.sitePolicies)
-		out.Rewrites = st.rewrites(s.Spec.Rewrite)
+		out.Rewrites = st.rewrites(base+".rewrite", s.Spec.Rewrite, nil)
 		if r := s.Spec.Return; r != nil {
 			out.Return = &snapshotv1.ReturnAction{Status: r.Status, Text: r.Text}
 		}
@@ -584,6 +584,7 @@ func (st *site) level(path, parent string, ids []string, inherited []*snapshotv1
 		if len(route.ErrorPages) == 0 {
 			route.ErrorPages = inherited
 		}
+		route.Rewrites = st.rewrites(fmt.Sprintf("routes[%s].spec.rewrite", id), r.Spec.Rewrite, &enclosing{route, own, merged})
 		if len(r.Spec.Children) > 0 {
 			route.Children = st.level(fmt.Sprintf("routes[%s].spec.children", id), m.Value,
 				r.Spec.Children, route.ErrorPages, append(ancestors, id), own, merged)
@@ -611,8 +612,9 @@ func (st *site) namedRoute(path, id string) (uint32, bool) {
 	nr := st.routes.items[ri]
 	// A named route is reached from the site, so it starts from the site's
 	// policies.
-	route := st.route(nr, routePolicies(st.sitePolicies,
-		st.resolvePolicies(fmt.Sprintf("routes[%s].spec.policies", id), nr.Spec.Policies), nr.Spec.InheritPolicies))
+	pols := routePolicies(st.sitePolicies,
+		st.resolvePolicies(fmt.Sprintf("routes[%s].spec.policies", id), nr.Spec.Policies), nr.Spec.InheritPolicies)
+	route := st.route(nr, pols)
 	if route == nil {
 		// Keep indexes valid; the compile fails anyway.
 		route = &snapshotv1.Route{}
@@ -623,6 +625,7 @@ func (st *site) namedRoute(path, id string) (uint32, bool) {
 		merged := nr.Spec.HTTP.Merge(st.http)
 		route.Http = httpSettings(merged)
 		st.accessSettings(nr, route, merged)
+		route.Rewrites = st.rewrites(fmt.Sprintf("routes[%s].spec.rewrite", id), nr.Spec.Rewrite, &enclosing{route, pols, merged})
 	}
 	st.out.NamedRoutes[i] = route
 	return i, true
@@ -657,19 +660,34 @@ var rewriteOps = map[model.RewriteOp]struct {
 	model.IfNoExec:    {op: snapshotv1.RewriteIf_OP_EXECUTABLE, negate: true},
 }
 
+// enclosing is what an if block's settings inherit: those of the route
+// whose rewrites hold the if.
+type enclosing struct {
+	route *snapshotv1.Route
+	pols  []*model.Policy
+	http  model.HTTPSettings
+}
+
 // rewrites compiles rewrite module directives; set variables are added to
-// the snapshot's.
-func (st *site) rewrites(rs []model.Rewrite) []*snapshotv1.Rewrite {
+// the snapshot's. in is the route holding them, nil for a site's.
+func (st *site) rewrites(path string, rs []model.Rewrite, in *enclosing) []*snapshotv1.Rewrite {
 	var out []*snapshotv1.Rewrite
-	for _, r := range rs {
+	for i, r := range rs {
 		rw := &snapshotv1.Rewrite{Regex: r.Regex, Replacement: r.Replacement, Flag: rewriteFlags[r.Flag]}
 		switch {
 		case r.If != nil:
+			p := fmt.Sprintf("%s[%d].if", path, i)
 			o := rewriteOps[r.If.Op]
-			rw.Step = &snapshotv1.Rewrite_If{If: &snapshotv1.RewriteIf{
+			ri := &snapshotv1.RewriteIf{
 				Op: o.op, Value: r.If.Value, Operand: r.If.Operand, Negate: o.negate, Caseless: o.caseless,
-				Then: st.rewrites(r.If.Then),
-			}}
+				Then: st.rewrites(p+".then", r.If.Then, in),
+			}
+			if r.If.Route != "" && in != nil {
+				if n, ok := st.ifRoute(p+".route", r.If.Route, in); ok {
+					ri.Route = &n
+				}
+			}
+			rw.Step = &snapshotv1.Rewrite_If{If: ri}
 		case r.Set != nil:
 			if !slices.Contains(st.snap.Variables, r.Set.Variable) {
 				st.snap.Variables = append(st.snap.Variables, r.Set.Variable)
@@ -683,6 +701,42 @@ func (st *site) rewrites(rs []model.Rewrite) []*snapshotv1.Rewrite {
 		out = append(out, rw)
 	}
 	return out
+}
+
+// ifRoute compiles route id as the settings of an if block in the route
+// in, returning its index in Site.named_routes. Like a child it adds its
+// policies to the enclosing route's and inherits its error pages and HTTP
+// settings.
+func (st *site) ifRoute(path, id string, in *enclosing) (uint32, bool) {
+	c := st.c
+	ri, ok := st.routes.resolve(c, path, "route", id)
+	if !ok {
+		return 0, false
+	}
+	if other, dup := st.placed[id]; dup {
+		c.add(path, "route %q is already used at %s", id, other)
+		return 0, false
+	}
+	st.placed[id] = path
+	r := st.routes.items[ri]
+	if len(r.Spec.Rewrite) > 0 || len(r.Spec.Children) > 0 {
+		c.add(path, "route %q holds an if block's settings and cannot have rewrite steps or children", id)
+		return 0, false
+	}
+	own := routePolicies(in.pols, st.resolvePolicies(fmt.Sprintf("routes[%s].spec.policies", id), r.Spec.Policies), r.Spec.InheritPolicies)
+	route := st.route(r, own)
+	if route == nil {
+		return 0, false
+	}
+	merged := r.Spec.HTTP.Merge(in.http)
+	route.Http = httpSettings(merged)
+	st.accessSettings(r, route, merged)
+	if len(route.ErrorPages) == 0 {
+		route.ErrorPages = in.route.ErrorPages
+	}
+	i := uint32(len(st.out.NamedRoutes))
+	st.out.NamedRoutes = append(st.out.NamedRoutes, route)
+	return i, true
 }
 
 func (st *site) errorPages(path string, eps []model.ErrorPage) []*snapshotv1.ErrorPage {
@@ -723,7 +777,6 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 		return nil // reported by model.Validate
 	}
 	out.Path.Kind = kind
-	out.Rewrites = st.rewrites(r.Spec.Rewrite)
 	out.ErrorPages = st.errorPages(fmt.Sprintf("routes[%s].spec.errorPages", r.ID), r.Spec.ErrorPages)
 	eff := st.effective(pols)
 	out.ResponseHeaders, out.RequestHeaders, out.AccessLog = eff.response, eff.request, eff.log

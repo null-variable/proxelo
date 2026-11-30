@@ -1107,6 +1107,7 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	}
 	checkIDs(es, "spec.routes", s.Routes)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)
+	checkNoIfRoutes(es, "spec.rewrite", s.Rewrite)
 	if s.Return != nil {
 		s.Return.validate(es, "spec.return")
 	}
@@ -1258,6 +1259,21 @@ func checkRewriteIf(es *FieldErrors, path string, c *RewriteIf) {
 		es.add(path+".op", "must be empty, =, !=, ~, ~*, !~, !~*, -f, !-f, -d, !-d, -e, !-e, -x or !-x")
 	}
 	checkRewrites(es, path+".then", c.Then)
+}
+
+// checkNoIfRoutes rejects if blocks with settings (RewriteIf.Route), which
+// only a route's rewrites may have.
+func checkNoIfRoutes(es *FieldErrors, path string, rs []Rewrite) {
+	for i, r := range rs {
+		if r.If == nil {
+			continue
+		}
+		p := fmt.Sprintf("%s[%d].if", path, i)
+		if r.If.Route != "" {
+			es.add(p+".route", "only in a route's rewrite")
+		}
+		checkNoIfRoutes(es, p+".then", r.If.Then)
+	}
 }
 
 func checkErrorPages(es *FieldErrors, path string, eps []ErrorPage) {

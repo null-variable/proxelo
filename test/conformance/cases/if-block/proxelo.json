@@ -1,0 +1,345 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_root",
+          "rt_gonetxt",
+          "rt_r"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_root",
+      "name": "root",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "policies": [
+          "pol_loc"
+        ],
+        "rewrite": [
+          {
+            "if": {
+              "value": "$http_x_api",
+              "route": "rt_api"
+            }
+          },
+          {
+            "if": {
+              "value": "$arg_old",
+              "route": "rt_old"
+            }
+          },
+          {
+            "if": {
+              "value": "$arg_gone",
+              "route": "rt_gone"
+            }
+          }
+        ],
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www/new",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_api",
+      "name": "api",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "policies": [
+          "pol_api"
+        ],
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_old",
+      "name": "old",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "http": {
+          "expires": "1h"
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www/old",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_gone",
+      "name": "gone",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "errorPages": [
+          {
+            "codes": [
+              404
+            ],
+            "uri": "/gone.txt",
+            "status": 410
+          }
+        ],
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www/new",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_gonetxt",
+      "name": "gonetxt",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "exact",
+            "value": "/gone.txt"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "gone\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_r",
+      "name": "r",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/r/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$arg_t",
+              "op": "=",
+              "operand": "1",
+              "route": "rt_t",
+              "then": [
+                {
+                  "return": {
+                    "status": 200,
+                    "text": "one\n"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "set": {
+              "variable": "v",
+              "value": "two"
+            }
+          },
+          {
+            "if": {
+              "value": "$v",
+              "route": "rt_v"
+            }
+          },
+          {
+            "return": {
+              "status": 200,
+              "text": "end\n"
+            }
+          }
+        ],
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "end\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_t",
+      "name": "t",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/r/"
+          }
+        },
+        "policies": [
+          "pol_t"
+        ],
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "end\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_v",
+      "name": "v",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/r/"
+          }
+        },
+        "policies": [
+          "pol_v"
+        ],
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "end\n"
+          }
+        }
+      }
+    }
+  ],
+  "policies": [
+    {
+      "id": "pol_loc",
+      "name": "loc",
+      "spec": {
+        "type": "headers",
+        "headers": {
+          "response": {
+            "set": {
+              "X-Loc": "outer"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "pol_api",
+      "name": "api",
+      "spec": {
+        "type": "headers",
+        "headers": {
+          "response": {
+            "set": {
+              "X-Api": "yes"
+            },
+            "replace": true
+          }
+        }
+      }
+    },
+    {
+      "id": "pol_t",
+      "name": "t",
+      "spec": {
+        "type": "headers",
+        "headers": {
+          "response": {
+            "set": {
+              "X-T": "one"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "pol_v",
+      "name": "v",
+      "spec": {
+        "type": "headers",
+        "headers": {
+          "response": {
+            "set": {
+              "X-V": "$v"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "up_backend",
+      "name": "backend",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18481"
+          }
+        ]
+      }
+    }
+  ]
+}

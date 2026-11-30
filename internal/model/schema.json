@@ -1279,6 +1279,10 @@
             "type": "string"
           }
         },
+        "replace": {
+          "type": "boolean",
+          "description": "Drop the headers outer policies set or add, keeping their removals (an nginx add_header or proxy_set_header at a level replaces the inherited ones)."
+        },
         "set": {
           "type": "object",
           "description": "Header name to value template; replaces headers with that name. On responses, sent only with success and redirect statuses unless Always.",
@@ -1291,7 +1295,8 @@
         "set",
         "add",
         "remove",
-        "always"
+        "always",
+        "replace"
       ]
     },
     "HeaderRewrite": {
@@ -2646,6 +2651,11 @@
           "type": "string",
           "description": "Template for = and !=, PCRE2 pattern for the regex operators."
         },
+        "route": {
+          "type": "string",
+          "description": "Route ID with the settings of the if block: when the condition holds the request continues with its action, policies, error pages and HTTP settings, as nginx swaps in an if's location configuration. It inherits from the enclosing route like a child and must have no rewrite steps or children; its path match is not used. Only in route rewrites. Empty: the settings stay.",
+          "x-ref": "routes"
+        },
         "then": {
           "type": "array",
           "items": {
@@ -2661,7 +2671,8 @@
         "value",
         "op",
         "operand",
-        "then"
+        "then",
+        "route"
       ],
       "required": [
         "value"

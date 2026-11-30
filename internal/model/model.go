@@ -290,6 +290,13 @@ type RewriteIf struct {
 	// Template for = and !=, PCRE2 pattern for the regex operators.
 	Operand string    `json:"operand,omitempty"`
 	Then    []Rewrite `json:"then,omitempty"`
+	// Route ID with the settings of the if block: when the condition holds
+	// the request continues with its action, policies, error pages and
+	// HTTP settings, as nginx swaps in an if's location configuration. It
+	// inherits from the enclosing route like a child and must have no
+	// rewrite steps or children; its path match is not used. Only in route
+	// rewrites. Empty: the settings stay.
+	Route string `json:"route,omitempty"`
 }
 
 // RewriteSet is nginx set. Templates in the whole configuration may use the
@@ -1197,6 +1204,10 @@ type HeaderOps struct {
 	Remove []string `json:"remove,omitempty"`
 	// Response headers only: send with every status (nginx always).
 	Always bool `json:"always,omitempty"`
+	// Drop the headers outer policies set or add, keeping their removals
+	// (an nginx add_header or proxy_set_header at a level replaces the
+	// inherited ones).
+	Replace bool `json:"replace,omitempty"`
 }
 
 type HeaderValue struct {

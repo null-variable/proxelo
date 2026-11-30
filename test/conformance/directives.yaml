@@ -1850,8 +1850,8 @@ directives:
     module: ngx_http_rewrite_module
     contexts: [server, location]
     status: partial
-    field: Site.spec.rewrite[].if, Route.spec.rewrite[].if
-    note: rewrite module directives inside (rewrite, return, set, break, if); other directives in an if are not converted
+    field: Site/Route.spec.rewrite[].if
+    note: in a location the block's settings take over (if.route); limit_except, the bundled modules' directives without a converter and a *_pass with a URI part are not converted
   - name: set
     module: ngx_http_rewrite_module
     contexts: [server, server if, location, location if]
