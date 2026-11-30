@@ -1,0 +1,36 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"],
+      "hostnames": [{"type": "exact", "value": "example.com"}],
+      "http": {"keepaliveTimeout": "30s", "keepaliveHeader": "25s"},
+      "routes": ["rt_root", "rt_small", "rt_noetag", "rt_types", "rt_before", "rt_noport", "rt_relative", "rt_named"]}}
+  ],
+  "routes": [
+    {"id": "rt_root", "name": "root", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "action": {"type": "static", "static": {"root": "/srv/www", "index": ["index.html"]}}}},
+    {"id": "rt_small", "name": "small", "spec": {"match": {"path": {"type": "prefix", "value": "/small/"}},
+      "http": {"maxBodySize": "4"},
+      "action": {"type": "static", "static": {"root": "/srv/www", "index": ["index.html"]}}}},
+    {"id": "rt_noetag", "name": "noetag", "spec": {"match": {"path": {"type": "prefix", "value": "/noetag/"}},
+      "http": {"etag": false, "maxRanges": 0},
+      "action": {"type": "static", "static": {"root": "/srv/www", "index": ["index.html"]}}}},
+    {"id": "rt_types", "name": "types", "spec": {"match": {"path": {"type": "prefix", "value": "/types/"}},
+      "http": {"types": {"xyz": "text/x-xyz"}, "typesOnly": true, "defaultType": "text/plain"},
+      "action": {"type": "static", "static": {"root": "/srv/www", "index": ["index.html"]}}}},
+    {"id": "rt_before", "name": "before", "spec": {"match": {"path": {"type": "prefix", "value": "/before/"}},
+      "http": {"ifModifiedSince": "before"},
+      "action": {"type": "static", "static": {"root": "/srv/www", "index": ["index.html"]}}}},
+    {"id": "rt_noport", "name": "noport", "spec": {"match": {"path": {"type": "prefix", "value": "/noport/"}},
+      "http": {"portInRedirect": false},
+      "action": {"type": "static", "static": {"root": "/srv/www", "index": ["index.html"]}}}},
+    {"id": "rt_relative", "name": "relative", "spec": {"match": {"path": {"type": "prefix", "value": "/relative/"}},
+      "http": {"absoluteRedirect": false},
+      "action": {"type": "static", "static": {"root": "/srv/www", "index": ["index.html"]}}}},
+    {"id": "rt_named", "name": "named", "spec": {"match": {"path": {"type": "prefix", "value": "/named/"}},
+      "http": {"serverNameInRedirect": true},
+      "action": {"type": "static", "static": {"root": "/srv/www", "index": ["index.html"]}}}}
+  ]
+}

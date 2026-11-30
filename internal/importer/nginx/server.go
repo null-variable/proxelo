@@ -3,6 +3,7 @@ package nginx
 import (
 	"fmt"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -237,6 +238,12 @@ func (c *converter) server(d *Directive, sc scope) {
 		if lst.Spec.TLS != nil && s.tlsSet {
 			mergeTLS(lst.Spec.TLS, s.tls)
 		}
+		// nginx reads heads with the default server's settings; the first
+		// server seen sets them here, as with socket options.
+		if sc.head != (model.RequestHead{}) && lst.Spec.RequestHead == nil && (l.defaultServer || lst.Spec.DefaultSite == "") {
+			h := sc.head
+			lst.Spec.RequestHead = &h
+		}
 		if l.defaultServer || lst.Spec.DefaultSite == "" {
 			lst.Spec.DefaultSite = site.ID
 		}
@@ -249,6 +256,10 @@ func (c *converter) server(d *Directive, sc scope) {
 		site.Spec.Hostnames = append(site.Spec.Hostnames, hostMatch(n))
 	}
 	site.Spec.ErrorPages = sc.errorPages
+	if !reflect.ValueOf(sc.http).IsZero() {
+		h := sc.http
+		site.Spec.HTTP = &h
+	}
 	if p := c.realIPPolicy(sc.realIP); p != "" {
 		site.Spec.Policies = append(site.Spec.Policies, p)
 	}
@@ -481,7 +492,12 @@ func (c *converter) staticAction(sc scope) model.Action {
 	if root == "" {
 		root = "/usr/share/nginx/html"
 	}
-	st := &model.StaticAction{Root: root, Index: sc.index, RandomIndex: sc.randomIndex, FLV: sc.flv}
+	index := sc.index
+	if index == nil {
+		// nginx's default index.
+		index = []string{"index.html"}
+	}
+	st := &model.StaticAction{Root: root, Index: index, RandomIndex: sc.randomIndex, FLV: sc.flv}
 	if sc.autoindexOn {
 		ai := sc.autoindex
 		st.Autoindex = &ai
@@ -525,6 +541,9 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 		return ""
 	}
 	sc := parentScope.clone()
+	// A route carries the core settings its location sets; compile
+	// inherits the rest from the enclosing route and the site.
+	sc.http = model.HTTPSettings{}
 	label := m.Value
 	if named != "" {
 		label = named[1:]
@@ -661,6 +680,10 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	}
 	r.Spec.Action = *action
 	r.Spec.Mirror = mirror(sc)
+	if !reflect.ValueOf(sc.http).IsZero() {
+		h := sc.http
+		r.Spec.HTTP = &h
+	}
 	if len(sc.errorPages) > 0 && sc.set["error_page"] {
 		r.Spec.ErrorPages = sc.errorPages
 		for i := range r.Spec.ErrorPages {

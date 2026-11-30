@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1116,5 +1117,86 @@ func TestValidateProxyRequestEdits(t *testing.T) {
 		if es := model.Validate(r); es != nil {
 			t.Errorf("%s: %v", a.Type, es)
 		}
+	}
+}
+
+func TestCompileHTTPSettings(t *testing.T) {
+	cfg := validConfig()
+	off, on, zero := false, true, uint32(0)
+	merge := false
+	cfg.Listeners[0].Spec.RequestHead = &model.RequestHead{BufferSize: "2k", MaxSize: "64k", MaxHeaders: 50, Timeout: "10s", Underscores: true, IgnoreInvalidHeaders: &off, MergeSlashes: &merge}
+	cfg.Sites[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "10m", ServerTokens: "off", KeepaliveTimeout: "30s", KeepaliveHeader: "25s", ETag: &off}
+	// A child of /api/ overrides one field and keeps the rest.
+	cfg.Routes[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "0", MaxRanges: &zero, KeepaliveDisable: []string{"safari"}}
+	cfg.Routes[0].Spec.Children = []string{"rt_child"}
+	cfg.Routes = append(cfg.Routes, &model.Route{Meta: meta("rt_child", "child"), Spec: model.RouteSpec{
+		Match:  model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/api/v1/"}},
+		Action: model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "up_api"}},
+		HTTP:   &model.HTTPSettings{ETag: &on, KeepaliveTimeout: "0s", Types: map[string]string{"x": "text/x"}, TypesOnly: &on, RecursiveErrorPages: &on},
+	}})
+	for _, r := range []model.Resource{cfg.Listeners[0], cfg.Sites[0], cfg.Routes[0], cfg.Routes[2]} {
+		if es := model.Validate(r); es != nil {
+			t.Fatalf("%s: %v", r.Common().ID, es)
+		}
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head := snap.GetListeners()[0].GetHead()
+	if head.GetBufferSize() != 2048 || head.GetMaxSize() != 65536 || head.GetMaxHeaders() != 50 || head.GetTimeoutMs() != 10000 ||
+		!head.GetUnderscores() || !head.GetStrictNames() || !head.GetKeepSlashes() {
+		t.Errorf("head = %v", head)
+	}
+	site := snap.GetSites()[0]
+	if h := site.GetHttp(); h.GetMaxBody() != 10<<20 || h.GetServerTokens() != snapshotv1.ServerTokens_SERVER_TOKENS_OFF ||
+		h.GetKeepaliveTimeoutMs() != 30000 || h.GetKeepaliveHeaderS() != 25 || !h.GetNoEtag() {
+		t.Errorf("site http = %v", h)
+	}
+	api := site.GetRoutes()[0]
+	if h := api.GetHttp(); h.GetMaxBody() != math.MaxUint64 || h.MaxRanges == nil || h.GetMaxRanges() != 0 ||
+		h.GetServerTokens() != snapshotv1.ServerTokens_SERVER_TOKENS_OFF || !h.GetNoEtag() ||
+		!slices.Equal(h.GetKeepaliveDisable(), []snapshotv1.KeepaliveDisable{snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_SAFARI}) {
+		t.Errorf("api http = %v", h)
+	}
+	child := api.GetChildren()[0]
+	if h := child.GetHttp(); h.GetMaxBody() != math.MaxUint64 || h.GetNoEtag() || !h.GetNoKeepalive() || h.GetKeepaliveTimeoutMs() != 0 ||
+		h.GetKeepaliveHeaderS() != 25 || h.GetTypes()["x"] != "text/x" || !h.GetTypesOnly() || !h.GetRecursiveErrorPages() {
+		t.Errorf("child http = %v", h)
+	}
+	// A route under a site without settings gets the site's (none here).
+	if h := site.GetRoutes()[1].GetHttp(); h.GetMaxBody() != 10<<20 {
+		t.Errorf("root http = %v", h)
+	}
+	// Defaults everywhere: nothing is sent.
+	snap, err = Compile(validConfig(), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.GetSites()[0].GetHttp() != nil || snap.GetSites()[0].GetRoutes()[0].GetHttp() != nil || snap.GetListeners()[0].GetHead() != nil {
+		t.Errorf("defaults sent: %v", snap.GetSites()[0])
+	}
+}
+
+func TestValidateHTTPSettings(t *testing.T) {
+	for name, h := range map[string]*model.HTTPSettings{
+		"maxBodySize":      {MaxBodySize: "big"},
+		"keepaliveHeader":  {KeepaliveHeader: "1500ms"},
+		"keepaliveDisable": {KeepaliveDisable: []string{"none", "msie6"}},
+		"serverTokens":     {ServerTokens: "maybe"},
+		"ifModifiedSince":  {IfModifiedSince: "after"},
+		"defaultType":      {DefaultType: "html"},
+		"types":            {Types: map[string]string{".html": "text/html"}},
+	} {
+		s := validConfig().Sites[0]
+		s.Spec.HTTP = h
+		if es := model.Validate(s); es == nil || !strings.Contains(es.Error(), "spec.http."+name) {
+			t.Errorf("%s: %v", name, es)
+		}
+	}
+	l := validConfig().Listeners[0]
+	l.Spec.RequestHead = &model.RequestHead{MaxHeaders: 101, MaxSize: "0"}
+	if es := model.Validate(l); es == nil || !strings.Contains(es.Error(), "maxHeaders") || !strings.Contains(es.Error(), "maxSize") {
+		t.Errorf("head: %v", es)
 	}
 }

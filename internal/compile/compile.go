@@ -9,6 +9,8 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"fmt"
+	"math"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -128,6 +130,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 	for _, l := range listeners.items {
 		base := fmt.Sprintf("listeners[%s].spec", l.ID)
 		out := &snapshotv1.Listener{Id: l.ID, Address: l.Spec.Address, ReusePort: l.Spec.ReusePort, Backlog: l.Spec.Backlog, Http2: l.Spec.HTTP2, Http3: l.Spec.HTTP3}
+		out.Head = requestHead(l.Spec.RequestHead)
 		if id := l.Spec.DefaultSite; id != "" {
 			if i, ok := sites.resolve(c, base+".defaultSite", "site", id); ok {
 				out.DefaultSite = proto.Uint32(i)
@@ -203,7 +206,10 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			out.Return = &snapshotv1.ReturnAction{Status: r.Status, Text: r.Text}
 		}
 		out.ErrorPages = st.errorPages(base+".errorPages", s.Spec.ErrorPages)
-		out.Routes = st.level(base+".routes", "", s.Spec.Routes, out.ErrorPages, nil, st.sitePolicies)
+		siteHTTP := s.Spec.HTTP.Merge(model.HTTPSettings{})
+		out.Http = httpSettings(siteHTTP)
+		st.http = siteHTTP
+		out.Routes = st.level(base+".routes", "", s.Spec.Routes, out.ErrorPages, nil, st.sitePolicies, siteHTTP)
 		snap.Sites = append(snap.Sites, out)
 	}
 
@@ -358,6 +364,98 @@ var balancing = map[model.Algorithm]snapshotv1.Upstream_Balancing{
 	model.RandomTwo:      snapshotv1.Upstream_BALANCING_RANDOM_TWO,
 }
 
+// requestHead is the snapshot form of a listener's head settings; nil
+// for nginx's defaults.
+func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
+	if h == nil {
+		return nil
+	}
+	return &snapshotv1.RequestHead{
+		BufferSize:  uint32(size(h.BufferSize)),
+		MaxSize:     uint32(size(h.MaxSize)),
+		MaxHeaders:  h.MaxHeaders,
+		TimeoutMs:   millis(h.Timeout),
+		Underscores: h.Underscores,
+		StrictNames: h.IgnoreInvalidHeaders != nil && !*h.IgnoreInvalidHeaders,
+		KeepSlashes: h.MergeSlashes != nil && !*h.MergeSlashes,
+	}
+}
+
+// httpSettings is the snapshot form of resolved core settings; nil when
+// everything is nginx's default.
+func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
+	if reflect.ValueOf(h).IsZero() {
+		return nil
+	}
+	off := func(b *bool) bool { return b != nil && !*b }
+	on := func(b *bool) bool { return b != nil && *b }
+	out := &snapshotv1.Http{
+		BodyTimeoutMs:        millis(h.BodyTimeout),
+		SendTimeoutMs:        millis(h.SendTimeout),
+		KeepaliveRequests:    h.KeepaliveRequests,
+		KeepaliveTimeMs:      millis(h.KeepaliveTime),
+		ServerTokens:         serverTokens[h.ServerTokens],
+		NoPortInRedirect:     off(h.PortInRedirect),
+		ServerNameInRedirect: on(h.ServerNameInRedirect),
+		RelativeRedirect:     off(h.AbsoluteRedirect),
+		NoMsiePadding:        off(h.MSIEPadding),
+		NoEtag:               off(h.ETag),
+		IfModifiedSince:      ifModifiedSince[h.IfModifiedSince],
+		MaxRanges:            h.MaxRanges,
+		DefaultType:          h.DefaultType,
+		Types:                h.Types,
+		TypesOnly:            on(h.TypesOnly),
+		RecursiveErrorPages:  on(h.RecursiveErrorPages),
+	}
+	switch h.MaxBodySize {
+	case "":
+	case "0":
+		out.MaxBody = math.MaxUint64
+	default:
+		out.MaxBody = size(h.MaxBodySize)
+	}
+	switch h.KeepaliveTimeout {
+	case "0", "0s":
+		out.NoKeepalive = true
+	default:
+		out.KeepaliveTimeoutMs = millis(h.KeepaliveTimeout)
+	}
+	if h.KeepaliveHeader != "" {
+		out.KeepaliveHeaderS = millis(h.KeepaliveHeader) / 1000
+	}
+	for _, b := range h.KeepaliveDisable {
+		out.KeepaliveDisable = append(out.KeepaliveDisable, keepaliveDisable[b])
+	}
+	return out
+}
+
+var serverTokens = map[string]snapshotv1.ServerTokens{
+	"on":    snapshotv1.ServerTokens_SERVER_TOKENS_ON,
+	"off":   snapshotv1.ServerTokens_SERVER_TOKENS_OFF,
+	"build": snapshotv1.ServerTokens_SERVER_TOKENS_BUILD,
+}
+
+var ifModifiedSince = map[string]snapshotv1.IfModifiedSince{
+	"off":    snapshotv1.IfModifiedSince_IF_MODIFIED_SINCE_OFF,
+	"exact":  snapshotv1.IfModifiedSince_IF_MODIFIED_SINCE_EXACT,
+	"before": snapshotv1.IfModifiedSince_IF_MODIFIED_SINCE_BEFORE,
+}
+
+var keepaliveDisable = map[string]snapshotv1.KeepaliveDisable{
+	"none":   snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_NONE,
+	"msie6":  snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_MSIE6,
+	"safari": snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_SAFARI,
+}
+
+// size is a model size; validated already.
+func size(v string) uint64 {
+	if v == "" {
+		return 0
+	}
+	n, _ := model.ParseSize(v)
+	return n
+}
+
 func millis(d string) uint32 {
 	if d == "" {
 		return 0
@@ -406,12 +504,14 @@ type site struct {
 	named map[string]uint32
 	// Route ID to the path of the reference that placed it in the tree.
 	placed map[string]string
+	// The site's core HTTP settings, where named routes start from.
+	http model.HTTPSettings
 }
 
 // level compiles sibling routes. parent is the prefix of the enclosing route,
 // or "" at the top level. inherited are the error pages of the enclosing
 // route or site. ancestors guards against cycles.
-func (st *site) level(path, parent string, ids []string, inherited []*snapshotv1.ErrorPage, ancestors []string, pols []*model.Policy) []*snapshotv1.Route {
+func (st *site) level(path, parent string, ids []string, inherited []*snapshotv1.ErrorPage, ancestors []string, pols []*model.Policy, http model.HTTPSettings) []*snapshotv1.Route {
 	c := st.c
 	var out []*snapshotv1.Route
 	paths := map[pathKey]string{}
@@ -460,12 +560,14 @@ func (st *site) level(path, parent string, ids []string, inherited []*snapshotv1
 		if route == nil {
 			continue
 		}
+		merged := r.Spec.HTTP.Merge(http)
+		route.Http = httpSettings(merged)
 		if len(route.ErrorPages) == 0 {
 			route.ErrorPages = inherited
 		}
 		if len(r.Spec.Children) > 0 {
 			route.Children = st.level(fmt.Sprintf("routes[%s].spec.children", id), m.Value,
-				r.Spec.Children, route.ErrorPages, append(ancestors, id), own)
+				r.Spec.Children, route.ErrorPages, append(ancestors, id), own, merged)
 		}
 		out = append(out, route)
 	}
@@ -495,8 +597,11 @@ func (st *site) namedRoute(path, id string) (uint32, bool) {
 	if route == nil {
 		// Keep indexes valid; the compile fails anyway.
 		route = &snapshotv1.Route{}
-	} else if len(route.ErrorPages) == 0 {
-		route.ErrorPages = st.out.ErrorPages
+	} else {
+		if len(route.ErrorPages) == 0 {
+			route.ErrorPages = st.out.ErrorPages
+		}
+		route.Http = httpSettings(nr.Spec.HTTP.Merge(st.http))
 	}
 	st.out.NamedRoutes[i] = route
 	return i, true

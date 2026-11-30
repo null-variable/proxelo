@@ -281,33 +281,40 @@ directives:
   - name: client_header_timeout
     module: ngx_http_core_module
     contexts: [http, server]
-    status: fixed
-    note: fixed at the nginx default 60s
+    status: implemented
+    field: Listener.spec.requestHead.timeout
   - name: client_header_buffer_size
     module: ngx_http_core_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.requestHead.bufferSize
   - name: large_client_header_buffers
     module: ngx_http_core_module
     contexts: [http, server]
-    status: missing
+    status: partial
+    field: Listener.spec.requestHead.maxSize
+    note: one limit on the whole head (number × size); a single line is not limited to size
   - name: max_headers
     module: ngx_http_core_module
     contexts: [http, server]
-    status: missing
+    status: partial
+    field: Listener.spec.requestHead.maxHeaders
+    note: at most 100 headers; nginx allows more
   - name: ignore_invalid_headers
     module: ngx_http_core_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.requestHead.ignoreInvalidHeaders
   - name: merge_slashes
     module: ngx_http_core_module
     contexts: [http, server]
-    status: fixed
-    note: always on, the nginx default
+    status: implemented
+    field: Listener.spec.requestHead.mergeSlashes
   - name: underscores_in_headers
     module: ngx_http_core_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.requestHead.underscores
   - name: location
     module: ngx_http_core_module
     contexts: [server, location]
@@ -337,13 +344,13 @@ directives:
   - name: types
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: fixed
-    note: built-in table of common nginx mime.types entries
+    status: implemented
+    field: Route.spec.http.types
   - name: default_type
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: fixed
-    note: fixed at application/octet-stream
+    status: implemented
+    field: Route.spec.http.defaultType
   - name: root
     module: ngx_http_core_module
     contexts: [http, server, location, location if]
@@ -360,8 +367,8 @@ directives:
   - name: client_max_body_size
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: fixed
-    note: fixed at the nginx default 1m
+    status: implemented
+    field: Route.spec.http.maxBodySize
   - name: client_body_buffer_size
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -369,8 +376,8 @@ directives:
   - name: client_body_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: fixed
-    note: fixed at the nginx default 60s
+    status: implemented
+    field: Route.spec.http.bodyTimeout
   - name: client_body_temp_path
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -430,8 +437,8 @@ directives:
   - name: send_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: fixed
-    note: fixed at the nginx default 60s
+    status: implemented
+    field: Route.spec.http.sendTimeout
   - name: send_lowat
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -453,12 +460,13 @@ directives:
   - name: keepalive_time
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.keepaliveTime
   - name: keepalive_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: fixed
-    note: fixed at the nginx default 75s
+    status: implemented
+    field: Route.spec.http.keepaliveTimeout
   - name: keepalive_min_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -466,11 +474,13 @@ directives:
   - name: keepalive_requests
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.keepaliveRequests
   - name: keepalive_disable
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.keepaliveDisable
   - name: satisfy
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -503,20 +513,23 @@ directives:
   - name: absolute_redirect
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: fixed
-    note: always on, the nginx default
+    status: implemented
+    field: Route.spec.http.absoluteRedirect
   - name: server_name_in_redirect
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.serverNameInRedirect
   - name: port_in_redirect
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.portInRedirect
   - name: msie_padding
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.msiePadding
   - name: msie_refresh
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -532,19 +545,24 @@ directives:
   - name: recursive_error_pages
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.recursiveErrorPages
   - name: server_tokens
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Route.spec.http.serverTokens
+    note: build has no build name to add, so it is on; a string value (commercial) is not supported
   - name: if_modified_since
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.ifModifiedSince
   - name: max_ranges
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.maxRanges
   - name: chunked_transfer_encoding
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -552,7 +570,8 @@ directives:
   - name: etag
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.etag
   - name: early_hints
     module: ngx_http_core_module
     contexts: [http, server, location]

@@ -568,3 +568,61 @@ http {
 		t.Error(err)
 	}
 }
+
+func TestCoreHTTPSettings(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    include mime.types;
+    client_max_body_size 10M;
+    keepalive_timeout 30 25;
+    server_tokens off;
+    large_client_header_buffers 4 16k;
+    underscores_in_headers on;
+    server {
+        listen 80;
+        merge_slashes off;
+        client_header_timeout 10s;
+        port_in_redirect off;
+        location / { root /srv; etag off; max_ranges 0; }
+        location /up/ {
+            root /srv;
+            client_max_body_size 0;
+            keepalive_timeout 0;
+            if_modified_since before;
+            types { text/x-a a; }
+            default_type text/plain;
+            recursive_error_pages on;
+        }
+    }
+}`})
+	for _, e := range rep.Entries {
+		if e.Class == Unsupported {
+			t.Errorf("unsupported %s:%d %s", e.Directive, e.Line, e.Note)
+		}
+	}
+	h := cfg.Sites[0].Spec.HTTP
+	if h == nil || h.MaxBodySize != "10m" || h.KeepaliveTimeout != "30s" || h.KeepaliveHeader != "25s" || h.ServerTokens != "off" ||
+		h.PortInRedirect == nil || *h.PortInRedirect {
+		t.Fatalf("site http = %+v", h)
+	}
+	head := cfg.Listeners[0].Spec.RequestHead
+	if head == nil || head.MaxSize != "65536" || !head.Underscores || head.Timeout != "10s" || head.MergeSlashes == nil || *head.MergeSlashes {
+		t.Errorf("head = %+v", head)
+	}
+	routes := map[string]*model.HTTPSettings{}
+	for _, r := range cfg.Routes {
+		routes[r.Spec.Match.Path.Value] = r.Spec.HTTP
+	}
+	if r := routes["/"]; r == nil || r.ETag == nil || *r.ETag || r.MaxRanges == nil || *r.MaxRanges != 0 || r.MaxBodySize != "" {
+		t.Errorf("/ = %+v", r)
+	}
+	if r := routes["/up/"]; r == nil || r.MaxBodySize != "0" || r.KeepaliveTimeout != "0s" || r.IfModifiedSince != "before" ||
+		r.Types["a"] != "text/x-a" || r.TypesOnly == nil || !*r.TypesOnly || r.DefaultType != "text/plain" || !*r.RecursiveErrorPages {
+		t.Errorf("/up/ = %+v", r)
+	}
+	for _, x := range []model.Resource{cfg.Sites[0], cfg.Listeners[0], cfg.Routes[0], cfg.Routes[1]} {
+		if es := model.Validate(x); es != nil {
+			t.Errorf("%s: %v", x.Common().ID, es)
+		}
+	}
+}

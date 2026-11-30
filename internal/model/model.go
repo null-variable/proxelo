@@ -97,6 +97,32 @@ type ListenerSpec struct {
 	// HTTP3 also serves HTTP/3 over QUIC on the same UDP address
 	// (TLS 1.3, the same certificates) and advertises it with Alt-Svc.
 	HTTP3 bool `json:"http3,omitempty"`
+	// How request heads are read. Nil: nginx's defaults.
+	RequestHead *RequestHead `json:"requestHead,omitempty"`
+}
+
+// RequestHead is how a listener reads request heads, before a site is
+// known (nginx client_header_buffer_size, large_client_header_buffers,
+// client_header_timeout, max_headers, underscores_in_headers,
+// ignore_invalid_headers and merge_slashes). Unset fields are nginx's
+// defaults.
+type RequestHead struct {
+	// First read buffer, a size such as "1k". Empty: 1k.
+	BufferSize string `json:"bufferSize,omitempty"`
+	// The whole head at most; a longer request line is 414, longer headers
+	// 400. Empty: 32k (large_client_header_buffers 4 8k).
+	MaxSize string `json:"maxSize,omitempty"`
+	// Header lines at most, at most 100; more is 400. Zero: 100.
+	MaxHeaders uint32 `json:"maxHeaders,omitempty"`
+	// Between two reads of the head. Empty: 60s.
+	Timeout string `json:"timeout,omitempty"`
+	// Header names may contain underscores.
+	Underscores bool `json:"underscores,omitempty"`
+	// False answers 400 to a header name other than letters, digits and
+	// hyphens instead of dropping the header.
+	IgnoreInvalidHeaders *bool `json:"ignoreInvalidHeaders,omitempty"`
+	// False keeps adjacent slashes in the path as sent.
+	MergeSlashes *bool `json:"mergeSlashes,omitempty"`
 }
 
 type ListenerTLS struct {
@@ -173,6 +199,9 @@ type SiteSpec struct {
 	RedirectHTTPToHTTPS bool `json:"redirectHttpToHttps,omitempty"`
 	// Policy IDs applied to every route of the site.
 	Policies []string `json:"policies,omitempty"`
+	// Core HTTP settings of the site's requests; routes override them
+	// field by field. Nil: nginx's defaults.
+	HTTP *HTTPSettings `json:"http,omitempty"`
 }
 
 // Template strings (Rewrite.Replacement, ReturnAction.Text, TryFiles.Files,
@@ -255,6 +284,118 @@ type RouteSpec struct {
 	// Copies of each request sent to other paths, whose answers are dropped
 	// (nginx mirror). Nil: none.
 	Mirror *Mirror `json:"mirror,omitempty"`
+	// Core HTTP settings; set fields override the parent route's, then
+	// the site's.
+	HTTP *HTTPSettings `json:"http,omitempty"`
+}
+
+// HTTPSettings are nginx's core per-location settings. An unset field is
+// inherited; unset everywhere it is nginx's default.
+type HTTPSettings struct {
+	// Request bodies at most, a size such as "10m"; bigger is 413. "0"
+	// is unlimited. Empty: 1m (client_max_body_size).
+	MaxBodySize string `json:"maxBodySize,omitempty"`
+	// Between two reads of the request body. Empty: 60s
+	// (client_body_timeout).
+	BodyTimeout string `json:"bodyTimeout,omitempty"`
+	// Between two writes to the client. Empty: 60s (send_timeout).
+	SendTimeout string `json:"sendTimeout,omitempty"`
+	// How long a keepalive connection waits for the next request; "0s"
+	// closes connections after each response. Empty: 75s
+	// (keepalive_timeout).
+	KeepaliveTimeout string `json:"keepaliveTimeout,omitempty"`
+	// Sends Keep-Alive: timeout=N, a whole number of seconds
+	// (keepalive_timeout's second argument). Empty: not sent.
+	KeepaliveHeader string `json:"keepaliveHeader,omitempty"`
+	// Requests on one connection at most. Zero: 1000
+	// (keepalive_requests).
+	KeepaliveRequests uint32 `json:"keepaliveRequests,omitempty"`
+	// A connection open this long closes after its response. Empty: 1h
+	// (keepalive_time).
+	KeepaliveTime string `json:"keepaliveTime,omitempty"`
+	// Browsers that get no keepalive after a POST: none, msie6 or safari
+	// (keepalive_disable). Nil: msie6.
+	KeepaliveDisable []string `json:"keepaliveDisable,omitempty"`
+	// Server header and error page footer: on (proxelo/<version>), off
+	// (proxelo) or build. Empty: on (server_tokens).
+	ServerTokens string `json:"serverTokens,omitempty"`
+	// Redirects the proxy makes name the port (port_in_redirect). Nil:
+	// true.
+	PortInRedirect *bool `json:"portInRedirect,omitempty"`
+	// Those redirects name the site's first hostname, not the Host header
+	// (server_name_in_redirect). Nil: false.
+	ServerNameInRedirect *bool `json:"serverNameInRedirect,omitempty"`
+	// Those redirects are absolute URLs; false sends the path alone
+	// (absolute_redirect). Nil: true.
+	AbsoluteRedirect *bool `json:"absoluteRedirect,omitempty"`
+	// Generated 4xx and 5xx pages to MSIE and Chrome are padded so the
+	// browser shows them (msie_padding). Nil: true.
+	MSIEPadding *bool `json:"msiePadding,omitempty"`
+	// Static files have an ETag (etag). Nil: true.
+	ETag *bool `json:"etag,omitempty"`
+	// How If-Modified-Since is compared: off, exact or before
+	// (if_modified_since). Empty: exact.
+	IfModifiedSince string `json:"ifModifiedSince,omitempty"`
+	// Range requests with more ranges are answered whole; 0 turns ranges
+	// off (max_ranges). Nil: no limit.
+	MaxRanges *uint32 `json:"maxRanges,omitempty"`
+	// Media type of files with an unmapped extension (default_type).
+	// Empty: application/octet-stream.
+	DefaultType string `json:"defaultType,omitempty"`
+	// Extension to media type, looked up before the built-in nginx
+	// mime.types; with typesOnly they are the whole table (types).
+	Types     map[string]string `json:"types,omitempty"`
+	TypesOnly *bool             `json:"typesOnly,omitempty"`
+	// An error_page target's response may use error_page again
+	// (recursive_error_pages). Nil: false.
+	RecursiveErrorPages *bool `json:"recursiveErrorPages,omitempty"`
+}
+
+// Merge returns parent with the fields h sets replaced. Types and
+// TypesOnly go together, as one nginx types table.
+func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
+	if h == nil {
+		return parent
+	}
+	out := parent
+	str := func(dst *string, v string) {
+		if v != "" {
+			*dst = v
+		}
+	}
+	flag := func(dst **bool, v *bool) {
+		if v != nil {
+			*dst = v
+		}
+	}
+	str(&out.MaxBodySize, h.MaxBodySize)
+	str(&out.BodyTimeout, h.BodyTimeout)
+	str(&out.SendTimeout, h.SendTimeout)
+	str(&out.KeepaliveTimeout, h.KeepaliveTimeout)
+	str(&out.KeepaliveHeader, h.KeepaliveHeader)
+	if h.KeepaliveRequests != 0 {
+		out.KeepaliveRequests = h.KeepaliveRequests
+	}
+	str(&out.KeepaliveTime, h.KeepaliveTime)
+	if h.KeepaliveDisable != nil {
+		out.KeepaliveDisable = h.KeepaliveDisable
+	}
+	str(&out.ServerTokens, h.ServerTokens)
+	flag(&out.PortInRedirect, h.PortInRedirect)
+	flag(&out.ServerNameInRedirect, h.ServerNameInRedirect)
+	flag(&out.AbsoluteRedirect, h.AbsoluteRedirect)
+	flag(&out.MSIEPadding, h.MSIEPadding)
+	flag(&out.ETag, h.ETag)
+	str(&out.IfModifiedSince, h.IfModifiedSince)
+	if h.MaxRanges != nil {
+		out.MaxRanges = h.MaxRanges
+	}
+	str(&out.DefaultType, h.DefaultType)
+	if h.Types != nil || h.TypesOnly != nil {
+		out.Types, out.TypesOnly = h.Types, h.TypesOnly
+	}
+	flag(&out.RecursiveErrorPages, h.RecursiveErrorPages)
+	return out
 }
 
 // Mirror is nginx mirror and mirror_request_body. Each copy runs through the

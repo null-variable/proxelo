@@ -731,5 +731,14 @@ func caseConfig(k *Case, www string, imported bool) (model.Config, error) {
 	if err := dec.Decode(&cfg); err != nil {
 		return model.Config{}, fmt.Errorf("proxelo.json: %w", err)
 	}
+	// The harness's http block has server_tokens off; cases leave it out.
+	for _, st := range cfg.Sites {
+		if st.Spec.HTTP == nil {
+			st.Spec.HTTP = &model.HTTPSettings{}
+		}
+		if st.Spec.HTTP.ServerTokens == "" {
+			st.Spec.HTTP.ServerTokens = "off"
+		}
+	}
 	return cfg, nil
 }

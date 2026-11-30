@@ -196,13 +196,17 @@ type scope struct {
 	addition     model.AdditionFilter
 	mirror       []string
 	mirrorNoBody bool
-	addHeader    []header
-	setHeader    []header
-	hideHeader   []string
-	errorPages   []model.ErrorPage
-	rules        []model.IPRule
-	limitReq     []limitReq
-	limitConn    []limitConn
+	// Core HTTP settings set at this level, and how request heads are read
+	// (server level and above).
+	http       model.HTTPSettings
+	head       model.RequestHead
+	addHeader  []header
+	setHeader  []header
+	hideHeader []string
+	errorPages []model.ErrorPage
+	rules      []model.IPRule
+	limitReq   []limitReq
+	limitConn  []limitConn
 	// limit_req_status, limit_req_dry_run and the limit_conn twins.
 	reqStatus, connStatus uint32
 	reqDry, connDry       bool
@@ -833,17 +837,78 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		r := *s.realIP
 		r.Recursive = arg(0) == "on"
 		s.realIP = &r
-	case "sendfile", "tcp_nopush", "tcp_nodelay", "keepalive_timeout", "keepalive_requests", "client_body_buffer_size",
-		"client_header_buffer_size", "large_client_header_buffers", "client_body_timeout", "client_header_timeout",
-		"send_timeout", "server_tokens", "types_hash_max_size", "types_hash_bucket_size", "server_names_hash_bucket_size",
+	case "client_max_body_size":
+		s.http.MaxBodySize = strings.ToLower(arg(0))
+	case "client_body_timeout":
+		s.http.BodyTimeout = duration(arg(0))
+	case "send_timeout":
+		s.http.SendTimeout = duration(arg(0))
+	case "keepalive_timeout":
+		s.http.KeepaliveTimeout = duration(arg(0))
+		if s.http.KeepaliveTimeout == "0" {
+			s.http.KeepaliveTimeout = "0s"
+		}
+		if len(a) > 1 {
+			s.http.KeepaliveHeader = duration(arg(1))
+		}
+	case "keepalive_requests":
+		s.http.KeepaliveRequests = atou(arg(0))
+	case "keepalive_time":
+		s.http.KeepaliveTime = duration(arg(0))
+	case "keepalive_disable":
+		s.http.KeepaliveDisable = slices.Clone(a)
+	case "server_tokens":
+		s.http.ServerTokens = arg(0)
+	case "port_in_redirect":
+		s.http.PortInRedirect = onOff(arg(0))
+	case "server_name_in_redirect":
+		s.http.ServerNameInRedirect = onOff(arg(0))
+	case "absolute_redirect":
+		s.http.AbsoluteRedirect = onOff(arg(0))
+	case "msie_padding":
+		s.http.MSIEPadding = onOff(arg(0))
+	case "etag":
+		s.http.ETag = onOff(arg(0))
+	case "if_modified_since":
+		s.http.IfModifiedSince = arg(0)
+	case "max_ranges":
+		n := atou(arg(0))
+		s.http.MaxRanges = &n
+	case "default_type":
+		s.http.DefaultType = arg(0)
+	case "recursive_error_pages":
+		s.http.RecursiveErrorPages = onOff(arg(0))
+	case "client_header_buffer_size":
+		s.head.BufferSize = strings.ToLower(arg(0))
+	case "large_client_header_buffers":
+		// n buffers of size: the head may total n×size.
+		if n, err := model.ParseSize(strings.ToLower(arg(1))); err == nil {
+			s.head.MaxSize = strconv.FormatUint(uint64(atou(arg(0)))*n, 10)
+		}
+		c.note(d, ConvertedWithNote, "the head may total number × size; one header line is not limited to size")
+		return true
+	case "client_header_timeout":
+		s.head.Timeout = duration(arg(0))
+	case "max_headers":
+		s.head.MaxHeaders = min(atou(arg(0)), 100)
+		if atou(arg(0)) > 100 {
+			c.note(d, ConvertedWithNote, "the proxy allows at most 100 headers")
+			return true
+		}
+	case "underscores_in_headers":
+		s.head.Underscores = arg(0) == "on"
+	case "ignore_invalid_headers":
+		s.head.IgnoreInvalidHeaders = onOff(arg(0))
+	case "merge_slashes":
+		s.head.MergeSlashes = onOff(arg(0))
+	case "sendfile", "tcp_nopush", "tcp_nodelay", "client_body_buffer_size", "types_hash_max_size", "types_hash_bucket_size", "server_names_hash_bucket_size",
 		"server_names_hash_max_size", "proxy_buffering", "proxy_buffer_size", "proxy_buffers", "proxy_busy_buffers_size",
 		"open_file_cache", "open_file_cache_valid", "open_file_cache_min_uses", "open_file_cache_errors", "reset_timedout_connection",
 		"output_buffers", "postpone_output", "fastcgi_buffers", "fastcgi_buffer_size", "proxy_temp_path", "client_body_temp_path",
 		"fastcgi_temp_path", "uwsgi_temp_path", "scgi_temp_path", "proxy_max_temp_file_size", "aio", "directio",
 		"ssl_buffer_size", "variables_hash_max_size", "variables_hash_bucket_size", "map_hash_bucket_size", "map_hash_max_size",
-		"log_not_found", "log_subrequest", "msie_padding", "lingering_close", "lingering_time", "lingering_timeout",
-		"proxy_http_version", "chunked_transfer_encoding", "absolute_redirect", "port_in_redirect", "server_name_in_redirect",
-		"resolver", "resolver_timeout":
+		"log_not_found", "log_subrequest", "lingering_close", "lingering_time", "lingering_timeout",
+		"proxy_http_version", "chunked_transfer_encoding", "resolver", "resolver_timeout":
 		c.note(d, Replaced, "the proxy uses fixed buffers, timeouts and HTTP/1.1 upstream connections")
 		return true
 	case "include":
@@ -853,17 +918,33 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			c.note(d, Unsupported, "include target not in the upload")
 		}
 		return true
-	case "default_type", "types":
-		c.note(d, Replaced, "the proxy has nginx's mime.types built in")
-		return true
-	case "client_max_body_size":
-		c.note(d, ConvertedWithNote, "the proxy limits request bodies to 1m, nginx's default")
-		return true
+	case "types":
+		// An include of mime.types inside is the built-in table; the
+		// listed types then come first.
+		t := map[string]string{}
+		only := true
+		for _, e := range d.Block {
+			if e.Name == "include" && strings.HasSuffix(firstArg(e.Args), "mime.types") {
+				only = false
+				continue
+			}
+			for _, ext := range e.Args {
+				t[strings.ToLower(ext)] = e.Name
+			}
+		}
+		s.http.Types = t
+		s.http.TypesOnly = &only
 	default:
 		return false
 	}
 	c.note(d, Converted, "")
 	return true
+}
+
+// onOff reads an nginx on/off flag.
+func onOff(v string) *bool {
+	b := v == "on"
+	return &b
 }
 
 // headerRewrite reads a proxy_redirect or proxy_cookie_* pattern: "~" is a

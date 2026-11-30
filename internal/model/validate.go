@@ -132,6 +132,7 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 	if s.HTTP3 && s.TLS == nil {
 		es.add("spec.http3", "requires tls")
 	}
+	s.RequestHead.validate(es, "spec.requestHead")
 }
 
 func (s *StreamSpec) validate(es *FieldErrors) {
@@ -1072,6 +1073,81 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	checkErrorPages(es, "spec.errorPages", s.ErrorPages)
 	checkIDs(es, "spec.certificates", s.Certificates)
 	checkIDs(es, "spec.policies", s.Policies)
+	s.HTTP.validate(es, "spec.http")
+}
+
+func (h *HTTPSettings) validate(es *FieldErrors, path string) {
+	if h == nil {
+		return
+	}
+	if v := h.MaxBodySize; v != "" {
+		if _, err := ParseSize(v); err != nil {
+			es.add(path+".maxBodySize", "must be a size such as \"1m\"")
+		}
+	}
+	checkDuration(es, path+".bodyTimeout", h.BodyTimeout)
+	checkDuration(es, path+".sendTimeout", h.SendTimeout)
+	if h.KeepaliveTimeout != "0s" && h.KeepaliveTimeout != "0" {
+		checkDuration(es, path+".keepaliveTimeout", h.KeepaliveTimeout)
+	}
+	if v := h.KeepaliveHeader; v != "" {
+		if d, err := time.ParseDuration(v); err != nil || d <= 0 || d%time.Second != 0 || d > time.Duration(math.MaxUint32)*time.Second {
+			es.add(path+".keepaliveHeader", "must be a whole number of seconds such as \"60s\"")
+		}
+	}
+	checkDuration(es, path+".keepaliveTime", h.KeepaliveTime)
+	for i, b := range h.KeepaliveDisable {
+		switch b {
+		case "none", "msie6", "safari":
+			if b == "none" && len(h.KeepaliveDisable) > 1 {
+				es.add(fmt.Sprintf("%s.keepaliveDisable[%d]", path, i), "none stands alone")
+			}
+		default:
+			es.add(fmt.Sprintf("%s.keepaliveDisable[%d]", path, i), "must be none, msie6 or safari")
+		}
+	}
+	switch h.ServerTokens {
+	case "", "on", "off", "build":
+	default:
+		es.add(path+".serverTokens", "must be on, off or build")
+	}
+	switch h.IfModifiedSince {
+	case "", "off", "exact", "before":
+	default:
+		es.add(path+".ifModifiedSince", "must be off, exact or before")
+	}
+	if h.DefaultType != "" && !mediaTypeRE.MatchString(h.DefaultType) {
+		es.add(path+".defaultType", "must be a media type")
+	}
+	for ext, t := range h.Types {
+		if ext == "" || strings.ContainsAny(ext, "/. \t") || ext != strings.ToLower(ext) {
+			es.add(fmt.Sprintf("%s.types[%s]", path, ext), "must be a lowercase extension without a dot")
+		}
+		if !mediaTypeRE.MatchString(t) {
+			es.add(fmt.Sprintf("%s.types[%s]", path, ext), "must be a media type")
+		}
+	}
+}
+
+// mediaTypeRE is a type/subtype with optional parameters.
+var mediaTypeRE = regexp.MustCompile(`^[!#$%&'*+.^_\x60|~0-9A-Za-z-]+/[!#$%&'*+.^_\x60|~0-9A-Za-z-]+(;.*)?$`)
+
+func (h *RequestHead) validate(es *FieldErrors, path string) {
+	if h == nil {
+		return
+	}
+	for _, f := range []struct{ name, v string }{{"bufferSize", h.BufferSize}, {"maxSize", h.MaxSize}} {
+		if f.v == "" {
+			continue
+		}
+		if n, err := ParseSize(f.v); err != nil || n == 0 || n > math.MaxUint32 {
+			es.add(path+"."+f.name, "must be a size such as \"8k\"")
+		}
+	}
+	if h.MaxHeaders > 100 {
+		es.add(path+".maxHeaders", "must be at most 100")
+	}
+	checkDuration(es, path+".timeout", h.Timeout)
 }
 
 func checkRewrites(es *FieldErrors, path string, rs []Rewrite) {
@@ -1178,6 +1254,7 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 	}
 	checkErrorPages(es, "spec.errorPages", s.ErrorPages)
 	checkIDs(es, "spec.policies", s.Policies)
+	s.HTTP.validate(es, "spec.http")
 	if m := s.Mirror; m != nil {
 		if len(m.URIs) == 0 {
 			es.add("spec.mirror.uris", "at least one path is required")

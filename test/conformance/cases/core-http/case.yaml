@@ -1,0 +1,22 @@
+directives: [client_max_body_size, ngx_http_core_module/keepalive_timeout, etag, max_ranges, types, default_type, if_modified_since, port_in_redirect, absolute_redirect, server_name_in_redirect]
+# Static files under per-location roots; the harness's http block has
+# server_tokens off.
+requests:
+  - {target: /, headers: {Host: example.com}}
+  - {method: POST, target: /small/x, headers: {Host: example.com, Content-Type: text/plain}, body: "hello"}
+  - {method: POST, target: /x, headers: {Host: example.com, Content-Type: text/plain}, body: "hello"}
+  - {target: /noetag/data.bin, headers: {Host: example.com}}
+  - {target: /noetag/data.bin, headers: {Host: example.com, Range: "bytes=0-9"}}
+  - {target: /before/data.bin, headers: {Host: example.com, Range: "bytes=0-9"}}
+  - {target: /types/note.xyz, headers: {Host: example.com}}
+  - {target: /types/note.zzq, headers: {Host: example.com}}
+  - {target: /types/index.html, headers: {Host: example.com}}
+  - {target: /before/index.html, headers: {Host: example.com, If-Modified-Since: "Fri, 01 Jan 2100 00:00:00 GMT"}}
+  - {target: /before/index.html, headers: {Host: example.com, If-Modified-Since: "Thu, 01 Jan 1970 00:00:00 GMT"}}
+  - {target: /index.html, headers: {Host: example.com, If-Modified-Since: "Fri, 01 Jan 2100 00:00:00 GMT"}}
+  - {target: /docs, headers: {Host: example.com}}
+  - {target: /noport/docs, headers: {Host: example.com}}
+  - {target: /relative/docs, headers: {Host: example.com}}
+  - {target: /named/docs, headers: {Host: other.example}}
+  - {method: POST, target: /index.html, headers: {Host: example.com}, body: "x"}
+  - {method: POST, target: /docs, headers: {Host: example.com}, body: "x"}
