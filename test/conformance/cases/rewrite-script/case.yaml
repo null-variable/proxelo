@@ -1,0 +1,18 @@
+directives: [if, set, break, ngx_http_rewrite_module/return, rewrite]
+# nginx's rewrite module script: if conditions, set variables, break and
+# return, at server and location level.
+requests:
+  - {target: /, headers: {Host: example.com}}
+  - {target: "/x?user=bo", headers: {Host: example.com}}
+  - {target: /x, headers: {Host: example.com, User-Agent: curl/8.1}}
+  - {target: /x, headers: {Host: example.com, User-Agent: CURL/7, X-Block: "1"}}
+  - {target: /x, headers: {Host: example.com, X-Block: "0"}}
+  - {target: "/x?stop=1", headers: {Host: example.com}}
+  - {method: POST, target: /x, headers: {Host: example.com}, body: "x"}
+  - {target: /app/real.txt, headers: {Host: example.com}}
+  - {target: /app/missing, headers: {Host: example.com}}
+  - {target: /app/, headers: {Host: example.com}}
+  - {target: "/app/index.php?q=z", headers: {Host: example.com}}
+  - {target: /tag/, headers: {Host: example.com, X-Tag: abc}}
+  - {target: /tag/, headers: {Host: example.com, X-Tag: A1}}
+  - {target: /tag/, headers: {Host: example.com}}

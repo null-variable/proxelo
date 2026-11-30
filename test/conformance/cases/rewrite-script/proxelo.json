@@ -1,0 +1,248 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "rewrite": [
+          {
+            "set": {
+              "variable": "who",
+              "value": "anon"
+            }
+          },
+          {
+            "if": {
+              "value": "$http_x_block",
+              "then": [
+                {
+                  "return": {
+                    "status": 403,
+                    "text": "blocked\n"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "if": {
+              "value": "$http_user_agent",
+              "op": "~*",
+              "operand": "^curl/(\\d+)",
+              "then": [
+                {
+                  "set": {
+                    "variable": "who",
+                    "value": "curl$1"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "routes": [
+          "rt_root",
+          "rt_app",
+          "rt_tag"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_root",
+      "name": "root",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$arg_user",
+              "op": "!=",
+              "operand": "",
+              "then": [
+                {
+                  "set": {
+                    "variable": "who",
+                    "value": "$arg_user"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "if": {
+              "value": "$arg_stop",
+              "then": [
+                {
+                  "break": true
+                },
+                {
+                  "return": {
+                    "status": 500,
+                    "text": ""
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "=",
+              "operand": "POST",
+              "then": [
+                {
+                  "return": {
+                    "status": 405,
+                    "text": "no post\n"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "return": {
+              "status": 200,
+              "text": "who=$who uri=$uri\n"
+            }
+          }
+        ],
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_app",
+      "name": "app",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/app/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$request_filename",
+              "op": "!-e",
+              "then": [
+                {
+                  "regex": "^/app/(.*)$",
+                  "replacement": "/app/index.php?q=$1",
+                  "flag": "last"
+                }
+              ]
+            }
+          },
+          {
+            "if": {
+              "value": "$request_filename",
+              "op": "-d",
+              "then": [
+                {
+                  "return": {
+                    "status": 200,
+                    "text": "dir $uri\n"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "if": {
+              "value": "$uri",
+              "op": "~",
+              "operand": "\\.php$",
+              "then": [
+                {
+                  "return": {
+                    "status": 200,
+                    "text": "php q=$arg_q\n"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_tag",
+      "name": "tag",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/tag/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$http_x_tag",
+              "op": "!~",
+              "operand": "^[a-z]+$",
+              "then": [
+                {
+                  "return": {
+                    "status": 400,
+                    "text": "bad tag\n"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "tag $http_x_tag\n"
+          }
+        }
+      }
+    }
+  ]
+}

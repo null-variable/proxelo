@@ -318,6 +318,11 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 	}
 	(&site{c: c, upstreams: upstreams, policies: policies, snap: snap, logs: logs, zones: zs}).
 		streams(newIndex(c, "streams", cfg.Streams).items, listenerAddrs, cert)
+	for _, l := range snap.Lookups {
+		if slices.Contains(snap.Variables, l.Name) {
+			c.add("lookups", "$%s is also a set variable", l.Name)
+		}
+	}
 	return snap
 }
 
@@ -615,10 +620,51 @@ var rewriteFlags = map[model.RewriteFlag]snapshotv1.Rewrite_Flag{
 	model.RewritePermanent: snapshotv1.Rewrite_FLAG_PERMANENT,
 }
 
+var rewriteOps = map[model.RewriteOp]struct {
+	op               snapshotv1.RewriteIf_Op
+	negate, caseless bool
+}{
+	model.IfTrue:      {op: snapshotv1.RewriteIf_OP_UNSPECIFIED},
+	model.IfEqual:     {op: snapshotv1.RewriteIf_OP_EQUAL},
+	model.IfNotEqual:  {op: snapshotv1.RewriteIf_OP_EQUAL, negate: true},
+	model.IfRegex:     {op: snapshotv1.RewriteIf_OP_REGEX},
+	model.IfRegexCI:   {op: snapshotv1.RewriteIf_OP_REGEX, caseless: true},
+	model.IfNoRegex:   {op: snapshotv1.RewriteIf_OP_REGEX, negate: true},
+	model.IfNoRegexCI: {op: snapshotv1.RewriteIf_OP_REGEX, negate: true, caseless: true},
+	model.IfFile:      {op: snapshotv1.RewriteIf_OP_FILE},
+	model.IfNoFile:    {op: snapshotv1.RewriteIf_OP_FILE, negate: true},
+	model.IfDir:       {op: snapshotv1.RewriteIf_OP_DIRECTORY},
+	model.IfNoDir:     {op: snapshotv1.RewriteIf_OP_DIRECTORY, negate: true},
+	model.IfExists:    {op: snapshotv1.RewriteIf_OP_EXISTS},
+	model.IfNoExists:  {op: snapshotv1.RewriteIf_OP_EXISTS, negate: true},
+	model.IfExec:      {op: snapshotv1.RewriteIf_OP_EXECUTABLE},
+	model.IfNoExec:    {op: snapshotv1.RewriteIf_OP_EXECUTABLE, negate: true},
+}
+
+// rewrites compiles rewrite module directives; set variables are added to
+// the snapshot's.
 func (st *site) rewrites(rs []model.Rewrite) []*snapshotv1.Rewrite {
 	var out []*snapshotv1.Rewrite
 	for _, r := range rs {
-		out = append(out, &snapshotv1.Rewrite{Regex: r.Regex, Replacement: r.Replacement, Flag: rewriteFlags[r.Flag]})
+		rw := &snapshotv1.Rewrite{Regex: r.Regex, Replacement: r.Replacement, Flag: rewriteFlags[r.Flag]}
+		switch {
+		case r.If != nil:
+			o := rewriteOps[r.If.Op]
+			rw.Step = &snapshotv1.Rewrite_If{If: &snapshotv1.RewriteIf{
+				Op: o.op, Value: r.If.Value, Operand: r.If.Operand, Negate: o.negate, Caseless: o.caseless,
+				Then: st.rewrites(r.If.Then),
+			}}
+		case r.Set != nil:
+			if !slices.Contains(st.snap.Variables, r.Set.Variable) {
+				st.snap.Variables = append(st.snap.Variables, r.Set.Variable)
+			}
+			rw.Step = &snapshotv1.Rewrite_Set{Set: &snapshotv1.RewriteSet{Name: r.Set.Variable, Value: r.Set.Value}}
+		case r.Break:
+			rw.Step = &snapshotv1.Rewrite_Break{Break: true}
+		case r.Return != nil:
+			rw.Step = &snapshotv1.Rewrite_Return{Return: &snapshotv1.ReturnAction{Status: r.Return.Status, Text: r.Return.Text}}
+		}
+		out = append(out, rw)
 	}
 	return out
 }

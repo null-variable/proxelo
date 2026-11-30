@@ -2413,8 +2413,12 @@
     },
     "Rewrite": {
       "type": "object",
-      "description": "Rewrite is nginx rewrite.",
+      "description": "Rewrite is one nginx rewrite module directive, run in order: a rewrite (regex, replacement and flag), or exactly one of if, set, break and return.",
       "properties": {
+        "break": {
+          "type": "boolean",
+          "description": "nginx break: stops the rewrite directives; the route stays."
+        },
         "flag": {
           "type": "string",
           "enum": [
@@ -2425,22 +2429,105 @@
             "permanent"
           ]
         },
+        "if": {
+          "$ref": "#/$defs/RewriteIf",
+          "x-nullable": true
+        },
         "regex": {
           "type": "string",
           "description": "PCRE2 pattern matched against the path."
         },
         "replacement": {
           "type": "string"
+        },
+        "return": {
+          "$ref": "#/$defs/ReturnAction",
+          "x-nullable": true
+        },
+        "set": {
+          "$ref": "#/$defs/RewriteSet",
+          "x-nullable": true
         }
       },
       "x-order": [
         "regex",
         "replacement",
-        "flag"
+        "flag",
+        "if",
+        "set",
+        "break",
+        "return"
+      ]
+    },
+    "RewriteIf": {
+      "type": "object",
+      "description": "RewriteIf is nginx if with rewrite module directives inside: when the condition holds, then runs, then the directives after the if.",
+      "properties": {
+        "op": {
+          "type": "string",
+          "enum": [
+            "",
+            "=",
+            "!=",
+            "~",
+            "~*",
+            "!~",
+            "!~*",
+            "-f",
+            "!-f",
+            "-d",
+            "!-d",
+            "-e",
+            "!-e",
+            "-x",
+            "!-x"
+          ]
+        },
+        "operand": {
+          "type": "string",
+          "description": "Template for = and !=, PCRE2 pattern for the regex operators."
+        },
+        "then": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Rewrite"
+          }
+        },
+        "value": {
+          "type": "string",
+          "description": "Template, such as \"$http_user_agent\" or \"$request_filename\"."
+        }
+      },
+      "x-order": [
+        "value",
+        "op",
+        "operand",
+        "then"
       ],
       "required": [
-        "regex",
-        "replacement"
+        "value"
+      ]
+    },
+    "RewriteSet": {
+      "type": "object",
+      "description": "RewriteSet is nginx set. Templates in the whole configuration may use the variable; it has no value until a set runs.",
+      "properties": {
+        "value": {
+          "type": "string",
+          "description": "Template."
+        },
+        "variable": {
+          "type": "string",
+          "description": "Variable name without \"$\"."
+        }
+      },
+      "x-order": [
+        "variable",
+        "value"
+      ],
+      "required": [
+        "variable",
+        "value"
       ]
     },
     "RouteSpec": {

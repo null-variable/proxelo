@@ -1200,3 +1200,72 @@ func TestValidateHTTPSettings(t *testing.T) {
 		t.Errorf("head: %v", es)
 	}
 }
+
+func TestCompileRewriteSteps(t *testing.T) {
+	cfg := validConfig()
+	cfg.Sites[0].Spec.Rewrite = []model.Rewrite{{Set: &model.RewriteSet{Variable: "who", Value: "anon"}}}
+	cfg.Routes[0].Spec.Rewrite = []model.Rewrite{
+		{If: &model.RewriteIf{Value: "$http_x", Op: model.IfNoRegexCI, Operand: "^a", Then: []model.Rewrite{
+			{Set: &model.RewriteSet{Variable: "who", Value: "b"}},
+			{Set: &model.RewriteSet{Variable: "tag", Value: "$1"}},
+			{Return: &model.ReturnAction{Status: 403}},
+		}}},
+		{Break: true},
+		{Regex: "^/a$", Replacement: "/b", Flag: model.RewriteLast},
+	}
+	for _, r := range []model.Resource{cfg.Sites[0], cfg.Routes[0]} {
+		if es := model.Validate(r); es != nil {
+			t.Fatalf("%s: %v", r.Common().ID, es)
+		}
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.GetVariables(); !slices.Equal(got, []string{"who", "tag"}) {
+		t.Errorf("variables = %q", got)
+	}
+	var rw []*snapshotv1.Rewrite
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		if r.GetId() == cfg.Routes[0].ID {
+			rw = r.GetRewrites()
+		}
+	}
+	if len(rw) != 3 {
+		t.Fatalf("rewrites = %v", rw)
+	}
+	c := rw[0].GetIf()
+	if c.GetOp() != snapshotv1.RewriteIf_OP_REGEX || !c.GetNegate() || !c.GetCaseless() || c.GetValue() != "$http_x" || len(c.GetThen()) != 3 ||
+		c.GetThen()[2].GetReturn().GetStatus() != 403 {
+		t.Errorf("if = %v", c)
+	}
+	if !rw[1].GetBreak() || rw[2].GetStep() != nil || rw[2].GetFlag() != snapshotv1.Rewrite_FLAG_LAST {
+		t.Errorf("break, rule = %v, %v", rw[1], rw[2])
+	}
+
+	// A set variable may not also be a lookup.
+	cfg.Lookups = []*model.Lookup{{Meta: meta("lk_who", "who"), Spec: model.LookupSpec{Type: model.LookupMap, Source: "$host", Map: &model.MapTable{Default: "x"}}}}
+	if _, err := Compile(cfg, 2); err == nil || !strings.Contains(err.Error(), "$who is also a set variable") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+func TestValidateRewriteSteps(t *testing.T) {
+	for name, rw := range map[string]model.Rewrite{
+		"two steps":   {Break: true, Set: &model.RewriteSet{Variable: "a", Value: "b"}},
+		"step + rule": {Break: true, Regex: "^/"},
+		"bad var":     {Set: &model.RewriteSet{Variable: "A-b", Value: "x"}},
+		"bad op":      {If: &model.RewriteIf{Value: "$a", Op: "<"}},
+		"no operand":  {If: &model.RewriteIf{Value: "$a", Op: model.IfRegex}},
+		"file arg":    {If: &model.RewriteIf{Value: "$a", Op: model.IfFile, Operand: "x"}},
+		"no value":    {If: &model.RewriteIf{Op: model.IfExists}},
+		"nested":      {If: &model.RewriteIf{Value: "$a", Then: []model.Rewrite{{Regex: "^/"}}}},
+		"bad return":  {Return: &model.ReturnAction{Status: 1000}},
+	} {
+		cfg := validConfig()
+		cfg.Routes[0].Spec.Rewrite = []model.Rewrite{rw}
+		if es := model.Validate(cfg.Routes[0]); es == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}

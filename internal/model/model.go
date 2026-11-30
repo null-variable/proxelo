@@ -219,12 +219,60 @@ const (
 	RewritePermanent RewriteFlag = "permanent"
 )
 
-// Rewrite is nginx rewrite.
+// Rewrite is one nginx rewrite module directive, run in order: a rewrite
+// (regex, replacement and flag), or exactly one of if, set, break and
+// return.
 type Rewrite struct {
 	// PCRE2 pattern matched against the path.
-	Regex       string      `json:"regex"`
-	Replacement string      `json:"replacement"`
+	Regex       string      `json:"regex,omitempty"`
+	Replacement string      `json:"replacement,omitempty"`
 	Flag        RewriteFlag `json:"flag,omitempty"`
+	If          *RewriteIf  `json:"if,omitempty"`
+	Set         *RewriteSet `json:"set,omitempty"`
+	// nginx break: stops the rewrite directives; the route stays.
+	Break  bool          `json:"break,omitempty"`
+	Return *ReturnAction `json:"return,omitempty"`
+}
+
+type RewriteOp string
+
+const (
+	// The value is neither empty nor "0".
+	IfTrue      RewriteOp = ""
+	IfEqual     RewriteOp = "="
+	IfNotEqual  RewriteOp = "!="
+	IfRegex     RewriteOp = "~"
+	IfRegexCI   RewriteOp = "~*"
+	IfNoRegex   RewriteOp = "!~"
+	IfNoRegexCI RewriteOp = "!~*"
+	IfFile      RewriteOp = "-f"
+	IfNoFile    RewriteOp = "!-f"
+	IfDir       RewriteOp = "-d"
+	IfNoDir     RewriteOp = "!-d"
+	IfExists    RewriteOp = "-e"
+	IfNoExists  RewriteOp = "!-e"
+	IfExec      RewriteOp = "-x"
+	IfNoExec    RewriteOp = "!-x"
+)
+
+// RewriteIf is nginx if with rewrite module directives inside: when the
+// condition holds, then runs, then the directives after the if.
+type RewriteIf struct {
+	// Template, such as "$http_user_agent" or "$request_filename".
+	Value string    `json:"value"`
+	Op    RewriteOp `json:"op,omitempty"`
+	// Template for = and !=, PCRE2 pattern for the regex operators.
+	Operand string    `json:"operand,omitempty"`
+	Then    []Rewrite `json:"then,omitempty"`
+}
+
+// RewriteSet is nginx set. Templates in the whole configuration may use the
+// variable; it has no value until a set runs.
+type RewriteSet struct {
+	// Variable name without "$".
+	Variable string `json:"variable"`
+	// Template.
+	Value string `json:"value"`
 }
 
 // ErrorPage is nginx error_page. Exactly one of URI and Route is set.

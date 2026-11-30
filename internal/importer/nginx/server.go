@@ -207,9 +207,10 @@ func (c *converter) server(d *Directive, sc scope) {
 			}
 			site.Spec.Rewrite = append(site.Spec.Rewrite, rw)
 			c.note(e, Converted, "")
-		case "if":
-			c.note(e, Replaced, "turn if blocks into route match conditions (headers, query, expr)")
-			c.skipAll(e.Block, Replaced, "inside if")
+		case "if", "set", "break":
+			if rw, ok := c.rewriteStep(e); ok {
+				site.Spec.Rewrite = append(site.Spec.Rewrite, rw)
+			}
 		default:
 			if !c.common(e, &sc) {
 				c.note(e, Unsupported, "")
@@ -457,6 +458,96 @@ func returnAction(a []string) (*model.ReturnAction, bool) {
 	return nil, false
 }
 
+// rewriteStep converts nginx if, set and break, noting each directive.
+// An if may hold only rewrite module directives.
+func (c *converter) rewriteStep(e *Directive) (model.Rewrite, bool) {
+	a := e.Args
+	switch e.Name {
+	case "set":
+		if len(a) != 2 || !strings.HasPrefix(a[0], "$") {
+			c.note(e, Unsupported, "")
+			return model.Rewrite{}, false
+		}
+		c.note(e, Converted, "")
+		return model.Rewrite{Set: &model.RewriteSet{Variable: a[0][1:], Value: a[1]}}, true
+	case "break":
+		c.note(e, Converted, "")
+		return model.Rewrite{Break: true}, true
+	}
+	cond, ok := ifCondition(a)
+	if !ok {
+		c.note(e, Unsupported, "")
+		c.skipAll(e.Block, Unsupported, "inside an unsupported if")
+		return model.Rewrite{}, false
+	}
+	for _, d := range e.Block {
+		switch d.Name {
+		case "if", "set", "break":
+			if rw, ok := c.rewriteStep(d); ok {
+				cond.Then = append(cond.Then, rw)
+			}
+		case "rewrite":
+			rw, ok := rewrite(d.Args)
+			if !ok {
+				c.note(d, Unsupported, "")
+				continue
+			}
+			cond.Then = append(cond.Then, rw)
+			c.note(d, Converted, "")
+		case "return":
+			rv, ok := returnAction(d.Args)
+			if !ok {
+				c.note(d, Unsupported, "")
+				continue
+			}
+			cond.Then = append(cond.Then, model.Rewrite{Return: rv})
+			c.note(d, Converted, "")
+		default:
+			c.note(d, Unsupported, "only rewrite, return, set, break and if are converted inside if")
+			c.skipAll(d.Block, Unsupported, "inside if")
+		}
+	}
+	c.note(e, Converted, "")
+	return model.Rewrite{If: &cond}, true
+}
+
+// ifCondition reads nginx if's parenthesized condition: a variable, a
+// comparison, a regex match or a file test.
+func ifCondition(a []string) (model.RewriteIf, bool) {
+	if len(a) == 0 || !strings.HasPrefix(a[0], "(") || !strings.HasSuffix(a[len(a)-1], ")") {
+		return model.RewriteIf{}, false
+	}
+	// "(" and ")" may stand alone or touch the first and last words; a
+	// quoted empty operand stays.
+	words := slices.Clone(a)
+	if words[0] = words[0][1:]; words[0] == "" {
+		words = words[1:]
+	}
+	if len(words) > 0 {
+		last := len(words) - 1
+		if words[last] = strings.TrimSuffix(words[last], ")"); words[last] == "" {
+			words = words[:last]
+		}
+	}
+	switch len(words) {
+	case 1:
+		return model.RewriteIf{Value: words[0]}, strings.HasPrefix(words[0], "$")
+	case 2:
+		op := model.RewriteOp(words[0])
+		switch op {
+		case model.IfFile, model.IfNoFile, model.IfDir, model.IfNoDir, model.IfExists, model.IfNoExists, model.IfExec, model.IfNoExec:
+			return model.RewriteIf{Value: words[1], Op: op}, true
+		}
+	case 3:
+		op := model.RewriteOp(words[1])
+		switch op {
+		case model.IfEqual, model.IfNotEqual, model.IfRegex, model.IfRegexCI, model.IfNoRegex, model.IfNoRegexCI:
+			return model.RewriteIf{Value: words[0], Op: op, Operand: words[2]}, strings.HasPrefix(words[0], "$")
+		}
+	}
+	return model.RewriteIf{}, false
+}
+
 func rewrite(a []string) (model.Rewrite, bool) {
 	if len(a) < 2 || len(a) > 3 {
 		return model.Rewrite{}, false
@@ -584,7 +675,14 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 				c.note(e, Unsupported, "")
 				continue
 			}
-			action = &model.Action{Type: model.ActionReturn, Return: rv}
+			// nginx return runs among the rewrite module directives: after
+			// one of them, a break or rewrite can skip it, so it stays a step
+			// and the location keeps its content handler.
+			if len(r.Spec.Rewrite) > 0 {
+				r.Spec.Rewrite = append(r.Spec.Rewrite, model.Rewrite{Return: rv})
+			} else {
+				action = &model.Action{Type: model.ActionReturn, Return: rv}
+			}
 			c.note(e, Converted, "")
 		case "rewrite":
 			rw, ok := rewrite(a)
@@ -597,15 +695,10 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 		case "internal":
 			r.Spec.Internal = true
 			c.note(e, Converted, "")
-		case "set":
-			if len(a) == 2 {
-				c.note(e, Replaced, "use a map lookup for $"+strings.TrimPrefix(a[0], "$"))
-			} else {
-				c.note(e, Unsupported, "")
+		case "if", "set", "break":
+			if rw, ok := c.rewriteStep(e); ok {
+				r.Spec.Rewrite = append(r.Spec.Rewrite, rw)
 			}
-		case "if":
-			c.note(e, Replaced, "turn if blocks into route match conditions (headers, query, expr)")
-			c.skipAll(e.Block, Replaced, "inside if")
 		case "limit_except":
 			c.note(e, Replaced, "use match.methods on a route and an ipAccess policy")
 			c.skipAll(e.Block, Replaced, "inside limit_except")

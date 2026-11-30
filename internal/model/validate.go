@@ -1153,6 +1153,32 @@ func (h *RequestHead) validate(es *FieldErrors, path string) {
 func checkRewrites(es *FieldErrors, path string, rs []Rewrite) {
 	for i, r := range rs {
 		p := fmt.Sprintf("%s[%d]", path, i)
+		steps := 0
+		for _, set := range []bool{r.If != nil, r.Set != nil, r.Break, r.Return != nil} {
+			if set {
+				steps++
+			}
+		}
+		rule := r.Regex != "" || r.Replacement != "" || r.Flag != ""
+		switch {
+		case steps > 1 || steps == 1 && rule:
+			es.add(p, "must be a rewrite (regex, replacement, flag) or one of if, set, break and return")
+			continue
+		case r.If != nil:
+			checkRewriteIf(es, p+".if", r.If)
+			continue
+		case r.Set != nil:
+			if !variableRE.MatchString(r.Set.Variable) {
+				es.add(p+".set.variable", "must be 1-63 lowercase letters, digits or '_'")
+			}
+			checkOneLine(es, p+".set.value", r.Set.Value)
+			continue
+		case r.Return != nil:
+			r.Return.validate(es, p+".return")
+			continue
+		case r.Break:
+			continue
+		}
 		// PCRE2 grammar is checked by the proxy when it loads the snapshot.
 		if r.Regex == "" {
 			es.add(p+".regex", "must not be empty")
@@ -1166,6 +1192,28 @@ func checkRewrites(es *FieldErrors, path string, rs []Rewrite) {
 			es.add(p+".flag", "must be empty, %q, %q, %q or %q", RewriteLast, RewriteBreak, RewriteRedirect, RewritePermanent)
 		}
 	}
+}
+
+func checkRewriteIf(es *FieldErrors, path string, c *RewriteIf) {
+	if c.Value == "" {
+		es.add(path+".value", "must not be empty")
+	}
+	checkOneLine(es, path+".value", c.Value)
+	switch c.Op {
+	case IfTrue, IfFile, IfNoFile, IfDir, IfNoDir, IfExists, IfNoExists, IfExec, IfNoExec:
+		if c.Operand != "" {
+			es.add(path+".operand", "must be empty for op %q", c.Op)
+		}
+	case IfEqual, IfNotEqual:
+		checkOneLine(es, path+".operand", c.Operand)
+	case IfRegex, IfRegexCI, IfNoRegex, IfNoRegexCI:
+		if c.Operand == "" {
+			es.add(path+".operand", "must not be empty")
+		}
+	default:
+		es.add(path+".op", "must be empty, =, !=, ~, ~*, !~, !~*, -f, !-f, -d, !-d, -e, !-e, -x or !-x")
+	}
+	checkRewrites(es, path+".then", c.Then)
 }
 
 func checkErrorPages(es *FieldErrors, path string, eps []ErrorPage) {

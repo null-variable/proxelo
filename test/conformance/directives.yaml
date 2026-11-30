@@ -1762,23 +1762,29 @@ directives:
   - name: break
     module: ngx_http_rewrite_module
     contexts: [server, server if, location, location if]
-    status: missing
+    status: implemented
+    field: Site.spec.rewrite[].break, Route.spec.rewrite[].break
   - name: if
     module: ngx_http_rewrite_module
     contexts: [server, location]
-    status: missing
+    status: partial
+    field: Site.spec.rewrite[].if, Route.spec.rewrite[].if
+    note: rewrite module directives inside (rewrite, return, set, break, if); other directives in an if are not converted
   - name: set
     module: ngx_http_rewrite_module
     contexts: [server, server if, location, location if]
-    status: missing
+    status: implemented
+    field: Site.spec.rewrite[].set, Route.spec.rewrite[].set
   - name: rewrite_log
     module: ngx_http_rewrite_module
     contexts: [http, server, server if, location, location if]
-    status: missing
+    status: fixed
+    note: off; the request simulator traces rewrites
   - name: uninitialized_variable_warn
     module: ngx_http_rewrite_module
     contexts: [http, server, server if, location, location if]
-    status: missing
+    status: fixed
+    note: off, an unset variable is empty without a warning
   - name: scgi_pass
     module: ngx_http_scgi_module
     contexts: [location, location if]

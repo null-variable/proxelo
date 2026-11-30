@@ -626,3 +626,82 @@ http {
 		}
 	}
 }
+
+func TestRewriteIfSetBreak(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    server {
+        listen 80;
+        set $who anon;
+        if ($http_user_agent ~* "^curl/(\d+)") { return 403 "curl $1"; }
+        location / {
+            root /srv;
+            if (!-e $request_filename) {
+                set $who "missing";
+                rewrite ^/(.*)$ /index.php?q=$1 last;
+            }
+            if ($arg_debug) { break; }
+            if ($who != "anon") { add_header X-A 1; }
+        }
+    }
+}`})
+	unsupported := 0
+	for _, e := range rep.Entries {
+		if e.Class == Unsupported {
+			unsupported++
+			if e.Directive != "add_header" {
+				t.Errorf("unsupported %s:%d %s", e.Directive, e.Line, e.Note)
+			}
+		}
+	}
+	if unsupported != 1 {
+		t.Errorf("unsupported = %d, want add_header only", unsupported)
+	}
+	site := cfg.Sites[0].Spec.Rewrite
+	if len(site) != 2 || site[0].Set == nil || site[0].Set.Variable != "who" || site[0].Set.Value != "anon" {
+		t.Fatalf("site rewrites = %+v", site)
+	}
+	if c := site[1].If; c == nil || c.Value != "$http_user_agent" || c.Op != model.IfRegexCI || c.Operand != `^curl/(\d+)` ||
+		len(c.Then) != 1 || c.Then[0].Return == nil || c.Then[0].Return.Status != 403 || c.Then[0].Return.Text != "curl $1" {
+		t.Errorf("site if = %+v", c)
+	}
+	var rw []model.Rewrite
+	for _, r := range cfg.Routes {
+		if r.Spec.Match.Path.Value == "/" {
+			rw = r.Spec.Rewrite
+		}
+	}
+	if len(rw) != 3 {
+		t.Fatalf("route rewrites = %+v", rw)
+	}
+	if c := rw[0].If; c == nil || c.Op != model.IfNoExists || c.Value != "$request_filename" || len(c.Then) != 2 ||
+		c.Then[0].Set == nil || c.Then[0].Set.Value != "missing" || c.Then[1].Regex != "^/(.*)$" || c.Then[1].Flag != model.RewriteLast {
+		t.Errorf("file if = %+v", c)
+	}
+	if c := rw[1].If; c == nil || c.Op != model.IfTrue || c.Value != "$arg_debug" || len(c.Then) != 1 || !c.Then[0].Break {
+		t.Errorf("truth if = %+v", c)
+	}
+	if c := rw[2].If; c == nil || c.Op != model.IfNotEqual || c.Operand != "anon" || len(c.Then) != 0 {
+		t.Errorf("!= if = %+v", c)
+	}
+	if es := model.Validate(cfg.Sites[0]); es != nil {
+		t.Errorf("site: %v", es)
+	}
+	for _, r := range cfg.Routes {
+		if es := model.Validate(r); es != nil {
+			t.Errorf("%s: %v", r.ID, es)
+		}
+	}
+}
+
+func TestIfCondition(t *testing.T) {
+	for _, bad := range [][]string{{"$a"}, {"(a)"}, {"($a", "~"}, {"(-q", "$a)"}, {"(a", "=", "b)"}, {"($a", "<", "b)"}} {
+		if _, ok := ifCondition(bad); ok {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+	c, ok := ifCondition([]string{"($a", "=", "", ")"})
+	if !ok || c.Op != model.IfEqual || c.Operand != "" {
+		t.Errorf("empty operand: %+v %v", c, ok)
+	}
+}
