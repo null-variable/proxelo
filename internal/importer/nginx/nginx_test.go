@@ -1976,3 +1976,40 @@ http {
 		t.Errorf("post_action upstreams = %v, want each server's own", ups)
 	}
 }
+
+func TestLeastTime(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream a { least_time header; server 127.0.0.1:1; }
+    upstream b { least_time last_byte inflight; server 127.0.0.1:2; }
+    server { listen 80; location /a/ { proxy_pass http://a; } location /b/ { proxy_pass http://b; } }
+}
+stream {
+    upstream s { least_time connect inflight; server 127.0.0.1:3; }
+    server { listen 9000; proxy_pass s; }
+}`})
+	want := map[string]model.Balancing{
+		"a": {Algorithm: model.LeastTime, Metric: model.MetricHeader},
+		"b": {Algorithm: model.LeastTime, Metric: model.MetricLastByte, Inflight: true},
+		"s": {Algorithm: model.LeastTime, Metric: model.MetricConnect, Inflight: true},
+	}
+	for _, u := range cfg.Upstreams {
+		if w, ok := want[u.Name]; ok {
+			if u.Spec.Balancing != w {
+				t.Errorf("%s: %+v", u.Name, u.Spec.Balancing)
+			}
+			delete(want, u.Name)
+		}
+	}
+	if len(want) > 0 {
+		t.Errorf("missing %v", want)
+	}
+	for _, e := range rep.Entries {
+		if e.Directive == "least_time" && e.Class != Converted {
+			t.Errorf("%s: %s", e.Directive, e.Class)
+		}
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}

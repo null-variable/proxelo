@@ -1886,7 +1886,7 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 		es.add("spec.targets", "at least one target must not be a backup")
 	}
 	switch s.Balancing.Algorithm {
-	case "", RoundRobin, LeastConn, IPHash, Random, RandomTwo:
+	case "", RoundRobin, LeastConn, IPHash, Random, RandomTwo, LeastTime:
 		if s.Balancing.Key != "" {
 			es.add("spec.balancing.key", "is only used by hash and hash_consistent")
 		}
@@ -1897,7 +1897,16 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 	default:
 		es.add("spec.balancing.algorithm", "must be one of %s", strings.Join([]string{
 			string(RoundRobin), string(LeastConn), string(IPHash), string(Hash),
-			string(HashConsistent), string(Random), string(RandomTwo)}, ", "))
+			string(HashConsistent), string(Random), string(RandomTwo), string(LeastTime)}, ", "))
+	}
+	if s.Balancing.Algorithm == LeastTime {
+		switch s.Balancing.Metric {
+		case "", MetricHeader, MetricFirstByte, MetricLastByte, MetricConnect:
+		default:
+			es.add("spec.balancing.metric", "must be one of header, first_byte, last_byte, connect")
+		}
+	} else if s.Balancing.Metric != "" || s.Balancing.Inflight {
+		es.add("spec.balancing", "metric and inflight are only used by least_time")
 	}
 	checkDuration(es, "spec.passiveHealth.failTimeout", s.PassiveHealth.FailTimeout)
 	checkDuration(es, "spec.keepalive.timeout", s.Keepalive.Timeout)

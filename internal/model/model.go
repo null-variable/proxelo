@@ -1261,6 +1261,7 @@ const (
 	HashConsistent Algorithm = "hash_consistent"
 	Random         Algorithm = "random"
 	RandomTwo      Algorithm = "random_two"
+	LeastTime      Algorithm = "least_time"
 )
 
 type Balancing struct {
@@ -1269,7 +1270,22 @@ type Balancing struct {
 	// hash and hash_consistent: the key, with variables, such as
 	// "$request_uri".
 	Key string `json:"key,omitempty"`
+	// least_time: the time averaged per target. HTTP takes header (the
+	// default) or last_byte; streams take connect, first_byte (the
+	// default) or last_byte.
+	Metric TimeMetric `json:"metric,omitempty"`
+	// least_time: also count the time requests still waiting have spent.
+	Inflight bool `json:"inflight,omitempty"`
 }
+
+type TimeMetric string
+
+const (
+	MetricHeader    TimeMetric = "header"
+	MetricFirstByte TimeMetric = "first_byte"
+	MetricLastByte  TimeMetric = "last_byte"
+	MetricConnect   TimeMetric = "connect"
+)
 
 // PassiveHealth is nginx max_fails and fail_timeout.
 type PassiveHealth struct {

@@ -165,17 +165,34 @@
             "hash",
             "hash_consistent",
             "random",
-            "random_two"
+            "random_two",
+            "least_time"
           ]
+        },
+        "inflight": {
+          "type": "boolean",
+          "description": "least_time: also count the time requests still waiting have spent."
         },
         "key": {
           "type": "string",
           "description": "hash and hash_consistent: the key, with variables, such as \"$request_uri\"."
+        },
+        "metric": {
+          "type": "string",
+          "description": "least_time: the time averaged per target. HTTP takes header (the default) or last_byte; streams take connect, first_byte (the default) or last_byte.",
+          "enum": [
+            "header",
+            "first_byte",
+            "last_byte",
+            "connect"
+          ]
         }
       },
       "x-order": [
         "algorithm",
-        "key"
+        "key",
+        "metric",
+        "inflight"
       ]
     },
     "BandwidthPolicy": {

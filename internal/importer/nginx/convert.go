@@ -1624,6 +1624,14 @@ func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 		case "least_conn":
 			sp.Balancing.Algorithm = model.LeastConn
 			c.note(e, Converted, "")
+		case "least_time":
+			// nginx takes one of header or last_byte in http and connect,
+			// first_byte or last_byte in stream, then optionally inflight.
+			sp.Balancing = model.Balancing{Algorithm: model.LeastTime, Metric: model.TimeMetric(firstArg(a))}
+			if len(a) > 1 && a[1] == "inflight" {
+				sp.Balancing.Inflight = true
+			}
+			c.note(e, Converted, "")
 		case "ip_hash":
 			sp.Balancing.Algorithm = model.IPHash
 			c.note(e, Converted, "")

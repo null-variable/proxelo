@@ -1,0 +1,21 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"], "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_l", "rt_all"]}}
+  ],
+  "routes": [
+    {"id": "rt_l", "name": "l", "spec": {"match": {"path": {"type": "prefix", "value": "/l/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_last"}}}},
+    {"id": "rt_all", "name": "all", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_pair"}}}}
+  ],
+  "upstreams": [
+    {"id": "up_pair", "name": "pair", "spec": {"targets": [{"address": "127.0.0.1:18481"}, {"address": "127.0.0.1:18482"}],
+      "balancing": {"algorithm": "least_time", "metric": "header"}}},
+    {"id": "up_last", "name": "last", "spec": {"targets": [{"address": "127.0.0.1:18483"}, {"address": "127.0.0.1:18484"}],
+      "balancing": {"algorithm": "least_time", "metric": "last_byte", "inflight": true}}}
+  ]
+}

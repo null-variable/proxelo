@@ -237,6 +237,12 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			out.Balancing = b
 		}
 		out.HashKey = sp.Balancing.Key
+		if sp.Balancing.Algorithm == model.LeastTime {
+			out.LeastTime = &snapshotv1.LeastTime{
+				Metric:   timeMetric[sp.Balancing.Metric],
+				Inflight: sp.Balancing.Inflight,
+			}
+		}
 		out.KeepaliveTimeMs = millis(sp.Keepalive.MaxAge)
 		out.QueueSize = sp.Queue.Size
 		out.QueueTimeoutMs = millis(sp.Queue.Timeout)
@@ -390,6 +396,29 @@ var balancing = map[model.Algorithm]snapshotv1.Upstream_Balancing{
 	model.HashConsistent: snapshotv1.Upstream_BALANCING_HASH_CONSISTENT,
 	model.Random:         snapshotv1.Upstream_BALANCING_RANDOM,
 	model.RandomTwo:      snapshotv1.Upstream_BALANCING_RANDOM_TWO,
+	model.LeastTime:      snapshotv1.Upstream_BALANCING_LEAST_TIME,
+}
+
+// timeMetric maps least_time metrics; header and first_byte are both the
+// response's first byte, the default.
+var timeMetric = map[model.TimeMetric]snapshotv1.LeastTime_Metric{
+	model.MetricLastByte: snapshotv1.LeastTime_METRIC_LAST_BYTE,
+	model.MetricConnect:  snapshotv1.LeastTime_METRIC_CONNECT,
+}
+
+// leastTimeIn reports a least_time metric the upstream's user does not
+// measure: streams have no header, HTTP no first_byte or connect.
+func leastTimeIn(c *compiler, path string, u *model.Upstream, stream bool) {
+	b := u.Spec.Balancing
+	if b.Algorithm != model.LeastTime {
+		return
+	}
+	switch {
+	case stream && b.Metric == model.MetricHeader:
+		c.add(path, "upstream %q measures header, which streams do not have", u.ID)
+	case !stream && (b.Metric == model.MetricFirstByte || b.Metric == model.MetricConnect):
+		c.add(path, "upstream %q measures %s, which HTTP routes do not use", u.ID, b.Metric)
+	}
 }
 
 // requestHead is the snapshot form of a listener's head settings; nil
@@ -967,6 +996,7 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	if !ok {
 		return nil
 	}
+	leastTimeIn(st.c, path, st.upstreams.items[ui], false)
 	pa := &snapshotv1.ProxyAction{
 		Upstream:         ui,
 		ConnectTimeoutMs: millis(p.Timeouts.Connect),

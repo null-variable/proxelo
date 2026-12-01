@@ -2528,7 +2528,8 @@ directives:
   - name: least_time
     module: ngx_http_upstream_least_time_module
     contexts: [upstream]
-    status: missing
+    status: implemented
+    field: Upstream.spec.balancing
   - name: upstream
     module: ngx_http_upstream_module
     contexts: [http]
@@ -3803,7 +3804,8 @@ directives:
   - name: least_time
     module: ngx_stream_upstream_least_time_module
     contexts: [stream upstream]
-    status: missing
+    status: implemented
+    field: Upstream.spec.balancing
   - name: upstream
     module: ngx_stream_upstream_module
     contexts: [stream]

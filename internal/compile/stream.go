@@ -50,6 +50,7 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 			if !ok {
 				continue
 			}
+			leastTimeIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], true)
 			sr := &snapshotv1.StreamRoute{Upstream: ui}
 			for _, h := range r.ServerNames {
 				if kind, ok := hostKinds[h.Type]; ok {

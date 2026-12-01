@@ -1,0 +1,10 @@
+directives: [least_time]
+# Targets answering within 20 ms are one cluster: smooth round robin
+# between them, as for equal estimates. last_byte inflight imports too.
+requests:
+  - {target: /a, headers: {Host: example.com}}
+  - {target: /b, headers: {Host: example.com}}
+  - {target: /c, headers: {Host: example.com}}
+  - {target: /d, headers: {Host: example.com}}
+  - {target: /l/a, headers: {Host: example.com}}
+  - {target: /l/b, headers: {Host: example.com}}

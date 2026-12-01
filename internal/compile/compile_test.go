@@ -329,6 +329,52 @@ func TestCompileUpstreamFeatures(t *testing.T) {
 	}
 }
 
+func TestCompileLeastTime(t *testing.T) {
+	cfg := validConfig()
+	up := cfg.Upstreams[0]
+	up.Spec.Balancing = model.Balancing{Algorithm: model.LeastTime, Metric: model.MetricLastByte, Inflight: true}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := snap.GetUpstreams()[0]
+	if u.GetBalancing() != snapshotv1.Upstream_BALANCING_LEAST_TIME || u.GetLeastTime().GetMetric() != snapshotv1.LeastTime_METRIC_LAST_BYTE || !u.GetLeastTime().GetInflight() {
+		t.Fatalf("least_time = %v %v", u.GetBalancing(), u.GetLeastTime())
+	}
+	up.Spec.Balancing = model.Balancing{Algorithm: model.LeastTime}
+	snap, err = Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if lt := snap.GetUpstreams()[0].GetLeastTime(); lt == nil || lt.GetMetric() != snapshotv1.LeastTime_METRIC_UNSPECIFIED || lt.GetInflight() {
+		t.Fatalf("default least_time = %v", lt)
+	}
+	// HTTP routes have no connect or first_byte metric.
+	up.Spec.Balancing.Metric = model.MetricConnect
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "which HTTP routes do not use") {
+		t.Fatalf("connect on http: %v", err)
+	}
+	// Streams have no header.
+	up.Spec.Balancing.Metric = model.MetricHeader
+	cfg.Sites = nil
+	cfg.Listeners = nil
+	cfg.Routes = nil
+	cfg.Streams = []*model.Stream{{Meta: meta("str_x", "x"), Spec: model.StreamSpec{
+		Address: "0.0.0.0:9", Routes: []model.StreamRoute{{Upstream: up.ID}},
+	}}}
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "streams do not have") {
+		t.Fatalf("header on stream: %v", err)
+	}
+	up.Spec.Balancing.Metric = model.MetricConnect
+	snap, err = Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m := snap.GetUpstreams()[0].GetLeastTime().GetMetric(); m != snapshotv1.LeastTime_METRIC_CONNECT {
+		t.Fatalf("stream metric = %v", m)
+	}
+}
+
 func TestValidateUpstreamFeatures(t *testing.T) {
 	off := false
 	bad := []model.UpstreamSpec{
@@ -343,6 +389,10 @@ func TestValidateUpstreamFeatures(t *testing.T) {
 		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"dns.local"}}},
 		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"10.0.0.53"}, Timeout: "soon"}},
 		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"10.0.0.53"}, IPv4: &off, IPv6: &off}},
+		{Targets: []model.Target{{Address: "a:1"}}, Balancing: model.Balancing{Algorithm: model.LeastTime, Metric: "fastest"}},
+		{Targets: []model.Target{{Address: "a:1"}}, Balancing: model.Balancing{Algorithm: model.LeastTime, Key: "$uri"}},
+		{Targets: []model.Target{{Address: "a:1"}}, Balancing: model.Balancing{Algorithm: model.LeastConn, Metric: model.MetricHeader}},
+		{Targets: []model.Target{{Address: "a:1"}}, Balancing: model.Balancing{Inflight: true}},
 	}
 	ok := &model.Upstream{Meta: model.Meta{ID: "up_x", Name: "x"}, Spec: model.UpstreamSpec{
 		Targets:  []model.Target{{Address: "a:1", Resolve: true}},
