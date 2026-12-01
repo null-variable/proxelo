@@ -86,11 +86,16 @@ func (r *EchoRecord) headerSet() []string {
 // check what the proxy does with Location or Set-Cookie. X-Echo-Trailer,
 // in the same form, makes the body chunked and ends it with those trailer
 // fields. X-Echo-Hint, in the same form, sends a 103 Early Hints with
-// those fields before the response.
+// those fields before the response. A request for /__seen... is answered
+// after a short wait, its recorded body replaced by the requests for
+// /__bg... the echo got since the previous one, which are recorded nowhere
+// else.
 type echo struct {
-	lns  []net.Listener
-	mu   sync.Mutex
-	rec  *EchoRecord
+	lns []net.Listener
+	mu  sync.Mutex
+	rec *EchoRecord
+	// /__bg... request lines and bodies since the last /__seen request.
+	seen []string
 	done sync.WaitGroup
 }
 
@@ -187,7 +192,23 @@ func (e *echo) conn(c net.Conn) {
 		}
 		rec.Body = body
 		e.mu.Lock()
-		e.rec = rec
+		if strings.HasPrefix(rec.URI, "/__seen") {
+			// What reached the echo before, a moment later: requests the
+			// proxy makes after answering (post_action) show here.
+			e.mu.Unlock()
+			time.Sleep(300 * time.Millisecond)
+			e.mu.Lock()
+			rec.Body = strings.Join(e.seen, "\n")
+			e.seen = nil
+		}
+		// A /__bg... request may be one the proxy makes on its own, which
+		// can come before or after the client has its answer: only /__seen
+		// shows it.
+		if strings.HasPrefix(rec.URI, "/__bg") {
+			e.seen = append(e.seen, rec.Method+" "+rec.URI+" "+rec.Body)
+		} else {
+			e.rec = rec
+		}
 		e.mu.Unlock()
 
 		_, port, _ := net.SplitHostPort(c.LocalAddr().String())

@@ -1229,6 +1229,8 @@ func TestValidateHTTPSettings(t *testing.T) {
 		"secureLink.secret":      {SecureLink: &model.SecureLink{Secret: "k", Link: "$arg_h"}},
 		"bodyInFile":             {BodyInFile: "always"},
 		"earlyHints[1]":          {EarlyHints: []string{"$http2", ""}},
+		"postAction":             {PostAction: &model.PostAction{URI: "/a", Route: "r"}},
+		"postAction.uri":         {PostAction: &model.PostAction{URI: "a"}},
 	} {
 		s := validConfig().Sites[0]
 		s.Spec.HTTP = h

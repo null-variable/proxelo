@@ -345,10 +345,7 @@ func (c *converter) server(d *Directive, sc scope) {
 		site.Spec.Hostnames = append(site.Spec.Hostnames, hostMatch(n))
 	}
 	site.Spec.ErrorPages = sc.errorPages
-	if !reflect.ValueOf(sc.http).IsZero() {
-		h := sc.http
-		site.Spec.HTTP = &h
-	}
+	site.Spec.HTTP = s.http(sc)
 	if p := c.realIPPolicy(sc.realIP); p != "" {
 		site.Spec.Policies = append(site.Spec.Policies, p)
 	}
@@ -380,6 +377,22 @@ func (c *converter) server(d *Directive, sc scope) {
 	}
 	c.cfg.Sites = append(c.cfg.Sites, site)
 	c.note(d, Converted, "")
+}
+
+// http is the core settings sc sets, nil for none; a post_action's named
+// location is resolved once the server is converted.
+func (s *srv) http(sc scope) *model.HTTPSettings {
+	if reflect.ValueOf(sc.http).IsZero() {
+		return nil
+	}
+	h := sc.http
+	// The copy is this level's: inner levels inherit the "@name" form.
+	if p := h.PostAction; p != nil && p.Route != "" {
+		cp := *p
+		h.PostAction = &cp
+		s.pending = append(s.pending, func() { s.resolveNamed(&cp.Route) })
+	}
+	return &h
 }
 
 func (s *srv) resolveNamed(ref *string) {
@@ -932,10 +945,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	}
 	r.Spec.Action = *action
 	r.Spec.Mirror = mirror(sc)
-	if !reflect.ValueOf(sc.http).IsZero() {
-		h := sc.http
-		r.Spec.HTTP = &h
-	}
+	r.Spec.HTTP = s.http(sc)
 	if len(sc.errorPages) > 0 && sc.set["error_page"] {
 		r.Spec.ErrorPages = sc.errorPages
 		for i := range r.Spec.ErrorPages {
@@ -1010,10 +1020,7 @@ func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.
 			c.note(pass, Unsupported, "inside if")
 		}
 	}
-	if !reflect.ValueOf(sc.http).IsZero() {
-		h := sc.http
-		r.Spec.HTTP = &h
-	}
+	r.Spec.HTTP = s.http(sc)
 	if len(sc.errorPages) > 0 && sc.set["error_page"] {
 		r.Spec.ErrorPages = sc.errorPages
 		for i := range r.Spec.ErrorPages {

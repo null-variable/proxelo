@@ -998,6 +998,17 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.http.MSIERefresh = onOff(arg(0))
 	case "client_body_in_file_only":
 		s.http.BodyInFile = arg(0)
+	case "post_action":
+		// A named location is resolved once the server is converted.
+		switch v := arg(0); {
+		case strings.HasPrefix(v, "@"):
+			s.http.PostAction = &model.PostAction{Route: v}
+		case strings.HasPrefix(v, "/"):
+			s.http.PostAction = &model.PostAction{URI: v}
+		default:
+			c.note(d, Unsupported, "not a path or a named location")
+			return true
+		}
 	case "early_hints":
 		// Several directives add up within one level; a level's replace
 		// the inherited ones.

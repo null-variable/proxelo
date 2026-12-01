@@ -1,0 +1,15 @@
+directives: [post_action]
+# The request is made again once the response is done: for a path without
+# the arguments, or a named location with them; the method and body go
+# along. Not after return 444. /__seen answers with what the echo got since
+# the last /__seen; only requests for /__bg... are listed.
+requests:
+  - {target: /__seen, headers: {Host: example.com}}
+  - {target: "/m/a?x=1", method: POST, body: hi, headers: {Host: example.com}}
+  - {target: /__seen, headers: {Host: example.com}}
+  - {target: "/__bg/n/b?y=2", headers: {Host: example.com}}
+  - {target: /__seen, headers: {Host: example.com}}
+  - {target: /r/c, headers: {Host: example.com}}
+  - {target: /__seen, headers: {Host: example.com}}
+  - {target: /closed/d, headers: {Host: example.com}}
+  - {target: /__seen, headers: {Host: example.com}}

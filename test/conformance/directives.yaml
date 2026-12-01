@@ -654,7 +654,8 @@ directives:
   - name: post_action
     module: ngx_http_core_module
     contexts: [http, server, location, location if]
-    status: missing
+    status: implemented
+    field: Route.spec.http.postAction
   - name: error_log
     module: ngx_http_core_module
     contexts: [http, server, location]

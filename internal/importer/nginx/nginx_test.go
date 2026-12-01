@@ -1895,3 +1895,84 @@ http {
 		}
 	}
 }
+
+func TestPostAction(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 127.0.0.1:9000; }
+    post_action /track;
+    server {
+        listen 80;
+        location /a/ { proxy_pass http://app; }
+        location /b/ {
+            post_action @log;
+            proxy_pass http://app;
+            location /b/in/ { proxy_pass http://app; }
+        }
+        location /track { proxy_pass http://app; }
+        location @log { proxy_pass http://app; }
+        location /c/ { post_action x; proxy_pass http://app; }
+    }
+}`})
+	var unsupported int
+	for _, e := range rep.Entries {
+		if e.Directive == "post_action" && e.Class != Converted {
+			unsupported++
+		}
+	}
+	if unsupported != 1 {
+		t.Errorf("unsupported post_action = %d, want 1 (post_action x)", unsupported)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := snap.GetSites()[0]
+	if got := site.GetPostAction().GetUri(); got != "/track" {
+		t.Errorf("site post_action = %q, want /track", got)
+	}
+	for _, r := range site.GetRoutes() {
+		p := r.GetPostAction()
+		switch r.GetPath().GetValue() {
+		case "/a/", "/c/":
+			if p.GetUri() != "/track" {
+				t.Errorf("%s post_action = %v, want /track", r.GetPath().GetValue(), p)
+			}
+		case "/b/", "/b/in/":
+			n, ok := p.GetTarget().(*snapshotv1.PostAction_Named)
+			if !ok {
+				t.Fatalf("/b/ post_action = %v, want a named route", p)
+			}
+			if a := site.GetNamedRoutes()[n.Named].GetAction().GetProxy(); a == nil {
+				t.Errorf("/b/ named route = %v, want the @log proxy", site.GetNamedRoutes()[n.Named])
+			}
+		}
+	}
+}
+
+// An http-level post_action names a location in each server.
+func TestPostActionPerServer(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream one { server 127.0.0.1:9001; }
+    upstream two { server 127.0.0.1:9002; }
+    post_action @log;
+    server { listen 81; location @log { proxy_pass http://one; } }
+    server { listen 82; location @log { proxy_pass http://two; } }
+}`})
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ups []uint32
+	for _, s := range snap.GetSites() {
+		n, ok := s.GetPostAction().GetTarget().(*snapshotv1.PostAction_Named)
+		if !ok {
+			t.Fatalf("site post_action = %v, want a named route", s.GetPostAction())
+		}
+		ups = append(ups, s.GetNamedRoutes()[n.Named].GetAction().GetProxy().GetUpstream())
+	}
+	if len(ups) != 2 || ups[0] == ups[1] {
+		t.Errorf("post_action upstreams = %v, want each server's own", ups)
+	}
+}

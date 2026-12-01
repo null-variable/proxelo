@@ -1300,6 +1300,11 @@
           "description": "Redirects the proxy makes name the port (port_in_redirect). Nil: true.",
           "x-nullable": true
         },
+        "postAction": {
+          "$ref": "#/$defs/PostAction",
+          "description": "Once the response is done, the request is made again for a path or a route used like an nginx named location, and the answer is dropped (post_action). Routes inherit it; a route's own replaces it.",
+          "x-nullable": true
+        },
         "recursiveErrorPages": {
           "type": "boolean",
           "description": "An error_page target's response may use error_page again (recursive_error_pages). Nil: false.",
@@ -1384,7 +1389,8 @@
         "disableSymlinks",
         "secureLink",
         "bodyInFile",
-        "earlyHints"
+        "earlyHints",
+        "postAction"
       ]
     },
     "HeaderOps": {
@@ -2408,6 +2414,25 @@
       ],
       "required": [
         "type"
+      ]
+    },
+    "PostAction": {
+      "type": "object",
+      "description": "PostAction is an nginx post_action target: exactly one of URI or Route. The repeat has the request's method, headers and, when it was read, body; it has no access log nor post action of its own. Not after return 444.",
+      "properties": {
+        "route": {
+          "type": "string",
+          "description": "Route ID; it keeps the request's URI and arguments.",
+          "x-ref": "routes"
+        },
+        "uri": {
+          "type": "string",
+          "description": "A path; the request's arguments are dropped."
+        }
+      },
+      "x-order": [
+        "uri",
+        "route"
       ]
     },
     "ProxyAction": {

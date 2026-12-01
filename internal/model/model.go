@@ -507,6 +507,20 @@ type HTTPSettings struct {
 	// Hints from a proxy upstream goes on to HTTP/1.1, HTTP/2 and HTTP/3
 	// clients, less hidden headers (early_hints). Empty: 103s are dropped.
 	EarlyHints []string `json:"earlyHints,omitempty"`
+	// Once the response is done, the request is made again for a path or a
+	// route used like an nginx named location, and the answer is dropped
+	// (post_action). Routes inherit it; a route's own replaces it.
+	PostAction *PostAction `json:"postAction,omitempty"`
+}
+
+// PostAction is an nginx post_action target: exactly one of URI or Route.
+// The repeat has the request's method, headers and, when it was read, body;
+// it has no access log nor post action of its own. Not after return 444.
+type PostAction struct {
+	// A path; the request's arguments are dropped.
+	URI string `json:"uri,omitempty"`
+	// Route ID; it keeps the request's URI and arguments.
+	Route string `json:"route,omitempty"`
 }
 
 // SecureLink is nginx secure_link: either Secret, or Link and MD5. Link
@@ -611,6 +625,9 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	}
 	if h.SecureLink != nil {
 		out.SecureLink = h.SecureLink
+	}
+	if h.PostAction != nil {
+		out.PostAction = h.PostAction
 	}
 	str(&out.BodyInFile, h.BodyInFile)
 	if h.EarlyHints != nil {
@@ -2129,6 +2146,11 @@ func Refs(r Resource) []Ref {
 			add(RouteKind, field, ep.Route)
 		}
 	}
+	post := func(h *HTTPSettings) {
+		if h != nil && h.PostAction != nil {
+			add(RouteKind, "spec.http.postAction.route", h.PostAction.Route)
+		}
+	}
 	switch r := r.(type) {
 	case *Listener:
 		add(SiteKind, "spec.defaultSite", r.Spec.DefaultSite)
@@ -2141,10 +2163,12 @@ func Refs(r Resource) []Ref {
 		add(CertificateKind, "spec.certificates", r.Spec.Certificates...)
 		add(PolicyKind, "spec.policies", r.Spec.Policies...)
 		pages("spec.errorPages", r.Spec.ErrorPages)
+		post(r.Spec.HTTP)
 	case *Route:
 		add(RouteKind, "spec.children", r.Spec.Children...)
 		add(PolicyKind, "spec.policies", r.Spec.Policies...)
 		pages("spec.errorPages", r.Spec.ErrorPages)
+		post(r.Spec.HTTP)
 		if id, field := r.Spec.Action.Upstream(); id != "" {
 			add(UpstreamKind, field, id)
 		}

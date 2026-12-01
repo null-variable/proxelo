@@ -1186,6 +1186,14 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	default:
 		es.add(path+".lingeringClose", "must be on, off or always")
 	}
+	if p := h.PostAction; p != nil {
+		switch {
+		case (p.URI == "") == (p.Route == ""):
+			es.add(path+".postAction", "exactly one of uri or route")
+		case p.URI != "" && !strings.HasPrefix(p.URI, "/"):
+			es.add(path+".postAction.uri", "must start with /")
+		}
+	}
 	for i, t := range h.EarlyHints {
 		if t == "" {
 			es.add(fmt.Sprintf("%s.earlyHints[%d]", path, i), "must not be empty")

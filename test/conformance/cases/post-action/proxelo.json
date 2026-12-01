@@ -1,0 +1,26 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"], "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_m", "rt_n", "rt_r", "rt_closed", "rt_all"]}}
+  ],
+  "routes": [
+    {"id": "rt_m", "name": "m", "spec": {"match": {"path": {"type": "prefix", "value": "/m/"}}, "http": {"postAction": {"uri": "/__bg/after"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_n", "name": "n", "spec": {"match": {"path": {"type": "prefix", "value": "/__bg/n/"}}, "http": {"postAction": {"route": "rt_after"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_r", "name": "r", "spec": {"match": {"path": {"type": "prefix", "value": "/r/"}}, "http": {"postAction": {"uri": "/__bg/after"}},
+      "action": {"type": "return", "return": {"status": 200, "text": "r\n"}}}},
+    {"id": "rt_closed", "name": "closed", "spec": {"match": {"path": {"type": "prefix", "value": "/closed/"}}, "http": {"postAction": {"uri": "/__bg/after"}},
+      "action": {"type": "return", "return": {"status": 444}}}},
+    {"id": "rt_all", "name": "all", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_after", "name": "after", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}}
+  ],
+  "upstreams": [
+    {"id": "up_backend", "name": "backend", "spec": {"targets": [{"address": "127.0.0.1:18481"}]}}
+  ]
+}

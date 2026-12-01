@@ -214,6 +214,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		siteHTTP := s.Spec.HTTP.Merge(model.HTTPSettings{})
 		out.Http = httpSettings(siteHTTP)
 		st.http = siteHTTP
+		out.PostAction = st.postAction(siteHTTP.PostAction)
 		out.Routes = st.level(base+".routes", "", s.Spec.Routes, out.ErrorPages, nil, st.sitePolicies, siteHTTP)
 		snap.Sites = append(snap.Sites, out)
 	}
@@ -644,6 +645,7 @@ func (st *site) level(path, parent string, ids []string, inherited []*snapshotv1
 		}
 		merged := r.Spec.HTTP.Merge(http)
 		route.Http = httpSettings(merged)
+		route.PostAction = st.postAction(merged.PostAction)
 		st.accessSettings(r, route, merged)
 		if len(route.ErrorPages) == 0 {
 			route.ErrorPages = inherited
@@ -688,6 +690,7 @@ func (st *site) namedRoute(path, id string) (uint32, bool) {
 		}
 		merged := nr.Spec.HTTP.Merge(st.http)
 		route.Http = httpSettings(merged)
+		route.PostAction = st.postAction(merged.PostAction)
 		st.accessSettings(nr, route, merged)
 		route.Rewrites = st.rewrites(fmt.Sprintf("routes[%s].spec.rewrite", id), nr.Spec.Rewrite, &enclosing{route, pols, merged})
 	}
@@ -794,6 +797,7 @@ func (st *site) ifRoute(path, id string, in *enclosing) (uint32, bool) {
 	}
 	merged := r.Spec.HTTP.Merge(in.http)
 	route.Http = httpSettings(merged)
+	route.PostAction = st.postAction(merged.PostAction)
 	st.accessSettings(r, route, merged)
 	if len(route.ErrorPages) == 0 {
 		route.ErrorPages = in.route.ErrorPages
@@ -801,6 +805,22 @@ func (st *site) ifRoute(path, id string, in *enclosing) (uint32, bool) {
 	i := uint32(len(st.out.NamedRoutes))
 	st.out.NamedRoutes = append(st.out.NamedRoutes, route)
 	return i, true
+}
+
+// postAction compiles a merged post_action; a route target becomes a named
+// route.
+func (st *site) postAction(p *model.PostAction) *snapshotv1.PostAction {
+	switch {
+	case p == nil:
+		return nil
+	case p.URI != "":
+		return &snapshotv1.PostAction{Target: &snapshotv1.PostAction_Uri{Uri: p.URI}}
+	}
+	n, ok := st.namedRoute("http.postAction.route", p.Route)
+	if !ok {
+		return nil
+	}
+	return &snapshotv1.PostAction{Target: &snapshotv1.PostAction_Named{Named: n}}
 }
 
 func (st *site) errorPages(path string, eps []model.ErrorPage) []*snapshotv1.ErrorPage {
