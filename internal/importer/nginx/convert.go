@@ -218,7 +218,9 @@ type scope struct {
 	// secure_link, secure_link_md5 and secure_link_secret as inherited;
 	// http.SecureLink is set where one of them appears.
 	secureLink model.SecureLink
-	head       model.RequestHead
+	// client_body_early_read predicates; a server's replace the http's.
+	earlyRead []string
+	head      model.RequestHead
 	// http2_max_concurrent_streams (server level and above).
 	h2Streams uint32
 	// The server's server_name arguments, for valid_referers server_names.
@@ -994,6 +996,11 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		return true
 	case "msie_refresh":
 		s.http.MSIERefresh = onOff(arg(0))
+	case "client_body_in_file_only":
+		s.http.BodyInFile = arg(0)
+	case "client_body_early_read":
+		// Several directives add up within one level.
+		s.earlyRead = append(slices.Clip(fresh(s, "client_body_early_read", s.earlyRead)), a...)
 	case "secure_link", "secure_link_md5", "secure_link_secret":
 		c.secureLink(d, s)
 		return true

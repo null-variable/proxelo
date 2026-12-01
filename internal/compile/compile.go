@@ -193,6 +193,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		}
 		out.RedirectHttps = s.Spec.RedirectHTTPToHTTPS
 		out.RejectHandshake = s.Spec.RejectHandshake
+		out.BodyEarlyRead = s.Spec.BodyEarlyRead
 		st := &site{
 			c: c, out: out, routes: routes, upstreams: upstreams, policies: policies,
 			snap: snap, logs: logs, zones: zs,
@@ -414,6 +415,10 @@ func secureLink(l *model.SecureLink) *snapshotv1.SecureLink {
 	return &snapshotv1.SecureLink{Link: l.Link, Md5: l.MD5, Secret: l.Secret}
 }
 
+var bodyInFile = map[string]snapshotv1.BodyInFile{
+	"on": snapshotv1.BodyInFile_BODY_IN_FILE_ON, "clean": snapshotv1.BodyInFile_BODY_IN_FILE_CLEAN,
+}
+
 func disableSymlinks(d *model.DisableSymlinks) *snapshotv1.DisableSymlinks {
 	if d == nil || d.Mode == "off" {
 		return nil
@@ -468,6 +473,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		ValidReferers:           referers(h.ValidReferers),
 		DisableSymlinks:         disableSymlinks(h.DisableSymlinks),
 		SecureLink:              secureLink(h.SecureLink),
+		BodyInFile:              bodyInFile[h.BodyInFile],
 	}
 	switch h.MaxBodySize {
 	case "":

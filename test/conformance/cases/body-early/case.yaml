@@ -1,0 +1,11 @@
+directives: [client_body_early_read]
+# The body is read before the location when a predicate holds, so return
+# sees $request_body; the server's client_max_body_size applies then.
+requests:
+  - {target: /a, method: POST, body: "hello", headers: {Host: example.com}}
+  - {target: /a, method: POST, body: "hello", headers: {Host: example.com, X-Early: "1"}}
+  - {target: /a, method: POST, body: "hello", headers: {Host: example.com, X-Early: "0"}}
+  - {target: "/a?e=yes", method: POST, body: "query", headers: {Host: example.com}}
+  - {target: /a, method: POST, body: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", headers: {Host: example.com, X-Early: "1"}}
+  - {target: /a, method: POST, body: "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", headers: {Host: example.com}}
+  - {target: /a, headers: {Host: example.com, X-Early: "1"}}

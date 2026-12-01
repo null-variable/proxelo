@@ -1799,3 +1799,63 @@ http {
 		}
 	}
 }
+
+func TestBodyInFileAndEarlyRead(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 127.0.0.1:9000; }
+    client_body_early_read $http_x_a;
+    client_body_in_file_only clean;
+    server {
+        listen 80;
+        client_body_early_read $arg_e;
+        client_body_early_read $http_x_b $cookie_c;
+        location /a/ { client_body_in_file_only on; proxy_pass http://app; }
+        location /b/ { proxy_pass http://app; }
+    }
+    server { listen 81; location / { client_body_in_file_only off; return 200 $request_body; } }
+}`})
+	for _, e := range rep.Entries {
+		if strings.HasPrefix(e.Directive, "client_body") && e.Class != Converted {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	early := map[string][]string{}
+	for _, s := range cfg.Sites {
+		early[s.Spec.Listeners[0]] = s.Spec.BodyEarlyRead
+		if s.Spec.HTTP == nil || s.Spec.HTTP.BodyInFile != "clean" {
+			t.Errorf("site %s http = %+v", s.Name, s.Spec.HTTP)
+		}
+	}
+	got := [][]string{}
+	for _, v := range early {
+		got = append(got, v)
+	}
+	slices.SortFunc(got, func(a, b []string) int { return len(a) - len(b) })
+	if len(got) != 2 || !slices.Equal(got[0], []string{"$http_x_a"}) || !slices.Equal(got[1], []string{"$arg_e", "$http_x_b", "$cookie_c"}) {
+		t.Errorf("early read = %v", got)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range snap.GetSites() {
+		if s.GetHttp().GetBodyInFile() != snapshotv1.BodyInFile_BODY_IN_FILE_CLEAN {
+			t.Errorf("site body_in_file = %v", s.GetHttp().GetBodyInFile())
+		}
+		for _, r := range s.GetRoutes() {
+			want := snapshotv1.BodyInFile_BODY_IN_FILE_CLEAN
+			switch r.GetPath().GetValue() {
+			case "/a/":
+				want = snapshotv1.BodyInFile_BODY_IN_FILE_ON
+			case "/":
+				if len(s.GetBodyEarlyRead()) == 1 {
+					want = snapshotv1.BodyInFile_BODY_IN_FILE_UNSPECIFIED
+				}
+			}
+			if r.GetHttp().GetBodyInFile() != want {
+				t.Errorf("%s body_in_file = %v, want %v", r.GetPath().GetValue(), r.GetHttp().GetBodyInFile(), want)
+			}
+		}
+	}
+}

@@ -1198,6 +1198,10 @@
           "type": "string",
           "description": "A 401 waits this long, such as \"1s\" (nginx auth_delay). Empty: none."
         },
+        "bodyInFile": {
+          "type": "string",
+          "description": "Proxy and gateway actions write the whole request body to a named file, $request_body_file: \"on\" keeps the file, \"clean\" removes it when the request ends, \"off\" undoes an outer setting (client_body_in_file_only). Empty: off."
+        },
         "bodyTimeout": {
           "type": "string",
           "description": "Between two reads of the request body. Empty: 60s (client_body_timeout)."
@@ -1371,7 +1375,8 @@
         "keepaliveMinTimeout",
         "validReferers",
         "disableSymlinks",
-        "secureLink"
+        "secureLink",
+        "bodyInFile"
       ]
     },
     "HeaderOps": {
@@ -3127,6 +3132,13 @@
     "SiteSpec": {
       "type": "object",
       "properties": {
+        "bodyEarlyRead": {
+          "type": "array",
+          "description": "Templates; when any expands to neither empty nor \"0\", the request body is read before the site's rewrites, checked against the site's maxBodySize, and $request_body holds it (client_body_early_read).",
+          "items": {
+            "type": "string"
+          }
+        },
         "certificates": {
           "type": "array",
           "description": "Certificate IDs offered on TLS listeners, at most one per key type.",
@@ -3208,6 +3220,7 @@
         "certificates",
         "redirectHttpToHttps",
         "rejectHandshake",
+        "bodyEarlyRead",
         "policies",
         "http"
       ],

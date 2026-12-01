@@ -1,12 +1,13 @@
 directives: [proxy_store, proxy_store_access]
 # A mirror: the first request goes upstream and is saved, the next is served
-# from the saved file. Only 200 responses are saved.
+# from the saved file, its time the upstream's Last-Modified. Only 200
+# responses are saved.
 requests:
+  - {target: /m/a.txt, headers: {Host: example.com, X-Echo-Header: "Last-Modified: Sun, 06 Nov 1994 08:49:37 GMT"}}
   - {target: /m/a.txt, headers: {Host: example.com}}
-  - {target: /m/a.txt, headers: {Host: example.com}}
+  - {target: /m/dir/b.txt, headers: {Host: example.com, X-Echo-Header: "Last-Modified: Sun, 06 Nov 1994 08:49:37 GMT"}}
   - {target: /m/dir/b.txt, headers: {Host: example.com}}
-  - {target: /m/dir/b.txt, headers: {Host: example.com}}
-  - {target: /p/ok, headers: {Host: example.com}}
+  - {target: /p/ok, headers: {Host: example.com, X-Echo-Header: "Last-Modified: Sun, 06 Nov 1994 08:49:37 GMT"}}
   - {target: /saved/ok, headers: {Host: example.com}}
   - {target: /p/gone, headers: {Host: example.com, X-Echo-Status: "404"}}
   - {target: /saved/gone, headers: {Host: example.com}}

@@ -236,6 +236,10 @@ type SiteSpec struct {
 	// ssl_reject_handshake). On a listener's default site it covers
 	// handshakes without SNI and names no site serves.
 	RejectHandshake bool `json:"rejectHandshake,omitempty"`
+	// Templates; when any expands to neither empty nor "0", the request
+	// body is read before the site's rewrites, checked against the site's
+	// maxBodySize, and $request_body holds it (client_body_early_read).
+	BodyEarlyRead []string `json:"bodyEarlyRead,omitempty"`
 	// Policy IDs applied to every route of the site.
 	Policies []string `json:"policies,omitempty"`
 	// Core HTTP settings of the site's requests; routes override them
@@ -494,6 +498,11 @@ type HTTPSettings struct {
 	// How $secure_link and $secure_link_expires check a link (secure_link,
 	// secure_link_md5, secure_link_secret). Nil: both are empty.
 	SecureLink *SecureLink `json:"secureLink,omitempty"`
+	// Proxy and gateway actions write the whole request body to a named
+	// file, $request_body_file: "on" keeps the file, "clean" removes it
+	// when the request ends, "off" undoes an outer setting
+	// (client_body_in_file_only). Empty: off.
+	BodyInFile string `json:"bodyInFile,omitempty"`
 }
 
 // SecureLink is nginx secure_link: either Secret, or Link and MD5. Link
@@ -599,6 +608,7 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	if h.SecureLink != nil {
 		out.SecureLink = h.SecureLink
 	}
+	str(&out.BodyInFile, h.BodyInFile)
 	return out
 }
 

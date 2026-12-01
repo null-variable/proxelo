@@ -1147,6 +1147,11 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	checkIDs(es, "spec.certificates", s.Certificates)
 	checkIDs(es, "spec.policies", s.Policies)
 	s.HTTP.validate(es, "spec.http")
+	for i, t := range s.BodyEarlyRead {
+		if t == "" {
+			es.add(fmt.Sprintf("spec.bodyEarlyRead[%d]", i), "must not be empty")
+		}
+	}
 }
 
 func (h *HTTPSettings) validate(es *FieldErrors, path string) {
@@ -1180,6 +1185,11 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	case "", "on", "off", "always":
 	default:
 		es.add(path+".lingeringClose", "must be on, off or always")
+	}
+	switch h.BodyInFile {
+	case "", "on", "clean", "off":
+	default:
+		es.add(path+".bodyInFile", "must be on, clean or off")
 	}
 	if d := h.DisableSymlinks; d != nil {
 		switch d.Mode {

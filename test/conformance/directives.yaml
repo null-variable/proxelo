@@ -428,7 +428,8 @@ directives:
   - name: client_body_in_file_only
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.bodyInFile
   - name: client_body_in_single_buffer
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -437,7 +438,8 @@ directives:
   - name: client_body_early_read
     module: ngx_http_core_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Site.spec.bodyEarlyRead
   - name: sendfile
     module: ngx_http_core_module
     contexts: [http, server, location, location if]

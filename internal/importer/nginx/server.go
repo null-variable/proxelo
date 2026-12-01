@@ -356,6 +356,7 @@ func (c *converter) server(d *Directive, sc scope) {
 	// routes add theirs.
 	site.Spec.Policies = append(site.Spec.Policies, c.httpPolicies...)
 	site.Spec.Policies = append(site.Spec.Policies, c.scopePolicies(&sc, c.httpScope)...)
+	site.Spec.BodyEarlyRead = slices.Clone(sc.earlyRead)
 	for _, l := range locations {
 		if id := c.location(s, l, sc); id != "" {
 			site.Spec.Routes = append(site.Spec.Routes, id)

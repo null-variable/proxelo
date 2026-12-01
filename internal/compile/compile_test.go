@@ -1227,12 +1227,18 @@ func TestValidateHTTPSettings(t *testing.T) {
 		"disableSymlinks.mode":   {DisableSymlinks: &model.DisableSymlinks{Mode: "yes"}},
 		"disableSymlinks.from":   {DisableSymlinks: &model.DisableSymlinks{Mode: "off", From: "/srv"}},
 		"secureLink.secret":      {SecureLink: &model.SecureLink{Secret: "k", Link: "$arg_h"}},
+		"bodyInFile":             {BodyInFile: "always"},
 	} {
 		s := validConfig().Sites[0]
 		s.Spec.HTTP = h
 		if es := model.Validate(s); es == nil || !strings.Contains(es.Error(), "spec.http."+name) {
 			t.Errorf("%s: %v", name, es)
 		}
+	}
+	site := validConfig().Sites[0]
+	site.Spec.BodyEarlyRead = []string{"$arg_a", ""}
+	if es := model.Validate(site); es == nil || !strings.Contains(es.Error(), "spec.bodyEarlyRead[1]") {
+		t.Errorf("bodyEarlyRead: %v", es)
 	}
 	l := validConfig().Listeners[0]
 	l.Spec.Socket = &model.SocketBuffers{Rcvbuf: "0", Sndbuf: "3g"}
