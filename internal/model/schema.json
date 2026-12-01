@@ -1073,6 +1073,11 @@
           "type": "string",
           "description": "PCRE2 with two groups over $uri, the script name and the path info, for example \"^(.+\\.php)(/.+)$\" (fastcgi_split_path_info)."
         },
+        "store": {
+          "$ref": "#/$defs/UpstreamStore",
+          "description": "Upstream 200 responses that arrive complete are saved to a file (nginx proxy_store, fastcgi_store and the like); the response is read to its end also after the client left. A cache policy of the route takes its place. Proxy and gateway actions.",
+          "x-nullable": true
+        },
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
@@ -1100,6 +1105,7 @@
         "socketKeepalive",
         "socket",
         "passTrailers",
+        "store",
         "params",
         "noDefaultParams",
         "noRequestHeaders",
@@ -2111,6 +2117,11 @@
           "type": "boolean",
           "description": "SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive)."
         },
+        "store": {
+          "$ref": "#/$defs/UpstreamStore",
+          "description": "Upstream 200 responses that arrive complete are saved to a file (nginx proxy_store, fastcgi_store and the like); the response is read to its end also after the client left. A cache policy of the route takes its place. Proxy and gateway actions.",
+          "x-nullable": true
+        },
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
@@ -2137,6 +2148,7 @@
         "socketKeepalive",
         "socket",
         "passTrailers",
+        "store",
         "key",
         "gzipFlag"
       ],
@@ -2455,6 +2467,11 @@
           "type": "boolean",
           "description": "SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive)."
         },
+        "store": {
+          "$ref": "#/$defs/UpstreamStore",
+          "description": "Upstream 200 responses that arrive complete are saved to a file (nginx proxy_store, fastcgi_store and the like); the response is read to its end also after the client left. A cache policy of the route takes its place. Proxy and gateway actions.",
+          "x-nullable": true
+        },
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
@@ -2480,7 +2497,8 @@
         "nextUpstreamTimeout",
         "socketKeepalive",
         "socket",
-        "passTrailers"
+        "passTrailers",
+        "store"
       ],
       "required": [
         "upstream"
@@ -3773,6 +3791,27 @@
       "required": [
         "targets",
         "keepalive"
+      ]
+    },
+    "UpstreamStore": {
+      "type": "object",
+      "description": "UpstreamStore is where upstream responses are saved.",
+      "properties": {
+        "access": {
+          "type": "string",
+          "description": "Permission bits of the file as octal, \"0644\". Directories made for it also get x where r is set. Default \"0600\"."
+        },
+        "path": {
+          "type": "string",
+          "description": "Template of the file path, such as \"/data/www$uri\". An empty expansion stores nothing. Missing directories are created."
+        }
+      },
+      "x-order": [
+        "path",
+        "access"
+      ],
+      "required": [
+        "path"
       ]
     },
     "UpstreamTLS": {

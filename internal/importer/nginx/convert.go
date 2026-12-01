@@ -321,6 +321,13 @@ type upstreamSettings struct {
 	catchStderr []string
 	// memcached_gzip_flag.
 	gzipFlag uint32
+	// *_store: on saves under the root of the request's location, a path
+	// template otherwise; the zero value is off.
+	storeOn bool
+	// The *_store directive, for notes on how it converted.
+	storeDir    *Directive
+	storePath   string
+	storeAccess string
 }
 
 type header struct {
@@ -1867,6 +1874,27 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 			u.buffering.IgnoreClientAbort = arg(0) == "on"
 		case "force_ranges":
 			u.buffering.ForceRanges = arg(0) == "on"
+		}
+	case "store", "store_access":
+		if m != modProxy && !gateway {
+			return false, true
+		}
+		if rest == "store_access" {
+			acc, ok := davAccess(a)
+			if !ok {
+				c.note(d, Unsupported, "could not read the permissions")
+				return true, true
+			}
+			u.storeAccess = acc
+			break
+		}
+		u.storeOn, u.storePath, u.storeDir = arg(0) == "on", "", d
+		if arg(0) != "on" && arg(0) != "off" {
+			u.storePath = arg(0)
+		}
+		if arg(0) != "off" {
+			// As in nginx, a level's store turns off the inherited cache.
+			u.cacheZone = ""
 		}
 	case "catch_stderr":
 		if m != modFastCGI {

@@ -1,0 +1,22 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"], "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_m", "rt_p", "rt_saved"]}}
+  ],
+  "routes": [
+    {"id": "rt_m", "name": "m", "spec": {"match": {"path": {"type": "prefix", "value": "/m/"}},
+      "action": {"type": "static", "static": {"root": "/tmp/pxstore", "tryFiles": {"files": ["$uri"], "route": "rt_fetch"}}}}},
+    {"id": "rt_fetch", "name": "fetch", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend", "store": {"path": "/tmp/pxstore$uri", "access": "0644"}}}}},
+    {"id": "rt_p", "name": "p", "spec": {"match": {"path": {"type": "prefix", "value": "/p/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend", "store": {"path": "/tmp/pxstore$uri"}}}}},
+    {"id": "rt_saved", "name": "saved", "spec": {"match": {"path": {"type": "prefix", "value": "/saved/"}},
+      "action": {"type": "static", "static": {"root": "/tmp/pxstore/p/", "alias": true}}}}
+  ],
+  "upstreams": [
+    {"id": "up_backend", "name": "backend", "spec": {"targets": [{"address": "127.0.0.1:18481"}]}}
+  ]
+}

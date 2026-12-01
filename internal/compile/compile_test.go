@@ -1115,6 +1115,10 @@ func TestValidateProxyRequestEdits(t *testing.T) {
 		"spec.action.memcached.limitRate":   {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", LimitRate: "1k"}}},
 		"spec.action.gateway.request":       {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Request: &model.UpstreamRequest{}}}},
 		"spec.action.grpc.passTrailers":     {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", PassTrailers: true}},
+		"spec.action.grpc.store":            {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{Path: "/x"}}},
+		"spec.action.memcached.store":       {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{Path: "/x"}}}},
+		"spec.action.proxy.store.path":      {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{}}},
+		"spec.action.proxy.store.access":    {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{Path: "/x", Access: "0999"}}},
 	} {
 		r := &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{Match: model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, Action: a}}
 		if es := model.Validate(r); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {

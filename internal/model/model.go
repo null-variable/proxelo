@@ -896,6 +896,21 @@ type ProxyAction struct {
 	// headers (nginx proxy_pass_trailers). Only for proxy actions; grpc
 	// always passes them.
 	PassTrailers bool `json:"passTrailers,omitempty"`
+	// Upstream 200 responses that arrive complete are saved to a file
+	// (nginx proxy_store, fastcgi_store and the like); the response is read
+	// to its end also after the client left. A cache policy of the route
+	// takes its place. Proxy and gateway actions.
+	Store *UpstreamStore `json:"store,omitempty"`
+}
+
+// UpstreamStore is where upstream responses are saved.
+type UpstreamStore struct {
+	// Template of the file path, such as "/data/www$uri". An empty
+	// expansion stores nothing. Missing directories are created.
+	Path string `json:"path"`
+	// Permission bits of the file as octal, "0644". Directories made for
+	// it also get x where r is set. Default "0600".
+	Access string `json:"access,omitempty"`
 }
 
 // ProxyBuffering is how bodies move between the client and the upstream.

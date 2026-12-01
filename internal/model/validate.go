@@ -1513,6 +1513,7 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		}
 		a.Grpc.validate(es, "spec.action.grpc")
 		a.Grpc.onlyProxy(es, "spec.action.grpc")
+		a.Grpc.onlyProxyOrGateway(es, "spec.action.grpc")
 		if a.Grpc.LimitRate != "" {
 			es.add("spec.action.grpc.limitRate", "is not supported for grpc")
 		}
@@ -1529,6 +1530,7 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		}
 		a.Memcached.ProxyAction.validate(es, "spec.action.memcached")
 		a.Memcached.onlyProxy(es, "spec.action.memcached")
+		a.Memcached.onlyProxyOrGateway(es, "spec.action.memcached")
 		if a.Memcached.InterceptErrors {
 			es.add("spec.action.memcached.interceptErrors", "is not supported for memcached")
 		}
@@ -1568,6 +1570,7 @@ func (p *ProxyAction) validate(es *FieldErrors, path string) {
 		es.add(path+".upstream", "is required")
 	}
 	p.Socket.validate(es, path+".socket")
+	p.Store.validate(es, path+".store")
 	t := p.Timeouts
 	checkDuration(es, path+".timeouts.connect", t.Connect)
 	checkDuration(es, path+".timeouts.send", t.Send)
@@ -1659,6 +1662,27 @@ func (p *ProxyAction) onlyProxy(es *FieldErrors, path string) {
 	}
 	if p.PassTrailers {
 		es.add(path+".passTrailers", "only for proxy actions")
+	}
+}
+
+// onlyProxyOrGateway rejects the settings grpc and memcached actions lack.
+func (p *ProxyAction) onlyProxyOrGateway(es *FieldErrors, path string) {
+	if p.Store != nil {
+		es.add(path+".store", "only for proxy and gateway actions")
+	}
+}
+
+func (s *UpstreamStore) validate(es *FieldErrors, path string) {
+	if s == nil {
+		return
+	}
+	if s.Path == "" {
+		es.add(path+".path", "is required")
+	}
+	if s.Access != "" {
+		if v, err := strconv.ParseUint(s.Access, 8, 32); err != nil || v > 0o777 {
+			es.add(path+".access", "must be octal permission bits such as 0644")
+		}
 	}
 }
 

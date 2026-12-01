@@ -968,6 +968,10 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	pa.NextUpstreamTimeoutMs = millis(p.NextUpstreamTimeout)
 	pa.SocketKeepalive = p.SocketKeepalive
 	pa.Socket = socketBuffers(p.Socket)
+	if s := p.Store; s != nil {
+		access, _ := strconv.ParseUint(s.Access, 8, 32)
+		pa.Store = &snapshotv1.UpstreamStore{Path: s.Path, Access: uint32(access)}
+	}
 	if b := p.Buffering; b != nil {
 		pa.NoBuffering = b.Response != nil && !*b.Response
 		pa.NoRequestBuffering = b.Request != nil && !*b.Request

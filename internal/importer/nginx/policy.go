@@ -273,7 +273,8 @@ func (c *converter) cacheDirective(d *Directive, u *upstreamSettings, rest strin
 			c.note(d, Unsupported, "zone "+firstArg(a)+" not defined, or named by a variable")
 			return
 		default:
-			u.cacheZone = firstArg(a)
+			// As in nginx, a level's cache turns off the inherited store.
+			u.cacheZone, u.storeOn, u.storePath = firstArg(a), false, ""
 		}
 	case "cache_key":
 		k.Key = firstArg(a)

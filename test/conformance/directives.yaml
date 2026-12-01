@@ -774,11 +774,13 @@ directives:
   - name: fastcgi_store
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.store
   - name: fastcgi_store_access
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.store.access
   - name: fastcgi_buffering
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -1538,11 +1540,13 @@ directives:
   - name: proxy_store
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.store
   - name: proxy_store_access
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.store.access
   - name: proxy_buffering
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1955,11 +1959,13 @@ directives:
   - name: scgi_store
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.store
   - name: scgi_store_access
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.store.access
   - name: scgi_buffering
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2624,11 +2630,13 @@ directives:
   - name: uwsgi_store
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.store
   - name: uwsgi_store_access
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.store.access
   - name: uwsgi_buffering
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]

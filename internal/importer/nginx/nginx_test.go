@@ -1704,3 +1704,98 @@ stream {
 		}
 	}
 }
+
+func TestUpstreamStore(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 127.0.0.1:9000; }
+    proxy_cache_path /var/cache/x keys_zone=z:1m;
+    proxy_store_access user:rw group:r all:r;
+    server {
+        listen 80;
+        root /srv/www/;
+        proxy_store on;
+        location /on/ { proxy_pass http://app; }
+        location /path/ { proxy_store /data$uri; proxy_pass http://app; }
+        location /off/ { proxy_store off; proxy_pass http://app; }
+        location /cached/ { proxy_cache z; proxy_pass http://app; }
+        location /alias/ { alias /srv/a/; proxy_pass http://app; }
+        location /cgi/ { fastcgi_store on; fastcgi_store_access user:rw; fastcgi_pass app; }
+        location /mc/ { memcached_pass app; }
+        location /bad/ { proxy_store_access user:x; proxy_pass http://app; }
+        location /uri/ { proxy_pass http://app/x/; }
+        location /c2/ { proxy_cache z; location /c2/s/ { proxy_store on; proxy_pass http://app; } }
+    }
+}`})
+	class := map[string]Class{}
+	notes := map[string]string{}
+	for _, e := range rep.Entries {
+		k := fmt.Sprintf("%s:%d", e.Directive, e.Line)
+		class[k], notes[k] = e.Class, notes[k]+e.Note
+	}
+	for d, want := range map[string]Class{
+		"proxy_store_access:5":    Converted,
+		"proxy_store:11":          Converted,
+		"proxy_store:12":          Converted,
+		"fastcgi_store:15":        Converted,
+		"fastcgi_store_access:15": Converted,
+		"proxy_store_access:17":   Unsupported,
+	} {
+		if class[d] != want {
+			t.Errorf("%s: %s, want %s", d, class[d], want)
+		}
+	}
+	act := map[string]*model.Action{}
+	for _, r := range cfg.Routes {
+		act[r.Spec.Match.Path.Value] = &r.Spec.Action
+	}
+	for path, want := range map[string]*model.UpstreamStore{
+		"/on/":     {Path: "/srv/www$uri", Access: "0644"},
+		"/path/":   {Path: "/data$uri", Access: "0644"},
+		"/off/":    nil,
+		"/cached/": nil,
+		"/alias/":  nil,
+		"/bad/":    {Path: "/srv/www$uri", Access: "0644"},
+	} {
+		got := act[path].Proxy.Store
+		if (got == nil) != (want == nil) || got != nil && *got != *want {
+			t.Errorf("%s store = %+v, want %+v", path, got, want)
+		}
+	}
+	if g := act["/cgi/"].Gateway.Store; g == nil || *g != (model.UpstreamStore{Path: "/srv/www$uri", Access: "0600"}) {
+		t.Errorf("cgi store = %+v", g)
+	}
+	// A level's store turns off the inherited cache.
+	for _, r := range cfg.Routes {
+		if r.Spec.Match.Path.Value == "/c2/s/" && (len(r.Spec.Policies) > 0 || r.Spec.Action.Proxy.Store == nil) {
+			t.Errorf("/c2/s/ policies %v, store %+v", r.Spec.Policies, r.Spec.Action.Proxy.Store)
+		}
+	}
+	if m := act["/mc/"].Memcached.Store; m != nil {
+		t.Errorf("memcached store = %+v", m)
+	}
+	// on with alias cannot be a template: reported where it is set.
+	found := false
+	for _, e := range rep.Entries {
+		if e.Directive == "proxy_store" && e.Class == Unsupported && strings.Contains(e.Note, "alias") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("proxy_store on with alias not reported")
+	}
+	if !strings.Contains(notes["proxy_pass:18"], "store path") {
+		t.Errorf("proxy_pass:18 note = %q", notes["proxy_pass:18"])
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		if r.GetPath().GetValue() == "/on/" {
+			if s := r.GetAction().GetProxy().GetStore(); s.GetPath() != "/srv/www$uri" || s.GetAccess() != 0o644 {
+				t.Errorf("compiled /on/ store = %v", s)
+			}
+		}
+	}
+}

@@ -1137,7 +1137,25 @@ func (c *converter) proxyBase(up string, sc scope, m upstreamModule) model.Proxy
 	if b := u.buffering; b != (model.ProxyBuffering{}) {
 		p.Buffering = &b
 	}
+	if u.storeOn && sc.alias != "" {
+		c.note(u.storeDir, Unsupported, "on with alias; give the path instead")
+	} else if path := storePath(u, sc); path != "" {
+		p.Store = &model.UpstreamStore{Path: path, Access: u.storeAccess}
+	}
 	return p
+}
+
+// storePath is the path template of *_store at sc. "on" maps the request
+// URI to a file under the location's root, as nginx does.
+func storePath(u upstreamSettings, sc scope) string {
+	switch {
+	case !u.storeOn:
+		return u.storePath
+	case sc.root == "":
+		return "/usr/share/nginx/html$uri"
+	default:
+		return strings.TrimSuffix(sc.root, "/") + "$uri"
+	}
 }
 
 // proxyPass converts proxy_pass. A URI part replaces the location prefix,
@@ -1173,7 +1191,11 @@ func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Act
 				uri = u
 			}
 			r.Spec.Rewrite = append(r.Spec.Rewrite, model.Rewrite{Regex: "^" + regexpQuote(m.Value) + "(.*)$", Replacement: uri + "$1", Flag: model.RewriteBreak})
-			c.note(d, ConvertedWithNote, "the URI part became a rewrite of the location prefix")
+			note := "the URI part became a rewrite of the location prefix"
+			if u := sc.up[modProxy]; u.storeOn || u.storePath != "" {
+				note += "; the store path sees the rewritten $uri"
+			}
+			c.note(d, ConvertedWithNote, note)
 		} else {
 			c.note(d, Unsupported, "a URI part in a regex location is not allowed")
 		}
