@@ -207,6 +207,9 @@ type ClientAuth struct {
 	// PEM CA certificates that sign client certificates (nginx
 	// ssl_client_certificate). Required unless mode is optional_no_ca.
 	CA string `json:"ca,omitempty"`
+	// PEM CA certificates that verify like ca but are not named in the
+	// certificate request (nginx ssl_trusted_certificate).
+	Trusted string `json:"trusted,omitempty"`
 	// Chain length at most (nginx ssl_verify_depth). Zero: 1.
 	Depth uint32 `json:"depth,omitempty"`
 	// PEM revocation lists checked for the whole chain (nginx ssl_crl).

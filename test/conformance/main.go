@@ -20,6 +20,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
+	"crypto/x509/pkix"
+	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
 	"flag"
@@ -204,6 +206,10 @@ type Req struct {
 	// not checked; the answer records the handshake error and the subject
 	// and stapled OCSP status of the certificate.
 	TLS string `yaml:"tls,omitempty"`
+	// With TLS: the client certificate sent when the server asks, as
+	// "<name>" for www/<name>.pem and www/<name>.key. The answer records
+	// the CA names the server's request listed.
+	ClientCert string `yaml:"clientCert,omitempty"`
 }
 
 func (r Req) String() string {
@@ -266,6 +272,8 @@ type Response struct {
 	// was stapled.
 	Cert   string
 	Staple bool
+	// The subjects of the CAs the server's certificate request named.
+	CANames []string
 }
 
 // CaseResult is a case's outcome.
@@ -302,14 +310,14 @@ func runCase(ctx context.Context, c config, k *Case, work string, up *echo) (Cas
 	if err != nil {
 		return CaseResult{}, err
 	}
-	nginxAnswers := sendAll(ctx, k.Requests, up)
+	nginxAnswers := sendAll(ctx, k.Requests, up, www)
 	ngx.stop()
 
 	px, err := runProxy(ctx, c.proxyBin, k, work, www, c.imported)
 	if err != nil {
 		return CaseResult{}, err
 	}
-	proxyAnswers := sendAll(ctx, k.Requests, up)
+	proxyAnswers := sendAll(ctx, k.Requests, up, www)
 	px.stop()
 
 	res := CaseResult{Case: k, Total: len(k.Requests)}
@@ -541,11 +549,11 @@ func waitListening(ctx context.Context, port int) error {
 	return fmt.Errorf("nothing listening on %s", addr)
 }
 
-func sendAll(ctx context.Context, reqs []Req, up *echo) []Response {
+func sendAll(ctx context.Context, reqs []Req, up *echo, www string) []Response {
 	out := make([]Response, len(reqs))
 	for i, r := range reqs {
 		if r.TLS != "" {
-			out[i] = sendTLS(ctx, r, up)
+			out[i] = sendTLS(ctx, r, up, www)
 			continue
 		}
 		out[i] = send(ctx, newClient(r.Preface), r, up)
@@ -583,14 +591,32 @@ func newClient(preface string) *http.Client {
 // sendTLS sends r over TLS, recording the handshake: its error (only the
 // TLS alert, which is what servers have in common) or the certificate and
 // staple.
-func sendTLS(ctx context.Context, r Req, up *echo) Response {
+func sendTLS(ctx context.Context, r Req, up *echo, www string) Response {
 	var state tls.ConnectionState
+	var caNames []string
 	cfg := &tls.Config{
 		InsecureSkipVerify: true,
 		VerifyConnection: func(cs tls.ConnectionState) error {
 			state = cs
 			return nil
 		},
+	}
+	if r.ClientCert != "" {
+		pair, err := tls.LoadX509KeyPair(filepath.Join(www, r.ClientCert+".pem"), filepath.Join(www, r.ClientCert+".key"))
+		if err != nil {
+			return Response{Err: err.Error()}
+		}
+		cfg.GetClientCertificate = func(cri *tls.CertificateRequestInfo) (*tls.Certificate, error) {
+			for _, der := range cri.AcceptableCAs {
+				var name pkix.RDNSequence
+				if _, err := asn1.Unmarshal(der, &name); err == nil {
+					var n pkix.Name
+					n.FillFromRDNSequence(&name)
+					caNames = append(caNames, n.String())
+				}
+			}
+			return &pair, nil
+		}
 	}
 	if r.TLS != "-" {
 		cfg.ServerName = r.TLS
@@ -611,6 +637,7 @@ func sendTLS(ctx context.Context, r Req, up *echo) Response {
 		out.Cert = state.PeerCertificates[0].Subject.String()
 	}
 	out.Staple = len(state.OCSPResponse) > 0
+	out.CANames = caNames
 	return out
 }
 
@@ -745,6 +772,9 @@ func compare(n, p Response, ignore []string) []string {
 	}
 	if n.Staple != p.Staple {
 		d = append(d, fmt.Sprintf("stapled: nginx %t, proxelo %t", n.Staple, p.Staple))
+	}
+	if !slices.Equal(n.CANames, p.CANames) {
+		d = append(d, fmt.Sprintf("requested CAs: nginx %q, proxelo %q", n.CANames, p.CANames))
 	}
 	skip := map[string]bool{}
 	for _, h := range ignore {

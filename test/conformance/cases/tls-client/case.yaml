@@ -1,0 +1,6 @@
+directives: [ssl_trusted_certificate, ssl_client_certificate, ssl_verify_client]
+# ssl_trusted_certificate verifies a client certificate without being named
+# in the certificate request; ssl_client_certificate's CA is named.
+requests:
+  - {target: /, tls: example.com, clientCert: client, headers: {Host: example.com}}
+  - {target: /, tls: example.com, headers: {Host: example.com}}

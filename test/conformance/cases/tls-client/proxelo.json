@@ -1,0 +1,53 @@
+{
+ "listeners": [
+  {
+   "id": "lst_main",
+   "name": "main",
+   "spec": {
+    "address": "127.0.0.1:18480",
+    "defaultSite": "site_example",
+    "tls": {
+     "clientAuth": {
+      "mode": "optional",
+      "ca": "-----BEGIN CERTIFICATE-----\nMIIC9jCCAd6gAwIBAgIUVaSSdjyOxIcxcEd4Jb3XcbOH3TQwDQYJKoZIhvcNAQEL\nBQAwGjEYMBYGA1UEAwwPTmFtZWQgQ2xpZW50IENBMCAXDTI2MTIwMTE0MDQwOVoY\nDzIxMjYxMTA3MTQwNDA5WjAaMRgwFgYDVQQDDA9OYW1lZCBDbGllbnQgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCc5vkUbn9jIEhEwCwfv1c7ezSG\nxovKGh8p+y7q044DP+x9LTVrCetqTykHB5VcGnXcOZOozA5uMueBoBRcLFJNKHQe\nMKudU/ikuzugU7U72kM96qeaGEOcufsBk10+DgOOegoB6IX+Cf9MPr+HrbipnfYl\nCdWxElNxOJ9edBhjMfjOWHdkspFw/qCf6J6pGCe9Fu0niH/5Hv3DjrGo/s+Xc3Wm\nf5Ox326bWVHMgYYRkarO9JRQdcjigqdkecK4eHa2Oa7Ov2nVrz1x9egnQY/UTcg/\nGmVif6RcJDqWccLOpFUDcdAGVoXY7KuDlRhIRYGQjwcnMOmflydNSWDvO3bZAgMB\nAAGjMjAwMB0GA1UdDgQWBBS2AkVHEIyn7xwc7cz4CPVecc5M7DAPBgNVHRMBAf8E\nBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQAuKnrLOt0z6Na7MuKyLFo9rV22UatT\n60x/HP22FqxTFY/teEqyKMT/Zqkx9CPcYE5N6yG48W489qcv58xYtekSwTyexAMg\n62ylbyUzDjXF6X92SdG9Fy4v/vxZ825cULWejbVscLciXdX6xZO2KOzVbxCqY7bs\nMhRtwS2Q9XO/ajGD9JMET5EpHKQ6c+zaZuj7oCtyMJxL1TsM92NN/Q27Z/H4cqDg\nAb8uR9ybV0NUIDJTB7q8xblN+iteUYGLoz6OcA1myEm5quJ2AcIz94OQ1CpdMcB0\nUxLp+e4N9Rpn+A/N3KD4uw0etTbTll9dTMlphHPfokrV3D9pJkxxZCUo\n-----END CERTIFICATE-----\n",
+      "trusted": "-----BEGIN CERTIFICATE-----\nMIIC+jCCAeKgAwIBAgIUJJ4mGQTjjMRlFebcyahFWSgKR0AwDQYJKoZIhvcNAQEL\nBQAwHDEaMBgGA1UEAwwRVHJ1c3RlZCBDbGllbnQgQ0EwIBcNMjYxMjAxMTQwNDA5\nWhgPMjEyNjExMDcxNDA0MDlaMBwxGjAYBgNVBAMMEVRydXN0ZWQgQ2xpZW50IENB\nMIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAy5lQCFL+pnDLde4rNaJV\nJN+d0q1sJugdE28ABrhlwBTFaJCINdzLTdQaI0nh0ZWt7O31J5vf6RYYMJ1F9ZKy\nCQVDeooB0z0JGkZj2b6ChDattPBtwsRvmHIIVRovTA4XM2HKOJsKhTHF48hRR5oQ\n9Kx5p7nbxiZxGjcfVJxjhuDS3xukdAyerqLamZKT+3XaqPsGCMz7ugf0fdfqB8yV\nH9cKkPZyhur1aFjfD5GSJhTRhUSJBIfuSDQFTlBd9OZRY2sCLxF7CyBJoJ/GbD8a\nn4LxWar8+zVPGIpkKYgJcmU4zDPsqrtd0/0Ff8EkXxXRkN2Nt6Zr0R+AhgwMlPX8\n4QIDAQABozIwMDAdBgNVHQ4EFgQUNQEhW+K6p1+G0Ueg89kbjt7u7S0wDwYDVR0T\nAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAKNjULTxNz/D2ZdWQLHfzRaYL\n+FWiuQr2BHQwG+TIuWHMA6Yyz4ShgwAhReEv2d8chHSdt0P633H3aLH/DW03t0v1\n3Ue5/opOC1FnDeGwnTMVr9TDG8kYzs1pdYOvvrjg5c1isz/tMIPHE7aF7L5Qu23n\nAsjY63Ywj8rfmyb5RSi5Iul8PxAxMNGh5tc3xCPOvaZwb853fr8K2fPco6Ktii5A\nva0DmDAHJgxrn4+vYkPsg0oQ68wuwHM4mxpUb+zTo9pGb9rlaZ2OupZkAbvu2U9g\ndwPZ4AWqEFCYpDcm498Jg5/TdpgUoZeZRWcUNqFg/mBHhLd7o/CD8Clkgf1mpQ==\n-----END CERTIFICATE-----\n"
+     }
+    }
+   }
+  }
+ ],
+ "certificates": [
+  {
+   "id": "cert_example",
+   "name": "example",
+   "spec": {
+    "chainPem": "-----BEGIN CERTIFICATE-----\nMIIBRzCB7qADAgECAhQ5/VVRoVJf6Tq8dsuntAVuHZRodTAKBggqhkjOPQQDAjAU\nMRIwEAYDVQQDDAlzdGFwbGUtY2EwIBcNMjYxMTMwMDQwNTI1WhgPMjEyNjExMDYw\nNDA1MjVaMBYxFDASBgNVBAMMC2V4YW1wbGUuY29tMFkwEwYHKoZIzj0CAQYIKoZI\nzj0DAQcDQgAEXau1oNH7GSUb19E5obO9cmHRWivrp4lyQYiCPkbkeuk+ggcsNhHh\nR8tZWYAT1kWHvZ+nfxc2hzQ6QGv1gs/yzaMaMBgwFgYDVR0RBA8wDYILZXhhbXBs\nZS5jb20wCgYIKoZIzj0EAwIDSAAwRQIgN4WqIuMaucxqSJan+dHUr+/HkmFAOzKg\nR8N91KWTXisCIQDx3FWgZaV2EYth4yJqkIbI+yX0HeNZ/K4haJbf60imzg==\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBXzCCAQSgAwIBAgIUQw0rZYbtOAHFC/Pn3eaEo6+gNg4wCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJc3RhcGxlLWNhMCAXDTI2MTEzMDA0MDUyNVoYDzIxMjYxMTA2\nMDQwNTI1WjAUMRIwEAYDVQQDDAlzdGFwbGUtY2EwWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAASomP152EOkJ7dB/PRE1HB9uD6XdFdv+PJCGBnJNzFghqbUU/NXL1sf\nJL3Hxm/bLH3mVieO63LWADZ6JfY4umQBozIwMDAdBgNVHQ4EFgQUD0RUgjPXA7h9\nAhuitJYxs3fDaS4wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEA\n2LbDUihYnrYbKpRvVGnH/Vmll2HZWpMQ45nxBlEaW/oCIQDnksQIMGIp8ndc8Dmv\nrkUStQXtbKXBl32uSdTDt1CBrQ==\n-----END CERTIFICATE-----\n",
+    "keyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgB9Ez2PZyGUgqbGlP\nQbZRRRXidqE4MNnLkU/cXzqPLOmhRANCAARdq7Wg0fsZJRvX0Tmhs71yYdFaK+un\niXJBiII+RuR66T6CByw2EeFHy1lZgBPWRYe9n6d/FzaHNDpAa/WCz/LN\n-----END PRIVATE KEY-----\n"
+   }
+  }
+ ],
+ "sites": [
+  {
+   "id": "site_example",
+   "name": "example",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "certificates": [
+     "cert_example"
+    ],
+    "return": {
+     "status": 200,
+     "text": "verify=$ssl_client_verify dn=$ssl_client_s_dn\n"
+    }
+   }
+  }
+ ]
+}

@@ -574,11 +574,16 @@
             "optional",
             "optional_no_ca"
           ]
+        },
+        "trusted": {
+          "type": "string",
+          "description": "PEM CA certificates that verify like ca but are not named in the certificate request (nginx ssl_trusted_certificate)."
         }
       },
       "x-order": [
         "mode",
         "ca",
+        "trusted",
         "depth",
         "crl"
       ],

@@ -117,8 +117,8 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 		if a := t.ClientAuth; a != nil {
 			switch a.Mode {
 			case ClientAuthRequire, ClientAuthOptional:
-				if a.CA == "" {
-					es.add("spec.tls.clientAuth.ca", "required unless mode is optional_no_ca")
+				if a.CA == "" && a.Trusted == "" {
+					es.add("spec.tls.clientAuth.ca", "or trusted is required unless mode is optional_no_ca")
 				}
 			case ClientAuthOptionalNoCA:
 			default:
@@ -126,6 +126,9 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 			}
 			if a.CA != "" {
 				checkPEM(es, "spec.tls.clientAuth.ca", a.CA, "CERTIFICATE")
+			}
+			if a.Trusted != "" {
+				checkPEM(es, "spec.tls.clientAuth.trusted", a.Trusted, "CERTIFICATE")
 			}
 			if a.CRL != "" {
 				checkPEM(es, "spec.tls.clientAuth.crl", a.CRL, "X509 CRL")

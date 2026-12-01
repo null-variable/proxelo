@@ -1081,6 +1081,7 @@ http {
         ssl_verify_client optional;
         ssl_client_certificate /etc/nginx/ca.pem;
         ssl_crl /etc/nginx/ca.crl;
+        ssl_trusted_certificate /etc/nginx/c.pem;
         ssl_stapling on;
         ssl_stapling_file /etc/nginx/ocsp.der;
         return 200 ok;
@@ -1097,8 +1098,12 @@ http {
 	if l.SessionTimeout != "10m" || len(l.SessionTicketKeys) != 1 || l.SessionTicketKeys[0] != base64.StdEncoding.EncodeToString([]byte(key)) {
 		t.Errorf("tls = %+v", l)
 	}
-	if l.ClientAuth == nil || !strings.Contains(l.ClientAuth.CRL, "X509 CRL") {
+	if l.ClientAuth == nil || !strings.Contains(l.ClientAuth.CRL, "X509 CRL") ||
+		l.ClientAuth.CA != testdata(t, "ca.pem") || l.ClientAuth.Trusted != testdata(t, "cert.pem") {
 		t.Errorf("clientAuth = %+v", l.ClientAuth)
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
 	}
 	var reject, other *model.Site
 	for _, s := range cfg.Sites {
@@ -1121,6 +1126,7 @@ http {
 	for d, want := range map[string]Class{
 		"ssl_reject_handshake": Converted, "ssl_session_timeout": Converted, "ssl_session_ticket_key": Converted,
 		"ssl_crl": Converted, "ssl_stapling_file": Converted, "ssl_stapling": ConvertedWithNote,
+		"ssl_trusted_certificate": Converted,
 	} {
 		if class[d] != want {
 			t.Errorf("%s = %s, want %s", d, class[d], want)

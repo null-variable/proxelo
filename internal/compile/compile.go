@@ -376,7 +376,7 @@ func listenerTLS(t *model.ListenerTLS) *snapshotv1.ListenerTls {
 		out.SessionTicketKeys = append(out.SessionTicketKeys, b)
 	}
 	if a := t.ClientAuth; a != nil {
-		out.ClientAuth = &snapshotv1.ClientAuth{Mode: clientAuthModes[a.Mode], Ca: a.CA, Depth: a.Depth, Crl: a.CRL}
+		out.ClientAuth = &snapshotv1.ClientAuth{Mode: clientAuthModes[a.Mode], Ca: a.CA, Trusted: a.Trusted, Depth: a.Depth, Crl: a.CRL}
 	}
 	return out
 }

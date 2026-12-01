@@ -494,7 +494,11 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 		if t.ClientAuth == nil {
 			t.ClientAuth = &model.ClientAuth{Mode: model.ClientAuthRequire}
 		}
-		t.ClientAuth.CA = pem
+		if e.Name == "ssl_trusted_certificate" {
+			t.ClientAuth.Trusted = pem
+		} else {
+			t.ClientAuth.CA = pem
+		}
 		c.note(e, Converted, "")
 	case "ssl_verify_depth":
 		if t.ClientAuth == nil {

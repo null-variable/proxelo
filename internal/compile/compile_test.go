@@ -1580,7 +1580,7 @@ func TestCompileTLSSessionsAndRevocation(t *testing.T) {
 	cfg.Listeners[0].Spec.TLS = &model.ListenerTLS{
 		DefaultCertificate: "cert_a", SessionTimeout: "10m",
 		SessionTicketKeys: []string{base64.StdEncoding.EncodeToString(key)},
-		ClientAuth:        &model.ClientAuth{Mode: model.ClientAuthOptional, CA: read("ca.pem"), CRL: read("ca.crl")},
+		ClientAuth:        &model.ClientAuth{Mode: model.ClientAuthOptional, CA: read("ca.pem"), Trusted: read("cert.pem"), CRL: read("ca.crl")},
 	}
 	cfg.Sites[0].Spec.Certificates = []string{"cert_a"}
 	cfg.Sites[0].Spec.RejectHandshake = true
@@ -1598,8 +1598,8 @@ func TestCompileTLSSessionsAndRevocation(t *testing.T) {
 	if lt.GetSessionTimeoutS() != 600 || len(lt.GetSessionTicketKeys()) != 1 || !bytes.Equal(lt.GetSessionTicketKeys()[0], key) {
 		t.Errorf("listener tls = %v", lt)
 	}
-	if lt.GetClientAuth().GetCrl() == "" {
-		t.Error("client crl missing")
+	if a := lt.GetClientAuth(); a.GetCrl() == "" || a.GetTrusted() != read("cert.pem") || a.GetCa() != read("ca.pem") {
+		t.Errorf("client auth = %v", a)
 	}
 	if c := snap.GetCertificates()[0]; string(c.GetOcspResponse()) != read("ocsp.der") {
 		t.Error("ocsp response missing")
@@ -1623,11 +1623,22 @@ func TestCompileTLSSessionsAndRevocation(t *testing.T) {
 	lt2.SessionTimeout = "1500ms"
 	ca := *lt2.ClientAuth
 	ca.CRL = read("ca.pem")
+	ca.Trusted = read("ca.crl")
 	lt2.ClientAuth = &ca
 	l.Spec.TLS = &lt2
 	bad(&l, "spec.tls.sessionTicketKeys[0]")
 	bad(&l, "spec.tls.sessionTimeout")
 	bad(&l, "spec.tls.clientAuth.crl")
+	bad(&l, "spec.tls.clientAuth.trusted")
+	// trusted alone is enough to verify; neither is not.
+	only := *lt2.ClientAuth
+	only.CA, only.CRL, only.Trusted = "", "", read("ca.pem")
+	lt2.ClientAuth = &only
+	if es := model.Validate(&l); slices.ContainsFunc(es, func(e model.FieldError) bool { return strings.HasPrefix(e.Path, "spec.tls.clientAuth") }) {
+		t.Errorf("trusted only: %v", es)
+	}
+	only.Trusted = ""
+	bad(&l, "spec.tls.clientAuth.ca")
 	u := *cfg.Upstreams[0]
 	u.Spec.TLS = &model.UpstreamTLS{CRL: read("ca.crl")}
 	bad(&u, "spec.tls.crl")

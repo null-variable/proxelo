@@ -2321,9 +2321,8 @@ directives:
   - name: ssl_trusted_certificate
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: partial
-    field: Listener.spec.tls.clientAuth.ca
-    note: its CAs are also sent in the certificate request
+    status: implemented
+    field: Listener.spec.tls.clientAuth.trusted
   - name: ssl_prefer_server_ciphers
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -3704,7 +3703,8 @@ directives:
   - name: ssl_trusted_certificate
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.clientAuth.trusted
   - name: ssl_prefer_server_ciphers
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
