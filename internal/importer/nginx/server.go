@@ -785,7 +785,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	var tryFiles []string
 	var proxyPass, fastcgiPass, uwsgiPass, scgiPass, grpcPass, memcachedPass *Directive
 	var memcachedKey string
-	stubStatus := false
+	stubStatus, emptyGif := false, false
 	// if blocks converted so far, to name their routes.
 	ifs := 0
 	for _, e := range d.Block {
@@ -807,6 +807,9 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			memcachedPass = e
 		case "stub_status":
 			stubStatus = true
+			c.note(e, Converted, "")
+		case "empty_gif":
+			emptyGif = true
 			c.note(e, Converted, "")
 		case "try_files":
 			tryFiles = a
@@ -871,6 +874,8 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	switch {
 	case stubStatus:
 		action = &model.Action{Type: model.ActionStubStatus}
+	case emptyGif:
+		action = &model.Action{Type: model.ActionEmptyGif}
 	case proxyPass != nil:
 		action = c.proxyPass(proxyPass, sc, r)
 	case fastcgiPass != nil:
@@ -887,7 +892,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	case memcachedPass != nil:
 		if up, ok := c.passUpstream(memcachedPass, ""); ok {
 			p := c.proxyBase(up, sc, modMemcached)
-			action = &model.Action{Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: p, Key: memcachedKey}}
+			action = &model.Action{Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: p, Key: memcachedKey, GzipFlag: sc.up[modMemcached].gzipFlag}}
 		}
 	}
 	if action == nil {

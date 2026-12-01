@@ -215,7 +215,10 @@ type scope struct {
 	// Core HTTP settings set at this level, and how request heads are read
 	// (server level and above).
 	http model.HTTPSettings
-	head model.RequestHead
+	// secure_link, secure_link_md5 and secure_link_secret as inherited;
+	// http.SecureLink is set where one of them appears.
+	secureLink model.SecureLink
+	head       model.RequestHead
 	// http2_max_concurrent_streams (server level and above).
 	h2Streams uint32
 	// The server's server_name arguments, for valid_referers server_names.
@@ -314,6 +317,8 @@ type upstreamSettings struct {
 	cache     model.CachePolicy
 	// fastcgi_catch_stderr.
 	catchStderr []string
+	// memcached_gzip_flag.
+	gzipFlag uint32
 }
 
 type header struct {
@@ -977,6 +982,11 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.head.BufferSize = strings.ToLower(arg(0))
 	case "valid_referers":
 		s.http.ValidReferers = c.validReferers(d, s)
+		return true
+	case "msie_refresh":
+		s.http.MSIERefresh = onOff(arg(0))
+	case "secure_link", "secure_link_md5", "secure_link_secret":
+		c.secureLink(d, s)
 		return true
 	case "http2_max_concurrent_streams":
 		s.h2Streams = atou(arg(0))
@@ -1764,6 +1774,11 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		u.nextTimeout = zeroOff(duration(arg(0)))
 	case "socket_keepalive":
 		u.socketKeep = arg(0) == "on"
+	case "gzip_flag":
+		if m != modMemcached {
+			return false, true
+		}
+		u.gzipFlag = atou(arg(0))
 	case "pass_trailers":
 		if m != modProxy {
 			return false, true
@@ -1859,6 +1874,25 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 // validReferers converts nginx valid_referers. server_names stands for the
 // server's names: plain and wildcard ones as hosts, regex ones (~) as host
 // patterns. Several valid_referers in one block add up, as in nginx.
+// secureLink reads secure_link, secure_link_md5 and secure_link_secret. As in
+// nginx, a level's secret replaces the inherited link and md5, and a level's
+// link or md5 drops the inherited secret and keeps the other of the pair.
+func (c *converter) secureLink(d *Directive, s *scope) {
+	l := s.secureLink
+	arg := firstArg(d.Args)
+	switch d.Name {
+	case "secure_link_secret":
+		l = model.SecureLink{Secret: arg}
+	case "secure_link":
+		l.Secret, l.Link = "", arg
+	case "secure_link_md5":
+		l.Secret, l.MD5 = "", arg
+	}
+	s.secureLink = l
+	s.http.SecureLink = &l
+	c.note(d, Converted, "")
+}
+
 func (c *converter) validReferers(d *Directive, s *scope) *model.Referers {
 	// Several in one block add up; the first replaces an inherited list.
 	r := &model.Referers{}

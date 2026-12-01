@@ -1,0 +1,29 @@
+directives: [empty_gif, secure_link, secure_link_md5, secure_link_secret, msie_refresh]
+# empty_gif with its conditional answers; secure_link with md5 and expires,
+# a bad hash, a bad expires and no expires; secure_link_secret; msie_refresh
+# for return and a directory redirect, to MSIE, Gecko and Opera.
+requests:
+  - {target: "/gif", headers: {Host: "example.com"}}
+  - {target: "/gif", headers: {Host: "example.com", If-Modified-Since: "Mon, 28 Sep 1970 06:00:00 GMT"}}
+  - {target: "/gif", headers: {Host: "example.com", If-None-Match: "*"}}
+  - {target: "/gif", headers: {Host: "example.com", If-None-Match: "\"x\""}}
+  - {target: "/gif", headers: {Host: "example.com", If-Match: "\"x\""}}
+  - {target: "/gif", headers: {Host: "example.com", If-Unmodified-Since: "Fri, 02 Jan 1970 00:00:00 GMT"}}
+  - {target: "/gif", headers: {Host: "example.com", If-Unmodified-Since: "Mon, 28 Sep 1970 06:00:00 GMT"}}
+  - {target: "/s/x?md5=afaMg1KUM6fvFHh4Mk22tg&e=4102444800", headers: {Host: "example.com"}}
+  - {target: "/s/x?md5=aWrG03Xn04g50stCby7jmQ&e=1000", headers: {Host: "example.com"}}
+  - {target: "/s/y?md5=afaMg1KUM6fvFHh4Mk22tg&e=4102444800", headers: {Host: "example.com"}}
+  - {target: "/s/x?md5=afaMg1KUM6fvFHh4Mk22tg&e=0", headers: {Host: "example.com"}}
+  - {target: "/s/x?md5=!!&e=4102444800", headers: {Host: "example.com"}}
+  - {target: "/n/x?md5=hkOml0JNMgPQXqca9TDy5g", headers: {Host: "example.com"}}
+  - {target: "/n/y?md5=hkOml0JNMgPQXqca9TDy5g", headers: {Host: "example.com"}}
+  - {target: "/p/56624081e6262d57421f6d78b19018ad/a/b.txt", headers: {Host: "example.com"}}
+  - {target: "/p/56624081e6262d57421f6d78b19018ad/a/c.txt", headers: {Host: "example.com"}}
+  - {target: "/p/56624081e6262d57421f6d78b19018ad/", headers: {Host: "example.com"}}
+  - {target: "/p/abc/a/b.txt", headers: {Host: "example.com"}}
+  - {target: "/r", headers: {Host: "example.com", User-Agent: "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)"}}
+  - {target: "/r", headers: {Host: "example.com", User-Agent: "Mozilla/5.0 Gecko/20100101"}}
+  - {target: "/r", headers: {Host: "example.com", User-Agent: "Opera/9 (MSIE 6.0)"}}
+  - {target: "/dir", headers: {Host: "example.com", User-Agent: "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)"}}
+  - {target: "/dir?q=1", headers: {Host: "example.com", User-Agent: "Mozilla/4.0 (compatible; MSIE 8.0; Windows NT 6.1)"}}
+  - {target: "/dir", headers: {Host: "example.com"}}

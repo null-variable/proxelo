@@ -81,7 +81,8 @@
             "gateway",
             "memcached",
             "grpc",
-            "stubStatus"
+            "stubStatus",
+            "emptyGif"
           ]
         }
       },
@@ -1266,6 +1267,11 @@
           "description": "Generated 4xx and 5xx pages to MSIE and Chrome are padded so the browser shows them (msie_padding). Nil: true.",
           "x-nullable": true
         },
+        "msieRefresh": {
+          "type": "boolean",
+          "description": "A 301 or 302 to MSIE is a 200 page that refreshes to the Location (msie_refresh). Nil: false.",
+          "x-nullable": true
+        },
         "portInRedirect": {
           "type": "boolean",
           "description": "Redirects the proxy makes name the port (port_in_redirect). Nil: true.",
@@ -1284,6 +1290,11 @@
         "satisfyAny": {
           "type": "boolean",
           "description": "One allowing access policy is enough: ipAccess, basicAuth, jwt, oidc or forwardAuth (nginx satisfy any). Nil: all must allow.",
+          "x-nullable": true
+        },
+        "secureLink": {
+          "$ref": "#/$defs/SecureLink",
+          "description": "How $secure_link and $secure_link_expires check a link (secure_link, secure_link_md5, secure_link_secret). Nil: both are empty.",
           "x-nullable": true
         },
         "sendTimeout": {
@@ -1330,6 +1341,7 @@
         "serverNameInRedirect",
         "absoluteRedirect",
         "msiePadding",
+        "msieRefresh",
         "etag",
         "ifModifiedSince",
         "maxRanges",
@@ -1346,7 +1358,8 @@
         "resetTimedoutConnection",
         "keepaliveMinTimeout",
         "validReferers",
-        "disableSymlinks"
+        "disableSymlinks",
+        "secureLink"
       ]
     },
     "HeaderOps": {
@@ -2024,6 +2037,11 @@
           "description": "Only for proxy actions.",
           "x-nullable": true
         },
+        "gzipFlag": {
+          "type": "integer",
+          "description": "A value whose memcached flags share a bit with this is sent with Content-Encoding: gzip (memcached_gzip_flag). 0: none.",
+          "minimum": 0
+        },
         "hideHeaders": {
           "type": "array",
           "description": "Upstream response headers not passed on, besides those hidden by default (nginx proxy_hide_header, fastcgi_hide_header and the like); also for responses from the cache. Not for memcached.",
@@ -2101,7 +2119,8 @@
         "nextUpstreamTimeout",
         "socketKeepalive",
         "passTrailers",
-        "key"
+        "key",
+        "gzipFlag"
       ],
       "required": [
         "upstream"
@@ -3038,6 +3057,29 @@
         "types",
         "lastModified",
         "valueLength"
+      ]
+    },
+    "SecureLink": {
+      "type": "object",
+      "description": "SecureLink is nginx secure_link: either Secret, or Link and MD5. Link without MD5 (or MD5 without Link) leaves $secure_link empty, as in nginx.",
+      "properties": {
+        "link": {
+          "type": "string",
+          "description": "Template of \"<base64url MD5>[,<expires>]\" (secure_link). $secure_link is \"1\" when the MD5 is that of MD5, \"0\" when expires has passed, and empty otherwise."
+        },
+        "md5": {
+          "type": "string",
+          "description": "Template whose MD5 the link must carry (secure_link_md5)."
+        },
+        "secret": {
+          "type": "string",
+          "description": "The URI is /<prefix>/<md5 hex>/<part>, the hex being MD5(part + secret); $secure_link is the part (secure_link_secret)."
+        }
+      },
+      "x-order": [
+        "link",
+        "md5",
+        "secret"
       ]
     },
     "SiteSpec": {

@@ -407,6 +407,13 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 	}
 }
 
+func secureLink(l *model.SecureLink) *snapshotv1.SecureLink {
+	if l == nil || (l.Secret == "" && (l.Link == "" || l.MD5 == "")) {
+		return nil
+	}
+	return &snapshotv1.SecureLink{Link: l.Link, Md5: l.MD5, Secret: l.Secret}
+}
+
 func disableSymlinks(d *model.DisableSymlinks) *snapshotv1.DisableSymlinks {
 	if d == nil || d.Mode == "off" {
 		return nil
@@ -443,6 +450,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		ServerNameInRedirect: on(h.ServerNameInRedirect),
 		RelativeRedirect:     off(h.AbsoluteRedirect),
 		NoMsiePadding:        off(h.MSIEPadding),
+		MsieRefresh:          on(h.MSIERefresh),
 		NoEtag:               off(h.ETag),
 		IfModifiedSince:      ifModifiedSince[h.IfModifiedSince],
 		MaxRanges:            h.MaxRanges,
@@ -459,6 +467,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		KeepaliveMinTimeoutMs:   millis(h.KeepaliveMinTimeout),
 		ValidReferers:           referers(h.ValidReferers),
 		DisableSymlinks:         disableSymlinks(h.DisableSymlinks),
+		SecureLink:              secureLink(h.SecureLink),
 	}
 	switch h.MaxBodySize {
 	case "":
@@ -873,6 +882,8 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Static{Static: sa}}
 	case a.Type == model.ActionStubStatus:
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_StubStatus{StubStatus: &snapshotv1.StubStatusAction{}}}
+	case a.Type == model.ActionEmptyGif:
+		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_EmptyGif{EmptyGif: &snapshotv1.EmptyGifAction{}}}
 	case a.Type == model.ActionReturn && a.Return != nil:
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Return{Return: &snapshotv1.ReturnAction{
 			Status: a.Return.Status, Text: a.Return.Text,
@@ -896,7 +907,7 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 			return nil
 		}
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Memcached{Memcached: &snapshotv1.MemcachedAction{
-			Proxy: pa, Key: a.Memcached.Key,
+			Proxy: pa, Key: a.Memcached.Key, GzipFlag: a.Memcached.GzipFlag,
 		}}}
 	case a.Type == model.ActionGateway && a.Gateway != nil:
 		pa := st.proxyAction(r.ID, "gateway", &a.Gateway.ProxyAction)

@@ -595,7 +595,8 @@ directives:
   - name: msie_refresh
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Site/Route.spec.http.msieRefresh
   - name: log_not_found
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -752,7 +753,8 @@ directives:
   - name: empty_gif
     module: ngx_http_empty_gif_module
     contexts: [location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.emptyGif
   - name: fastcgi_pass
     module: ngx_http_fastcgi_module
     contexts: [location, location if]
@@ -1440,7 +1442,8 @@ directives:
   - name: memcached_next_upstream_tries
     module: ngx_http_memcached_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.memcached.retry.tries
   - name: memcached_next_upstream_timeout
     module: ngx_http_memcached_module
     contexts: [http, server, location]
@@ -1449,7 +1452,8 @@ directives:
   - name: memcached_gzip_flag
     module: ngx_http_memcached_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.memcached.gzipFlag
   - name: mirror
     module: ngx_http_mirror_module
     contexts: [http, server, location]
@@ -2173,15 +2177,18 @@ directives:
   - name: secure_link
     module: ngx_http_secure_link_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Site/Route.spec.http.secureLink.link
   - name: secure_link_md5
     module: ngx_http_secure_link_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Site/Route.spec.http.secureLink.md5
   - name: secure_link_secret
     module: ngx_http_secure_link_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Site/Route.spec.http.secureLink.secret
   - name: slice
     module: ngx_http_slice_filter_module
     contexts: [http, server, location]

@@ -1178,6 +1178,11 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	if r := h.ValidReferers; r != nil {
 		r.validate(es, path+".validReferers")
 	}
+	if l := h.SecureLink; l != nil {
+		if l.Secret != "" && (l.Link != "" || l.MD5 != "") {
+			es.add(path+".secureLink.secret", "cannot be mixed with link and md5")
+		}
+	}
 	for i, b := range h.KeepaliveDisable {
 		switch b {
 		case "none", "msie6", "safari":
@@ -1528,7 +1533,7 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 			return
 		}
 		a.Gateway.validate(es, "spec.action.gateway")
-	case ActionStubStatus:
+	case ActionStubStatus, ActionEmptyGif:
 	case ActionReturn:
 		if a.Return == nil {
 			es.add("spec.action.return", "is required when type is %q", a.Type)
@@ -1536,8 +1541,8 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		}
 		a.Return.validate(es, "spec.action.return")
 	default:
-		es.add("spec.action.type", "must be one of %q, %q, %q, %q, %q, %q, %q",
-			ActionStatic, ActionProxy, ActionReturn, ActionGateway, ActionMemcached, ActionGrpc, ActionStubStatus)
+		es.add("spec.action.type", "must be one of %q, %q, %q, %q, %q, %q, %q, %q",
+			ActionStatic, ActionProxy, ActionReturn, ActionGateway, ActionMemcached, ActionGrpc, ActionStubStatus, ActionEmptyGif)
 	}
 }
 

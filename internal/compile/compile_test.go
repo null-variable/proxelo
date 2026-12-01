@@ -1222,6 +1222,7 @@ func TestValidateHTTPSettings(t *testing.T) {
 		"validReferers.hosts[1]": {ValidReferers: &model.Referers{Hosts: []string{"a.com", "A.com/img/"}}},
 		"disableSymlinks.mode":   {DisableSymlinks: &model.DisableSymlinks{Mode: "yes"}},
 		"disableSymlinks.from":   {DisableSymlinks: &model.DisableSymlinks{Mode: "off", From: "/srv"}},
+		"secureLink.secret":      {SecureLink: &model.SecureLink{Secret: "k", Link: "$arg_h"}},
 	} {
 		s := validConfig().Sites[0]
 		s.Spec.HTTP = h

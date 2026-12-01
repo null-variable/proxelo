@@ -427,6 +427,9 @@ type HTTPSettings struct {
 	// Generated 4xx and 5xx pages to MSIE and Chrome are padded so the
 	// browser shows them (msie_padding). Nil: true.
 	MSIEPadding *bool `json:"msiePadding,omitempty"`
+	// A 301 or 302 to MSIE is a 200 page that refreshes to the Location
+	// (msie_refresh). Nil: false.
+	MSIERefresh *bool `json:"msieRefresh,omitempty"`
 	// Static files have an ETag (etag). Nil: true.
 	ETag *bool `json:"etag,omitempty"`
 	// How If-Modified-Since is compared: off, exact or before
@@ -478,6 +481,23 @@ type HTTPSettings struct {
 	// Symbolic links in the paths of files served: static files, index,
 	// tryFiles and the file tests of if (disable_symlinks). Nil: followed.
 	DisableSymlinks *DisableSymlinks `json:"disableSymlinks,omitempty"`
+	// How $secure_link and $secure_link_expires check a link (secure_link,
+	// secure_link_md5, secure_link_secret). Nil: both are empty.
+	SecureLink *SecureLink `json:"secureLink,omitempty"`
+}
+
+// SecureLink is nginx secure_link: either Secret, or Link and MD5. Link
+// without MD5 (or MD5 without Link) leaves $secure_link empty, as in nginx.
+type SecureLink struct {
+	// Template of "<base64url MD5>[,<expires>]" (secure_link). $secure_link
+	// is "1" when the MD5 is that of MD5, "0" when expires has passed, and
+	// empty otherwise.
+	Link string `json:"link,omitempty"`
+	// Template whose MD5 the link must carry (secure_link_md5).
+	MD5 string `json:"md5,omitempty"`
+	// The URI is /<prefix>/<md5 hex>/<part>, the hex being MD5(part +
+	// secret); $secure_link is the part (secure_link_secret).
+	Secret string `json:"secret,omitempty"`
 }
 
 // DisableSymlinks is nginx disable_symlinks. A refused link answers 403.
@@ -541,6 +561,7 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	flag(&out.ServerNameInRedirect, h.ServerNameInRedirect)
 	flag(&out.AbsoluteRedirect, h.AbsoluteRedirect)
 	flag(&out.MSIEPadding, h.MSIEPadding)
+	flag(&out.MSIERefresh, h.MSIERefresh)
 	flag(&out.ETag, h.ETag)
 	str(&out.IfModifiedSince, h.IfModifiedSince)
 	if h.MaxRanges != nil {
@@ -564,6 +585,9 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	}
 	if h.DisableSymlinks != nil {
 		out.DisableSymlinks = h.DisableSymlinks
+	}
+	if h.SecureLink != nil {
+		out.SecureLink = h.SecureLink
 	}
 	return out
 }
@@ -653,6 +677,8 @@ const (
 	// nginx stub_status: connection and request counters of the proxy
 	// process, as text, for GET and HEAD.
 	ActionStubStatus ActionType = "stubStatus"
+	// nginx empty_gif: a 1x1 transparent GIF for GET and HEAD.
+	ActionEmptyGif ActionType = "emptyGif"
 )
 
 // Action carries the settings for Type and nothing else.
@@ -732,6 +758,9 @@ type MemcachedAction struct {
 	ProxyAction
 	// Template; empty: $uri.
 	Key string `json:"key,omitempty"`
+	// A value whose memcached flags share a bit with this is sent with
+	// Content-Encoding: gzip (memcached_gzip_flag). 0: none.
+	GzipFlag uint32 `json:"gzipFlag,omitempty"`
 }
 
 type StaticAction struct {

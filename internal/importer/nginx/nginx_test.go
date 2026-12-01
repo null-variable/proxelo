@@ -1579,3 +1579,62 @@ http {
 		}
 	}
 }
+
+func TestEmptyGifSecureLinkMsieRefresh(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream mc { server 127.0.0.1:11211; }
+    secure_link $arg_md5,$arg_e;
+    secure_link_md5 "$arg_e$uri k";
+    msie_refresh on;
+    memcached_gzip_flag 2;
+    server {
+        listen 80;
+        location /gif { empty_gif; }
+        location /md5 { secure_link_md5 "$uri x"; return 200 $secure_link; }
+        location /secret { secure_link_secret s; msie_refresh off; return 200 $secure_link; }
+        location /back { secure_link_secret s; location /back/in { secure_link $arg_h; return 200; } }
+        location /mc { memcached_next_upstream_tries 3; memcached_pass mc; }
+    }
+}`})
+	for _, e := range rep.Entries {
+		if e.Class != Converted && e.Directive != "events" {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type want struct {
+		link, md5, secret string
+		refresh           bool
+	}
+	wants := map[string]want{
+		"/gif":     {"$arg_md5,$arg_e", "$arg_e$uri k", "", true},
+		"/md5":     {"$arg_md5,$arg_e", "$uri x", "", true},
+		"/secret":  {"", "", "s", false},
+		"/back/in": {"$arg_h", "", "", true},
+	}
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		p := r.GetPath().GetValue()
+		h := r.GetHttp()
+		if w, ok := wants[p]; ok {
+			l := h.GetSecureLink()
+			if l.GetLink() != w.link || l.GetMd5() != w.md5 || l.GetSecret() != w.secret || h.GetMsieRefresh() != w.refresh {
+				t.Errorf("%s: %v refresh=%v", p, l, h.GetMsieRefresh())
+			}
+		}
+		switch p {
+		case "/gif":
+			if r.GetAction().GetEmptyGif() == nil {
+				t.Errorf("/gif action = %v", r.GetAction())
+			}
+		case "/mc":
+			m := r.GetAction().GetMemcached()
+			if m.GetGzipFlag() != 2 || m.GetProxy().GetNextUpstreamTries() != 3 {
+				t.Errorf("/mc = %v", m)
+			}
+		}
+	}
+}
