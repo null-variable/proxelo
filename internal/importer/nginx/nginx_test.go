@@ -2171,3 +2171,36 @@ http {
 		t.Fatalf("snapshot sticky = %v", s)
 	}
 }
+
+func TestUpstreamTLSSchemes(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 127.0.0.1:9001; }
+    upstream plain { server 127.0.0.1:9002; }
+    server {
+        listen 80;
+        location /g/ { grpc_pass grpcs://app; }
+        location /u/ { uwsgi_pass suwsgi://uw.internal:9003; }
+        location /p/ { uwsgi_pass uwsgi://plain; }
+    }
+}`})
+	tls := map[string]*model.UpstreamTLS{}
+	for _, u := range cfg.Upstreams {
+		tls[u.Name] = u.Spec.TLS
+	}
+	if tls["app"] == nil || tls["plain"] != nil {
+		t.Fatalf("tls = %v", tls)
+	}
+	var uw *model.Upstream
+	for _, u := range cfg.Upstreams {
+		if len(u.Spec.Targets) == 1 && u.Spec.Targets[0].Address == "uw.internal:9003" {
+			uw = u
+		}
+	}
+	if uw == nil || uw.Spec.TLS == nil || uw.Spec.TLS.ServerName != "uw.internal" {
+		t.Fatalf("suwsgi upstream = %+v", uw)
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}

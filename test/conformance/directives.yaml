@@ -1053,9 +1053,8 @@ directives:
   - name: grpc_pass
     module: ngx_http_grpc_module
     contexts: [location, location if]
-    status: partial
+    status: implemented
     field: Route.spec.action.grpc.upstream
-    note: grpc:// only; no grpcs://
   - name: grpc_bind
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -2611,9 +2610,8 @@ directives:
   - name: uwsgi_pass
     module: ngx_http_uwsgi_module
     contexts: [location, location if]
-    status: partial
+    status: implemented
     field: Route.spec.action.gateway.upstream (protocol uwsgi)
-    note: no uwsgis:// (TLS)
   - name: uwsgi_modifier1
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]

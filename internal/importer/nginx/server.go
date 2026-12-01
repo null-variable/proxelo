@@ -1071,7 +1071,7 @@ func (c *converter) passUpstream(d *Directive, schemes ...string) (string, bool)
 	tls := false
 	for _, sch := range schemes {
 		if sch != "" && strings.HasPrefix(target, sch) {
-			tls = strings.HasSuffix(sch, "s://")
+			tls = strings.HasSuffix(sch, "s://") || sch == "suwsgi://"
 			target = strings.TrimPrefix(target, sch)
 		}
 	}
@@ -1234,7 +1234,12 @@ var gatewayModules = map[model.GatewayProtocol]upstreamModule{
 }
 
 func (c *converter) gatewayPass(d *Directive, proto model.GatewayProtocol, sc scope) *model.Action {
-	up, ok := c.passUpstream(d, "")
+	// uwsgis:// is uwsgi over TLS; the other gateways have no scheme.
+	schemes := []string{""}
+	if proto == model.GatewayUwsgi {
+		schemes = []string{"uwsgi://", "suwsgi://"}
+	}
+	up, ok := c.passUpstream(d, schemes...)
 	if !ok {
 		return nil
 	}
