@@ -1231,6 +1231,11 @@ func TestValidateHTTPSettings(t *testing.T) {
 		}
 	}
 	l := validConfig().Listeners[0]
+	l.Spec.Socket = &model.SocketBuffers{Rcvbuf: "0", Sndbuf: "3g"}
+	if es := model.Validate(l); es == nil || !strings.Contains(es.Error(), "spec.socket.rcvbuf") || !strings.Contains(es.Error(), "spec.socket.sndbuf") {
+		t.Errorf("socket: %v", es)
+	}
+	l = validConfig().Listeners[0]
 	l.Spec.HTTP2MaxStreams = 10
 	if es := model.Validate(l); es == nil || !strings.Contains(es.Error(), "http2MaxStreams") {
 		t.Errorf("http2MaxStreams without http2: %v", es)

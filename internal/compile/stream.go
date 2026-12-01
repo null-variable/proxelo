@@ -31,6 +31,8 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 			ConnectTimeoutMs: millis(sp.ConnectTimeout), TimeoutMs: millis(sp.Timeout),
 			NoNextUpstream: sp.NoNextUpstream, Tries: sp.Tries,
 			NextUpstreamTimeoutMs: millis(sp.NextUpstreamTimeout), SocketKeepalive: sp.SocketKeepalive,
+			UpstreamSocket:      socketBuffers(sp.Socket),
+			Socket:              socketBuffers(sp.ListenSocket),
 			AcceptProxyProtocol: sp.AcceptProxyProtocol, ProxyProtocolTimeoutMs: millis(sp.ProxyProtocolTimeout),
 			RealIpFrom: sp.RealIPFrom, SoKeepalive: soKeepalive(sp.SoKeepalive), DualStack: sp.DualStack,
 		}

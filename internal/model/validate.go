@@ -107,6 +107,7 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 	if err := checkHostPort(s.Address); err != "" {
 		es.add("spec.address", "%s", err)
 	}
+	s.Socket.validate(es, "spec.socket")
 	if t := s.TLS; t != nil {
 		checkTLSVersions(es, "spec.tls", t.MinVersion, t.MaxVersion)
 		if t.DHParams != "" {
@@ -158,6 +159,8 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 }
 
 func (s *StreamSpec) validate(es *FieldErrors) {
+	s.Socket.validate(es, "spec.socket")
+	s.ListenSocket.validate(es, "spec.listenSocket")
 	if err := checkHostPort(s.Address); err != "" {
 		es.add("spec.address", "%s", err)
 	}
@@ -1035,6 +1038,20 @@ func ParseRate(s string) (uint64, error) {
 	return 0, fmt.Errorf("must be a rate such as \"10r/s\" or \"30r/m\"")
 }
 
+func (b *SocketBuffers) validate(es *FieldErrors, path string) {
+	if b == nil {
+		return
+	}
+	for name, v := range map[string]string{"rcvbuf": b.Rcvbuf, "sndbuf": b.Sndbuf} {
+		if v == "" {
+			continue
+		}
+		if n, err := ParseSize(v); err != nil || n == 0 || n > math.MaxInt32 {
+			es.add(path+"."+name, "must be a size from 1 to 2g")
+		}
+	}
+}
+
 // ParseSize parses an nginx size: bytes, or with a k or m suffix.
 func ParseSize(s string) (uint64, error) {
 	mult := uint64(1)
@@ -1550,6 +1567,7 @@ func (p *ProxyAction) validate(es *FieldErrors, path string) {
 	if p.Upstream == "" {
 		es.add(path+".upstream", "is required")
 	}
+	p.Socket.validate(es, path+".socket")
 	t := p.Timeouts
 	checkDuration(es, path+".timeouts.connect", t.Connect)
 	checkDuration(es, path+".timeouts.send", t.Send)

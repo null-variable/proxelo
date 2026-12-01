@@ -131,7 +131,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 
 	for _, l := range listeners.items {
 		base := fmt.Sprintf("listeners[%s].spec", l.ID)
-		out := &snapshotv1.Listener{Id: l.ID, Address: l.Spec.Address, ReusePort: l.Spec.ReusePort, Backlog: l.Spec.Backlog, Http2: l.Spec.HTTP2, Http2MaxConcurrentStreams: l.Spec.HTTP2MaxStreams, Http3: l.Spec.HTTP3,
+		out := &snapshotv1.Listener{Id: l.ID, Address: l.Spec.Address, ReusePort: l.Spec.ReusePort, Backlog: l.Spec.Backlog, Socket: socketBuffers(l.Spec.Socket), Http2: l.Spec.HTTP2, Http2MaxConcurrentStreams: l.Spec.HTTP2MaxStreams, Http3: l.Spec.HTTP3,
 			ProxyProtocol: l.Spec.ProxyProtocol, SoKeepalive: soKeepalive(l.Spec.SoKeepalive), DualStack: l.Spec.DualStack}
 		out.Head = requestHead(l.Spec.RequestHead)
 		if id := l.Spec.DefaultSite; id != "" {
@@ -513,6 +513,13 @@ var keepaliveDisable = map[string]snapshotv1.KeepaliveDisable{
 	"none":   snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_NONE,
 	"msie6":  snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_MSIE6,
 	"safari": snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_SAFARI,
+}
+
+func socketBuffers(b *model.SocketBuffers) *snapshotv1.SocketBuffers {
+	if b == nil || (b.Rcvbuf == "" && b.Sndbuf == "") {
+		return nil
+	}
+	return &snapshotv1.SocketBuffers{Rcvbuf: uint32(size(b.Rcvbuf)), Sndbuf: uint32(size(b.Sndbuf))}
 }
 
 // size is a model size; validated already.
@@ -960,6 +967,7 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	pa.Bind = p.Bind
 	pa.NextUpstreamTimeoutMs = millis(p.NextUpstreamTimeout)
 	pa.SocketKeepalive = p.SocketKeepalive
+	pa.Socket = socketBuffers(p.Socket)
 	if b := p.Buffering; b != nil {
 		pa.NoBuffering = b.Response != nil && !*b.Response
 		pa.NoRequestBuffering = b.Request != nil && !*b.Request

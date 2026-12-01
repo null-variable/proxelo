@@ -303,7 +303,9 @@ type upstreamSettings struct {
 	nextTries    uint32
 	nextTimeout  string
 	socketKeep   bool
-	intercept    bool
+	// *_socket_rcvbuf and *_socket_sndbuf; nil without either.
+	socket    *model.SocketBuffers
+	intercept bool
 	// proxy_pass_trailers.
 	passTrailers bool
 	passHeaders  []string
@@ -1038,6 +1040,9 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		"http2_body_preread_size", "http2_streams_index_size", "http2_max_field_size", "http2_max_header_size":
 		c.note(d, Replaced, "the proxy uses fixed buffers, timeouts and HTTP/1.1 upstream connections")
 		return true
+	case "send_lowat":
+		c.note(d, Replaced, lowatNote)
+		return true
 	case "resolver", "resolver_timeout":
 		// In server and location nginx uses it only for proxy_pass with
 		// variables, which is not converted.
@@ -1748,6 +1753,26 @@ func (c *converter) limitNote(d *Directive, s *scope, family string) {
 // upstreamDirective reads the settings an upstream module keeps apart,
 // rest being the directive name without the module prefix. done is false
 // for directives it does not handle; handled is what common returns.
+// lowatNote explains send_lowat and *_send_lowat: nginx sets SO_SNDLOWAT only
+// on FreeBSD and macOS and ignores it on Linux.
+const lowatNote = "SO_SNDLOWAT is not set: Linux nginx ignores it too, and it does not change responses"
+
+// socketBuffer returns cur with the size of a *socket_rcvbuf or
+// *socket_sndbuf directive (named by its suffix) set, copying it so an
+// enclosing level keeps its own.
+func socketBuffer(cur *model.SocketBuffers, name, v string) *model.SocketBuffers {
+	b := model.SocketBuffers{}
+	if cur != nil {
+		b = *cur
+	}
+	if strings.HasSuffix(name, "rcvbuf") {
+		b.Rcvbuf = v
+	} else {
+		b.Sndbuf = v
+	}
+	return &b
+}
+
 func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, rest string) (handled, done bool) {
 	a := d.Args
 	arg := func(i int) string {
@@ -1772,6 +1797,14 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		u.nextTries = atou(arg(0))
 	case "next_upstream_timeout":
 		u.nextTimeout = zeroOff(duration(arg(0)))
+	case "send_lowat":
+		if m != modProxy && m != modFastCGI {
+			return false, true
+		}
+		c.note(d, Replaced, lowatNote)
+		return true, true
+	case "socket_rcvbuf", "socket_sndbuf":
+		u.socket = socketBuffer(u.socket, rest, arg(0))
 	case "socket_keepalive":
 		u.socketKeep = arg(0) == "on"
 	case "gzip_flag":

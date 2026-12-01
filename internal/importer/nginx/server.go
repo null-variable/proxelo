@@ -23,6 +23,8 @@ type listen struct {
 	defaultServer bool
 	reusePort     bool
 	backlog       uint32
+	// rcvbuf= and sndbuf=; nil without either.
+	socket        *model.SocketBuffers
 	udp           bool
 	proxyProtocol bool
 	soKeepalive   string
@@ -65,6 +67,15 @@ func parseListen(a []string) (listen, string) {
 			l.reusePort = true
 		case "backlog":
 			l.backlog = atou(v)
+		case "rcvbuf", "sndbuf":
+			if l.socket == nil {
+				l.socket = &model.SocketBuffers{}
+			}
+			if k == "rcvbuf" {
+				l.socket.Rcvbuf = v
+			} else {
+				l.socket.Sndbuf = v
+			}
 		case "udp":
 			l.udp = true
 		case "quic":
@@ -79,7 +90,7 @@ func parseListen(a []string) (listen, string) {
 			}
 		case "ipv6only":
 			l.dualStack = v == "off"
-		case "deferred", "fastopen", "bind", "accept_filter", "rcvbuf", "sndbuf", "setfib":
+		case "deferred", "fastopen", "bind", "accept_filter", "setfib":
 			notes = append(notes, k+" ignored: the proxy uses the system default")
 		default:
 			notes = append(notes, k+" ignored")
@@ -126,6 +137,7 @@ func (c *converter) listener(l listen) *model.Listener {
 	x.Spec.Address = l.addr
 	x.Spec.ReusePort = l.reusePort
 	x.Spec.Backlog = l.backlog
+	x.Spec.Socket = l.socket
 	x.Spec.ProxyProtocol = l.proxyProtocol
 	x.Spec.SoKeepalive = l.soKeepalive
 	x.Spec.DualStack = l.dualStack && strings.HasPrefix(l.addr, "[")
@@ -1106,7 +1118,7 @@ func (c *converter) proxyBase(up string, sc scope, m upstreamModule) model.Proxy
 		Upstream: up, Timeouts: u.timeouts, InterceptErrors: u.intercept,
 		PassHeaders: slices.Clone(u.passHeaders), HideHeaders: slices.Clone(u.hideHeaders),
 		LimitRate: u.limitRate, Bind: u.bind,
-		NextUpstreamTimeout: u.nextTimeout, SocketKeepalive: u.socketKeep,
+		NextUpstreamTimeout: u.nextTimeout, SocketKeepalive: u.socketKeep, Socket: u.socket,
 		PassTrailers: u.passTrailers,
 	}
 	if len(u.nextUpstream) > 0 || u.nextTries != 0 {

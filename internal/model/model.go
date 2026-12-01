@@ -83,11 +83,21 @@ type Listener struct {
 	Spec ListenerSpec `json:"spec"`
 }
 
+// SocketBuffers sets a socket's buffer sizes; empty leaves the system's.
+type SocketBuffers struct {
+	// Sizes such as "64k".
+	Rcvbuf string `json:"rcvbuf,omitempty"`
+	Sndbuf string `json:"sndbuf,omitempty"`
+}
+
 type ListenerSpec struct {
 	// host:port, for example "0.0.0.0:443".
 	Address   string `json:"address"`
 	ReusePort bool   `json:"reusePort,omitempty"`
 	Backlog   uint32 `json:"backlog,omitempty"`
+	// SO_RCVBUF and SO_SNDBUF of accepted connections (listen rcvbuf=,
+	// sndbuf=). Nil: system defaults.
+	Socket *SocketBuffers `json:"socket,omitempty"`
 	// Site ID served when no hostname matches (nginx default_server).
 	DefaultSite string `json:"defaultSite,omitempty"`
 	// TLS termination. Nil: plain TCP.
@@ -879,6 +889,9 @@ type ProxyAction struct {
 	NextUpstreamTimeout string `json:"nextUpstreamTimeout,omitempty"`
 	// SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive).
 	SocketKeepalive bool `json:"socketKeepalive,omitempty"`
+	// SO_RCVBUF and SO_SNDBUF of upstream connections
+	// (proxy_socket_rcvbuf, proxy_socket_sndbuf). Nil: system defaults.
+	Socket *SocketBuffers `json:"socket,omitempty"`
 	// The upstream's trailer fields go on to the client, less the hidden
 	// headers (nginx proxy_pass_trailers). Only for proxy actions; grpc
 	// always passes them.
@@ -1844,6 +1857,9 @@ type StreamSpec struct {
 	Protocol  StreamProtocol `json:"protocol,omitempty"`
 	ReusePort bool           `json:"reusePort,omitempty"`
 	Backlog   uint32         `json:"backlog,omitempty"`
+	// SO_RCVBUF and SO_SNDBUF of accepted connections (listen rcvbuf=,
+	// sndbuf=). Nil: system defaults.
+	ListenSocket *SocketBuffers `json:"listenSocket,omitempty"`
 	// TLS termination (nginx listen ssl); defaultCertificate is required.
 	// TCP only.
 	TLS *ListenerTLS `json:"tls,omitempty"`
@@ -1891,6 +1907,9 @@ type StreamSpec struct {
 	NextUpstreamTimeout string `json:"nextUpstreamTimeout,omitempty"`
 	// SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive).
 	SocketKeepalive bool `json:"socketKeepalive,omitempty"`
+	// SO_RCVBUF and SO_SNDBUF of upstream connections
+	// (proxy_socket_rcvbuf, proxy_socket_sndbuf). Nil: system defaults.
+	Socket *SocketBuffers `json:"socket,omitempty"`
 }
 
 type StreamRoute struct {

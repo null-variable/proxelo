@@ -1638,3 +1638,69 @@ http {
 		}
 	}
 }
+
+func TestSocketBuffers(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 127.0.0.1:9000; }
+    proxy_socket_rcvbuf 64k;
+    server {
+        listen 80 rcvbuf=32k sndbuf=16k;
+        location / { proxy_socket_sndbuf 128k; proxy_pass http://app; }
+        location /cgi/ { fastcgi_socket_rcvbuf 8k; fastcgi_pass app; }
+        location /plain/ { proxy_pass http://app; }
+    }
+}
+stream {
+    upstream db { server 127.0.0.1:5432; }
+    server { listen 5432 sndbuf=1m; proxy_socket_rcvbuf 256k; proxy_pass db; }
+}`})
+	for _, e := range rep.Entries {
+		if e.Class != Converted && e.Directive != "events" {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	if s := cfg.Listeners[0].Spec.Socket; s == nil || *s != (model.SocketBuffers{Rcvbuf: "32k", Sndbuf: "16k"}) {
+		t.Errorf("listener socket = %+v", s)
+	}
+	for _, r := range cfg.Routes {
+		a := r.Spec.Action
+		var got *model.SocketBuffers
+		switch {
+		case a.Proxy != nil:
+			got = a.Proxy.Socket
+		case a.Gateway != nil:
+			got = a.Gateway.Socket
+		}
+		want := map[string]model.SocketBuffers{
+			"/":       {Rcvbuf: "64k", Sndbuf: "128k"},
+			"/cgi/":   {Rcvbuf: "8k"},
+			"/plain/": {Rcvbuf: "64k"},
+		}[r.Spec.Match.Path.Value]
+		if got == nil || *got != want {
+			t.Errorf("%s socket = %+v, want %+v", r.Spec.Match.Path.Value, got, want)
+		}
+	}
+	st := cfg.Streams[0].Spec
+	if st.ListenSocket == nil || *st.ListenSocket != (model.SocketBuffers{Sndbuf: "1m"}) || st.Socket == nil || *st.Socket != (model.SocketBuffers{Rcvbuf: "256k"}) {
+		t.Errorf("stream = %+v %+v", st.ListenSocket, st.Socket)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := snap.GetListeners()[0].GetSocket(); s.GetRcvbuf() != 32768 || s.GetSndbuf() != 16384 {
+		t.Errorf("snapshot listener = %v", s)
+	}
+	ss := snap.GetStreams()[0]
+	if ss.GetSocket().GetSndbuf() != 1<<20 || ss.GetUpstreamSocket().GetRcvbuf() != 256<<10 {
+		t.Errorf("snapshot stream = %v %v", ss.GetSocket(), ss.GetUpstreamSocket())
+	}
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		if r.GetPath().GetValue() == "/" {
+			if s := r.GetAction().GetProxy().GetSocket(); s.GetRcvbuf() != 64<<10 || s.GetSndbuf() != 128<<10 {
+				t.Errorf("snapshot / = %v", s)
+			}
+		}
+	}
+}

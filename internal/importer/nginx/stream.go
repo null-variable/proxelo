@@ -146,6 +146,9 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		case "proxy_socket_keepalive":
 			sp.SocketKeepalive = firstArg(a) == "on"
 			c.note(e, Converted, "")
+		case "proxy_socket_rcvbuf", "proxy_socket_sndbuf":
+			sp.Socket = socketBuffer(sp.Socket, e.Name, firstArg(a))
+			c.note(e, Converted, "")
 		case "allow", "deny":
 			rules = append(rules[:len(rules):len(rules)], model.IPRule{Action: e.Name, From: firstArg(a)})
 			c.note(e, Converted, "")
@@ -203,6 +206,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		s := &model.Stream{Meta: meta(model.StreamKind, c.name("streams", label)), Spec: sp}
 		s.Spec.Address = l.addr
 		s.Spec.ReusePort, s.Spec.Backlog = l.reusePort, l.backlog
+		s.Spec.ListenSocket = l.socket
 		s.Spec.AcceptProxyProtocol = l.proxyProtocol && !l.udp
 		s.Spec.SoKeepalive = l.soKeepalive
 		s.Spec.DualStack = l.dualStack && strings.HasPrefix(l.addr, "[")

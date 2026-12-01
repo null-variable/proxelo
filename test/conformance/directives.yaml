@@ -362,7 +362,7 @@ directives:
     contexts: [server]
     status: partial
     field: Listener.spec.address
-    note: address, reuseport, backlog, ssl, http2, quic (Listener.spec.http3), proxy_protocol, so_keepalive and ipv6only (Listener.spec.dualStack); no default_server flag (Listener.spec.defaultSite instead), no fastopen, deferred, bind, rcvbuf, sndbuf
+    note: address, reuseport, backlog, ssl, http2, quic (Listener.spec.http3), proxy_protocol, so_keepalive, ipv6only (Listener.spec.dualStack), rcvbuf and sndbuf (Listener.spec.socket); no default_server flag (Listener.spec.defaultSite instead), no fastopen, deferred, bind
   - name: server_name
     module: ngx_http_core_module
     contexts: [server]
@@ -496,7 +496,8 @@ directives:
   - name: send_lowat
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: SO_SNDLOWAT is not set; Linux nginx ignores it too
   - name: postpone_output
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -807,11 +808,13 @@ directives:
   - name: fastcgi_socket_rcvbuf
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socket.rcvbuf
   - name: fastcgi_socket_sndbuf
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socket.sndbuf
   - name: fastcgi_connect_timeout
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -825,7 +828,8 @@ directives:
   - name: fastcgi_send_lowat
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: SO_SNDLOWAT is not set; Linux nginx ignores it too
   - name: fastcgi_buffer_size
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -1063,11 +1067,13 @@ directives:
   - name: grpc_socket_rcvbuf
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.grpc.socket.rcvbuf
   - name: grpc_socket_sndbuf
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.grpc.socket.sndbuf
   - name: grpc_connect_timeout
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1566,11 +1572,13 @@ directives:
   - name: proxy_socket_rcvbuf
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.socket.rcvbuf
   - name: proxy_socket_sndbuf
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.socket.sndbuf
   - name: proxy_connect_timeout
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1584,7 +1592,8 @@ directives:
   - name: proxy_send_lowat
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: SO_SNDLOWAT is not set; Linux nginx ignores it too
   - name: proxy_intercept_errors
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1981,11 +1990,13 @@ directives:
   - name: scgi_socket_rcvbuf
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socket.rcvbuf
   - name: scgi_socket_sndbuf
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socket.sndbuf
   - name: scgi_connect_timeout
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2648,11 +2659,13 @@ directives:
   - name: uwsgi_socket_rcvbuf
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socket.rcvbuf
   - name: uwsgi_socket_sndbuf
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.socket.sndbuf
   - name: uwsgi_connect_timeout
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -3308,7 +3321,7 @@ directives:
     contexts: [stream server]
     status: partial
     field: Stream.spec.address, protocol, reusePort, backlog, acceptProxyProtocol, soKeepalive, dualStack
-    note: no fastopen, deferred, bind, rcvbuf, sndbuf
+    note: rcvbuf and sndbuf (Stream.spec.listenSocket); no fastopen, deferred, bind
   - name: server_name
     module: ngx_stream_core_module
     contexts: [stream server]
@@ -3444,11 +3457,13 @@ directives:
   - name: proxy_socket_rcvbuf
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.socket.rcvbuf
   - name: proxy_socket_sndbuf
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.socket.sndbuf
   - name: proxy_connect_timeout
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
