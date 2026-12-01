@@ -395,9 +395,8 @@ directives:
   - name: alias
     module: ngx_http_core_module
     contexts: [location]
-    status: partial
+    status: implemented
     field: Route.spec.action.static.root with alias
-    note: prefix and exact locations; a regex location with captures is not supported
   - name: limit_except
     module: ngx_http_core_module
     contexts: [location]

@@ -814,7 +814,9 @@ type StaticAction struct {
 	// Absolute directory path.
 	Root string `json:"root"`
 	// Root replaces the route's path prefix instead of preceding the whole
-	// path (nginx alias). Needs a prefix match.
+	// path (nginx alias). With a prefix or exact match, root replaces the
+	// prefix. With a regex match, root is a template, with the match's
+	// captures such as "$1", that names the file itself.
 	Alias    bool      `json:"alias,omitempty"`
 	Index    []string  `json:"index,omitempty"`
 	TryFiles *TryFiles `json:"tryFiles,omitempty"`

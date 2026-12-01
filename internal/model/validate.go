@@ -1598,8 +1598,8 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		if !strings.HasPrefix(a.Static.Root, "/") {
 			es.add("spec.action.static.root", "must be an absolute path")
 		}
-		if a.Static.Alias && s.Match.Path.Type != PathPrefix && s.Match.Path.Type != PathPrefixPriority && s.Match.Path.Type != PathExact {
-			es.add("spec.action.static.alias", "needs a prefix or exact path match")
+		if a.Static.Alias && s.Match.Path.Type == "" {
+			es.add("spec.action.static.alias", "needs a path match")
 		}
 		for i, idx := range a.Static.Index {
 			if idx == "" || strings.Contains(idx, "/") {

@@ -1557,10 +1557,10 @@ func TestCompileAliasLimitExceptSatisfy(t *testing.T) {
 	if _, err := Compile(cfg, 2); err == nil || !strings.Contains(err.Error(), "does not apply inside limitExcept") {
 		t.Errorf("headers in limitExcept: %v", err)
 	}
-	bad := cfg.Routes[1]
-	bad.Spec.Match.Path = model.PathMatch{Type: model.PathRegex, Value: "^/x"}
-	if es := model.Validate(bad); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == "spec.action.static.alias" }) {
-		t.Errorf("regex alias: %v", es)
+	bad := *cfg.Routes[1]
+	bad.Spec.Match.Path = model.PathMatch{}
+	if es := model.Validate(&bad); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == "spec.action.static.alias" }) {
+		t.Errorf("alias without a path: %v", es)
 	}
 }
 

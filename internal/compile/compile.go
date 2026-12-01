@@ -908,7 +908,11 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 	case a.Type == model.ActionStatic && a.Static != nil:
 		sa := &snapshotv1.StaticAction{Root: a.Static.Root, Index: a.Static.Index, RandomIndex: a.Static.RandomIndex, Flv: a.Static.FLV}
 		if a.Static.Alias {
-			sa.Alias = uint32(len(m.Path.Value))
+			if m.Path.Type == model.PathRegex || m.Path.Type == model.PathRegexCI {
+				sa.AliasRegex = true
+			} else {
+				sa.Alias = uint32(len(m.Path.Value))
+			}
 		}
 		if ai := a.Static.Autoindex; ai != nil {
 			sa.Autoindex = &snapshotv1.Autoindex{

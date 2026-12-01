@@ -10,6 +10,19 @@ requests:
   - {target: /tf/sub/, headers: {Host: example.com}}
   - {target: /tf/nope, headers: {Host: example.com}}
   # GET and HEAD pass, other methods hit deny all
+  # alias in a regex location: the root with the captures names the file
+  - {target: /re/docs/notes.txt, headers: {Host: example.com}}
+  - {target: /re/other/a.txt, headers: {Host: example.com}}
+  - {target: /re/docs/sub/, headers: {Host: example.com}}
+  - {target: /re/docs/missing, headers: {Host: example.com}}
+  - {target: /re/docs/sub, headers: {Host: example.com}}
+  - {target: /re/docs/sub/index.html, headers: {Host: example.com}}
+  # a directory alias: its index is a redirect the location does not match
+  - {target: /rd/docs/, headers: {Host: example.com}}
+  - {target: /rd/other/, headers: {Host: example.com}}
+  # try_files names are under the expanded root; the file found becomes the URI
+  - {target: /rt/anything, headers: {Host: example.com}}
+  - {target: /rn/notes.txt, headers: {Host: example.com}}
   - {target: /ro/a, headers: {Host: example.com}}
   - {method: HEAD, target: /ro/a, headers: {Host: example.com}}
   - {method: POST, target: /ro/a, headers: {Host: example.com}, body: "x"}

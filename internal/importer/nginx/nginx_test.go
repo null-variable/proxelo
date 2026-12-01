@@ -885,6 +885,28 @@ http {
 	if st := routes["/files/"].Spec.Action.Static; st == nil || !st.Alias || st.Root != "/srv/docs/" || len(routes["/files/"].Spec.Rewrite) != 0 {
 		t.Errorf("/files/ = %+v", routes["/files/"].Spec)
 	}
+	if st := routes["^/re/(.*)$"].Spec.Action.Static; st == nil || !st.Alias || st.Root != "/srv/docs/$1" {
+		t.Errorf("regex alias = %+v", routes["^/re/(.*)$"].Spec)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range snap.GetSites() {
+		for _, r := range s.GetRoutes() {
+			st := r.GetAction().GetStatic()
+			switch r.GetPath().GetValue() {
+			case "^/re/(.*)$":
+				if !st.GetAliasRegex() || st.GetAlias() != 0 {
+					t.Errorf("regex alias compiled to %v", st)
+				}
+			case "/files/":
+				if st.GetAliasRegex() || st.GetAlias() != 7 {
+					t.Errorf("prefix alias compiled to %v", st)
+				}
+			}
+		}
+	}
 	l := routes["/admin/"].Spec.LimitExcept
 	if l == nil || !slices.Equal(l.Methods, []string{"GET"}) || len(l.Policies) != 2 {
 		t.Fatalf("limitExcept = %+v", l)
@@ -906,7 +928,7 @@ http {
 		class[fmt.Sprintf("%s:%d", e.Directive, e.Line)] = e.Class
 	}
 	for k, want := range map[string]Class{
-		"alias:7": Converted, "alias:8": Unsupported, "limit_except:10": Converted,
+		"alias:7": Converted, "alias:8": Converted, "limit_except:10": Converted,
 		"allow:11": Converted, "auth_basic_user_file:14": Converted, "proxy_pass:15": Unsupported,
 		"satisfy:5": Converted, "auth_delay:6": Converted,
 	} {

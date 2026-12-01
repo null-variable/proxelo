@@ -877,13 +877,8 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 		case "limit_except":
 			c.limitExcept(e, r, sc)
 		case "alias":
-			switch m.Type {
-			case model.PathPrefix, model.PathPrefixPriority, model.PathExact:
-				sc.alias = firstArg(a)
-				c.note(e, Converted, "")
-			default:
-				c.note(e, Unsupported, "alias in a regex location (captures in the path)")
-			}
+			sc.alias = firstArg(a)
+			c.note(e, Converted, "")
 		case "memcached_key":
 			memcachedKey = firstArg(a)
 			c.note(e, Converted, "")

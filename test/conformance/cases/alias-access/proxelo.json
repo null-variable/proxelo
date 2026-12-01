@@ -5,7 +5,7 @@
   "sites": [
     {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"],
       "hostnames": [{"type": "exact", "value": "example.com"}],
-      "routes": ["rt_files", "rt_one", "rt_tf", "rt_ro", "rt_any", "rt_all", "rt_le"]}}
+      "routes": ["rt_files", "rt_one", "rt_tf", "rt_re", "rt_rd", "rt_rt", "rt_rn", "rt_ro", "rt_any", "rt_all", "rt_le"]}}
   ],
   "routes": [
     {"id": "rt_files", "name": "files", "spec": {"match": {"path": {"type": "prefix", "value": "/files/"}},
@@ -15,6 +15,14 @@
     {"id": "rt_tf", "name": "tf", "spec": {"match": {"path": {"type": "prefix", "value": "/tf/"}},
       "action": {"type": "static", "static": {"root": "/srv/www/docs/", "alias": true, "index": ["index.html"],
         "tryFiles": {"files": ["$uri", "$uri/"], "uri": "/tf/notes.txt"}}}}},
+    {"id": "rt_re", "name": "re", "spec": {"match": {"path": {"type": "regex", "value": "^/re/(\\w+)/(.*)$"}},
+      "action": {"type": "static", "static": {"root": "/srv/www/$1/$2", "alias": true, "index": ["index.html"]}}}},
+    {"id": "rt_rd", "name": "rd", "spec": {"match": {"path": {"type": "regex", "value": "^/rd/(\\w+)/$"}},
+      "action": {"type": "static", "static": {"root": "/srv/www/$1/", "alias": true, "index": ["index.html"]}}}},
+    {"id": "rt_rt", "name": "rt", "spec": {"match": {"path": {"type": "regex", "value": "^/rt/(.*)$"}},
+      "action": {"type": "static", "static": {"root": "/srv/www/docs/$1", "alias": true, "index": ["index.html"], "tryFiles": {"files": ["/sub/index.html"], "status": 404}}}}},
+    {"id": "rt_rn", "name": "rn", "spec": {"match": {"path": {"type": "regex", "value": "^/rn/(.*)$"}},
+      "action": {"type": "static", "static": {"root": "/srv/www/docs/$1", "alias": true, "index": ["index.html"], "tryFiles": {"files": ["/nope"], "status": 403}}}}},
     {"id": "rt_ro", "name": "ro", "spec": {"match": {"path": {"type": "prefix", "value": "/ro/"}},
       "limitExcept": {"methods": ["GET"], "policies": ["pol_denyall"]},
       "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
