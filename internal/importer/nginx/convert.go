@@ -1777,6 +1777,25 @@ func sticky(a []string) (*model.Sticky, string) {
 		return st, ""
 	case "route":
 		return &model.Sticky{Type: model.StickyRoute, Route: a[1:]}, ""
+	case "learn":
+		st := &model.Sticky{Type: model.StickyLearn}
+		for _, x := range a[1:] {
+			k, v, _ := strings.Cut(x, "=")
+			switch k {
+			case "create":
+				st.Create = append(st.Create, v)
+			case "lookup":
+				st.Lookup = append(st.Lookup, v)
+			case "zone":
+				// zone=name:size; the zone is the upstream's own.
+				_, st.Zone, _ = strings.Cut(v, ":")
+			case "timeout":
+				st.Timeout = duration(v)
+			case "header":
+				st.Header = true
+			}
+		}
+		return st, ""
 	}
 	return nil, "sticky " + a[0] + " is not supported"
 }

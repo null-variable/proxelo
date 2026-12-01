@@ -1,0 +1,24 @@
+directives: [ngx_http_upstream_sticky_module/sticky]
+# sticky learn: sessions a target starts (create) pin later requests that
+# carry them (lookup); the echo body names the target port.
+requests:
+  - {target: /learn/0, headers: {Host: example.com, X-Echo-Header: "Set-Cookie: sid=one; Path=/"}}
+  - {target: /learn/1, headers: {Host: example.com, X-Echo-Header: "Set-Cookie: sid=two; Path=/"}}
+  - {target: /learn/a0, headers: {Host: example.com, Cookie: "sid=one"}}
+  - {target: /learn/b0, headers: {Host: example.com, Cookie: "x=1; sid=two"}}
+  - {target: /learn/a1, headers: {Host: example.com, Cookie: "sid=one"}}
+  - {target: /learn/b1, headers: {Host: example.com, Cookie: "x=1; sid=two"}}
+  - {target: /learn/a2, headers: {Host: example.com, Cookie: "sid=one"}}
+  - {target: /learn/b2, headers: {Host: example.com, Cookie: "x=1; sid=two"}}
+  - {target: /learn/u0, headers: {Host: example.com, Cookie: "sid=none"}}
+  - {target: /learn/u1, headers: {Host: example.com, Cookie: "sid=none"}}
+  - {target: /learn/m, headers: {Host: example.com, Cookie: "sid=one", X-Echo-Header: "Set-Cookie: sid=three"}}
+  - {target: /learn/m3, headers: {Host: example.com, Cookie: "sid=three"}}
+  - {target: /learn/m1, headers: {Host: example.com, Cookie: "sid=one"}}
+  - {target: /head/0, headers: {Host: example.com, X-Echo-Header: "X-Session: h1"}}
+  - {target: /head/a0, headers: {Host: example.com, X-Session: h1}}
+  - {target: "/head/q0?s=h1", headers: {Host: example.com}}
+  - {target: /head/a1, headers: {Host: example.com, X-Session: h1}}
+  - {target: "/head/q1?s=h1", headers: {Host: example.com}}
+  - {target: /head/a2, headers: {Host: example.com, X-Session: h1}}
+  - {target: "/head/q2?s=h1", headers: {Host: example.com}}

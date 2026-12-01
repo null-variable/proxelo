@@ -2554,9 +2554,8 @@ directives:
   - name: sticky
     module: ngx_http_upstream_sticky_module
     contexts: [upstream]
-    status: partial
+    status: implemented
     field: Upstream.spec.sticky
-    note: cookie and route; no learn
   - name: zone
     module: ngx_http_upstream_zone_module
     contexts: [upstream]

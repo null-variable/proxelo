@@ -3448,12 +3448,30 @@
           "type": "string",
           "description": "cookie: cookie name. Empty: \"route\"."
         },
+        "create": {
+          "type": "array",
+          "description": "learn: variables tried in order after the response for a new session ID, such as \"$upstream_cookie_sid\"; the target that answered is remembered for it.",
+          "items": {
+            "type": "string"
+          }
+        },
         "domain": {
           "type": "string",
           "description": "cookie: Domain attribute."
         },
+        "header": {
+          "type": "boolean",
+          "description": "learn: learn when the response head arrives rather than after the whole response."
+        },
         "httpOnly": {
           "type": "boolean"
+        },
+        "lookup": {
+          "type": "array",
+          "description": "learn: variables tried in order for the session ID a request carries, such as \"$cookie_sid\".",
+          "items": {
+            "type": "string"
+          }
         },
         "maxAge": {
           "type": "string",
@@ -3477,12 +3495,21 @@
         "secure": {
           "type": "boolean"
         },
+        "timeout": {
+          "type": "string",
+          "description": "learn: a session unused this long is forgotten. Empty: \"10m\"."
+        },
         "type": {
           "type": "string",
           "enum": [
             "cookie",
-            "route"
+            "route",
+            "learn"
           ]
+        },
+        "zone": {
+          "type": "string",
+          "description": "learn: room for sessions, as nginx's zone size: \"1m\" holds about 8000."
         }
       },
       "x-order": [
@@ -3494,7 +3521,12 @@
         "httpOnly",
         "secure",
         "sameSite",
-        "route"
+        "route",
+        "lookup",
+        "create",
+        "zone",
+        "timeout",
+        "header"
       ],
       "required": [
         "type"

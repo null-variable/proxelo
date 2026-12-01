@@ -2144,3 +2144,30 @@ stream {
 		t.Fatal(err)
 	}
 }
+
+func TestStickyLearn(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app {
+        server 127.0.0.1:9001;
+        server 127.0.0.1:9002;
+        sticky learn create=$upstream_cookie_sid create=$upstream_http_x_sid
+                     lookup=$cookie_sid zone=sessions:1m timeout=1h header;
+    }
+    server { listen 80; location / { proxy_pass http://app; } }
+}`})
+	st := cfg.Upstreams[0].Spec.Sticky
+	if st == nil || st.Type != model.StickyLearn || st.Zone != "1m" || st.Timeout != "1h" || !st.Header ||
+		len(st.Create) != 2 || st.Create[1] != "$upstream_http_x_sid" || len(st.Lookup) != 1 {
+		t.Fatalf("sticky = %+v", st)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := snap.GetUpstreams()[0].GetSticky()
+	if s.GetKind() != snapshotv1.Sticky_KIND_LEARN || s.GetTimeoutMs() != 3_600_000 || !s.GetLearnAfterHeader() ||
+		s.GetMaxSessions() != 8000 || s.GetLookup()[0] != "$cookie_sid" || len(s.GetCreate()) != 2 {
+		t.Fatalf("snapshot sticky = %v", s)
+	}
+}

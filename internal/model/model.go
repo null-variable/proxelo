@@ -1230,6 +1230,7 @@ type StickyType string
 const (
 	StickyCookie StickyType = "cookie"
 	StickyRoute  StickyType = "route"
+	StickyLearn  StickyType = "learn"
 )
 
 // Sticky keeps a client on one target.
@@ -1250,6 +1251,20 @@ type Sticky struct {
 	// route: variables tried in order, such as "$cookie_jsessionid"; the
 	// first non-empty one is matched against target routes.
 	Route []string `json:"route,omitempty"`
+	// learn: variables tried in order for the session ID a request carries,
+	// such as "$cookie_sid".
+	Lookup []string `json:"lookup,omitempty"`
+	// learn: variables tried in order after the response for a new session
+	// ID, such as "$upstream_cookie_sid"; the target that answered is
+	// remembered for it.
+	Create []string `json:"create,omitempty"`
+	// learn: room for sessions, as nginx's zone size: "1m" holds about 8000.
+	Zone string `json:"zone,omitempty"`
+	// learn: a session unused this long is forgotten. Empty: "10m".
+	Timeout string `json:"timeout,omitempty"`
+	// learn: learn when the response head arrives rather than after the
+	// whole response.
+	Header bool `json:"header,omitempty"`
 }
 
 type Queue struct {

@@ -1859,3 +1859,40 @@ func TestAccessLogBuffers(t *testing.T) {
 		}
 	}
 }
+
+func TestStickyLearnValidation(t *testing.T) {
+	ok := model.Sticky{Type: model.StickyLearn, Lookup: []string{"$cookie_sid"}, Create: []string{"$upstream_cookie_sid"}, Zone: "32k"}
+	for _, tc := range []struct {
+		edit func(*model.Sticky)
+		want string
+	}{
+		{func(*model.Sticky) {}, ""},
+		{func(s *model.Sticky) { s.Lookup = nil }, "spec.sticky.lookup"},
+		{func(s *model.Sticky) { s.Create = nil }, "spec.sticky.create"},
+		{func(s *model.Sticky) { s.Zone = "" }, "spec.sticky.zone: is required"},
+		{func(s *model.Sticky) { s.Zone = "31k" }, "spec.sticky.zone: must be a size"},
+		{func(s *model.Sticky) { s.Timeout = "soon" }, "spec.sticky.timeout"},
+		{func(s *model.Sticky) { s.Route = []string{"$x"} }, "spec.sticky.route"},
+	} {
+		cfg := validConfig()
+		st := ok
+		tc.edit(&st)
+		cfg.Upstreams[0].Spec.Sticky = &st
+		es := model.Validate(cfg.Upstreams[0])
+		got := fmt.Sprint(es)
+		if tc.want == "" && len(es) > 0 || tc.want != "" && !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", st, got, tc.want)
+		}
+		if tc.want != "" {
+			continue
+		}
+		snap, err := Compile(cfg, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// 32k holds 250 sessions; the timeout defaults to nginx's 10m.
+		if s := snap.GetUpstreams()[0].GetSticky(); s.GetMaxSessions() != 250 || s.GetTimeoutMs() != 600_000 {
+			t.Errorf("sticky = %v", s)
+		}
+	}
+}

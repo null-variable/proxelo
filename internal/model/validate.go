@@ -2082,6 +2082,22 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 			if len(st.Route) > 0 {
 				es.add("spec.sticky.route", "applies to route sticky sessions")
 			}
+		case StickyLearn:
+			if len(st.Lookup) == 0 {
+				es.add("spec.sticky.lookup", "at least one variable is required")
+			}
+			if len(st.Create) == 0 {
+				es.add("spec.sticky.create", "at least one variable is required")
+			}
+			if st.Zone == "" {
+				es.add("spec.sticky.zone", "is required")
+			} else if n, err := ParseSize(st.Zone); err != nil || n < StickyZoneMin {
+				es.add("spec.sticky.zone", "must be a size of at least \"32k\"")
+			}
+			checkDuration(es, "spec.sticky.timeout", st.Timeout)
+			if len(st.Route) > 0 {
+				es.add("spec.sticky.route", "applies to route sticky sessions")
+			}
 		case StickyRoute:
 			if len(st.Route) == 0 {
 				es.add("spec.sticky.route", "at least one variable is required")
@@ -2090,9 +2106,18 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 				es.add("spec.targets", "route sticky sessions need a target with a route")
 			}
 		default:
-			es.add("spec.sticky.type", "must be %q or %q", StickyCookie, StickyRoute)
+			es.add("spec.sticky.type", "must be %q, %q or %q", StickyCookie, StickyRoute, StickyLearn)
 		}
 	}
+}
+
+// StickyZoneMin is the smallest sticky learn zone, nginx's eight 4k pages.
+const StickyZoneMin = 32 << 10
+
+// StickySessions is how many sessions a sticky learn zone of `size` bytes
+// holds, at nginx's density of about 8000 per megabyte.
+func StickySessions(size uint64) uint32 {
+	return uint32(min(size*8000/(1<<20), math.MaxUint32))
 }
 
 func hashing(a Algorithm) bool {

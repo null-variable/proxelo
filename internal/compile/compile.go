@@ -303,8 +303,19 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 				SameSite: st.SameSite,
 				Route:    st.Route,
 			}
-			if st.Type == model.StickyRoute {
+			switch st.Type {
+			case model.StickyRoute:
 				out.Sticky.Kind = snapshotv1.Sticky_KIND_ROUTE
+			case model.StickyLearn:
+				zone, _ := model.ParseSize(st.Zone)
+				out.Sticky = &snapshotv1.Sticky{
+					Kind:             snapshotv1.Sticky_KIND_LEARN,
+					Lookup:           st.Lookup,
+					Create:           st.Create,
+					TimeoutMs:        cmp.Or(millis(st.Timeout), 600_000),
+					LearnAfterHeader: st.Header,
+					MaxSessions:      model.StickySessions(zone),
+				}
 			}
 		}
 		if m := sp.PassiveHealth.MaxFails; m != nil {

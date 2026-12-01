@@ -1,0 +1,25 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"],
+      "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_learn", "rt_head"]}}
+  ],
+  "routes": [
+    {"id": "rt_learn", "name": "learn", "spec": {"match": {"path": {"type": "prefix", "value": "/learn/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_learn"}}}},
+    {"id": "rt_head", "name": "head", "spec": {"match": {"path": {"type": "prefix", "value": "/head/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_head"}}}}
+  ],
+  "upstreams": [
+    {"id": "up_learn", "name": "learn", "spec": {
+      "targets": [{"address": "127.0.0.1:18481"}, {"address": "127.0.0.1:18482"}, {"address": "127.0.0.1:18483"}],
+      "sticky": {"type": "learn", "create": ["$upstream_cookie_sid"], "lookup": ["$cookie_sid"], "zone": "1m"}}},
+    {"id": "up_head", "name": "learnhead", "spec": {
+      "targets": [{"address": "127.0.0.1:18481"}, {"address": "127.0.0.1:18482"}],
+      "sticky": {"type": "learn", "create": ["$upstream_http_x_session"], "lookup": ["$http_x_session", "$arg_s"],
+        "zone": "1m", "header": true}}}
+  ]
+}
