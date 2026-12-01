@@ -1,0 +1,18 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"], "hostnames": [{"type": "exact", "value": "example.com"}],
+      "http": {"earlyHints": ["$http_x_hints"]}, "routes": ["rt_h", "rt_plain"]}}
+  ],
+  "routes": [
+    {"id": "rt_h", "name": "h", "spec": {"match": {"path": {"type": "prefix", "value": "/h/"}},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend", "hideHeaders": ["X-Hide"]}}}},
+    {"id": "rt_plain", "name": "plain", "spec": {"match": {"path": {"type": "prefix", "value": "/plain/"}}, "http": {"earlyHints": ["0"]},
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}}
+  ],
+  "upstreams": [
+    {"id": "up_backend", "name": "backend", "spec": {"targets": [{"address": "127.0.0.1:18481"}]}}
+  ]
+}

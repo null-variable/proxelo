@@ -503,6 +503,10 @@ type HTTPSettings struct {
 	// when the request ends, "off" undoes an outer setting
 	// (client_body_in_file_only). Empty: off.
 	BodyInFile string `json:"bodyInFile,omitempty"`
+	// Templates; when any expands to neither empty nor "0", a 103 Early
+	// Hints from a proxy upstream goes on to HTTP/1.1, HTTP/2 and HTTP/3
+	// clients, less hidden headers (early_hints). Empty: 103s are dropped.
+	EarlyHints []string `json:"earlyHints,omitempty"`
 }
 
 // SecureLink is nginx secure_link: either Secret, or Link and MD5. Link
@@ -609,6 +613,9 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 		out.SecureLink = h.SecureLink
 	}
 	str(&out.BodyInFile, h.BodyInFile)
+	if h.EarlyHints != nil {
+		out.EarlyHints = h.EarlyHints
+	}
 	return out
 }
 

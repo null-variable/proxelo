@@ -1215,6 +1215,13 @@
           "description": "Symbolic links in the paths of files served: static files, index, tryFiles and the file tests of if (disable_symlinks). Nil: followed.",
           "x-nullable": true
         },
+        "earlyHints": {
+          "type": "array",
+          "description": "Templates; when any expands to neither empty nor \"0\", a 103 Early Hints from a proxy upstream goes on to HTTP/1.1, HTTP/2 and HTTP/3 clients, less hidden headers (early_hints). Empty: 103s are dropped.",
+          "items": {
+            "type": "string"
+          }
+        },
         "etag": {
           "type": "boolean",
           "description": "Static files have an ETag (etag). Nil: true.",
@@ -1376,7 +1383,8 @@
         "validReferers",
         "disableSymlinks",
         "secureLink",
-        "bodyInFile"
+        "bodyInFile",
+        "earlyHints"
       ]
     },
     "HeaderOps": {

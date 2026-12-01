@@ -1186,6 +1186,11 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	default:
 		es.add(path+".lingeringClose", "must be on, off or always")
 	}
+	for i, t := range h.EarlyHints {
+		if t == "" {
+			es.add(fmt.Sprintf("%s.earlyHints[%d]", path, i), "must not be empty")
+		}
+	}
 	switch h.BodyInFile {
 	case "", "on", "clean", "off":
 	default:

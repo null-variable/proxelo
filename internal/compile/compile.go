@@ -474,6 +474,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		DisableSymlinks:         disableSymlinks(h.DisableSymlinks),
 		SecureLink:              secureLink(h.SecureLink),
 		BodyInFile:              bodyInFile[h.BodyInFile],
+		EarlyHints:              h.EarlyHints,
 	}
 	switch h.MaxBodySize {
 	case "":

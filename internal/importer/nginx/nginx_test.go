@@ -1859,3 +1859,39 @@ http {
 		}
 	}
 }
+
+func TestEarlyHints(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 127.0.0.1:9000; }
+    early_hints $http2;
+    server {
+        listen 80;
+        location /a/ { proxy_pass http://app; }
+        location /b/ { early_hints $arg_h; early_hints $http3; proxy_pass http://app; }
+    }
+    server {
+        listen 81;
+        early_hints $arg_s;
+        location /c/ { proxy_pass http://app; }
+    }
+}`})
+	if h := cfg.Sites[1].Spec.HTTP; h == nil || !slices.Equal(h.EarlyHints, []string{"$arg_s"}) {
+		t.Errorf("server early_hints = %+v", h)
+	}
+	for _, e := range rep.Entries {
+		if e.Directive == "early_hints" && e.Class != Converted {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"/a/": {"$http2"}, "/b/": {"$arg_h", "$http3"}}
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		if w, ok := want[r.GetPath().GetValue()]; ok && !slices.Equal(r.GetHttp().GetEarlyHints(), w) {
+			t.Errorf("%s early_hints = %v, want %v", r.GetPath().GetValue(), r.GetHttp().GetEarlyHints(), w)
+		}
+	}
+}

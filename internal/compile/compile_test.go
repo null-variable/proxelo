@@ -1228,6 +1228,7 @@ func TestValidateHTTPSettings(t *testing.T) {
 		"disableSymlinks.from":   {DisableSymlinks: &model.DisableSymlinks{Mode: "off", From: "/srv"}},
 		"secureLink.secret":      {SecureLink: &model.SecureLink{Secret: "k", Link: "$arg_h"}},
 		"bodyInFile":             {BodyInFile: "always"},
+		"earlyHints[1]":          {EarlyHints: []string{"$http2", ""}},
 	} {
 		s := validConfig().Sites[0]
 		s.Spec.HTTP = h

@@ -1,0 +1,10 @@
+directives: [early_hints]
+requests:
+  # The 103 goes on, less hidden headers.
+  - {target: /h/a, headers: {Host: example.com, X-Hints: "1", X-Echo-Hint: "Link: </a.css>; rel=preload|X-Hide: h|X-Pad: p"}}
+  # Nothing left after hiding: no 103.
+  - {target: /h/b, headers: {Host: example.com, X-Hints: "1", X-Echo-Hint: "X-Hide: h"}}
+  # The predicate is empty or "0": dropped.
+  - {target: /h/c, headers: {Host: example.com, X-Echo-Hint: "Link: </a.css>; rel=preload"}}
+  - {target: /h/d, headers: {Host: example.com, X-Hints: "0", X-Echo-Hint: "Link: </a.css>; rel=preload"}}
+  - {target: /plain/a, headers: {Host: example.com, X-Hints: "1", X-Echo-Hint: "Link: </a.css>; rel=preload"}}

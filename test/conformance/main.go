@@ -28,6 +28,8 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/http/httptrace"
+	"net/textproto"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -257,6 +259,9 @@ type Response struct {
 	Body     string // first bytes, for the report
 	Upstream *EchoRecord
 	Err      string
+	// The 1xx responses before the final one other than 100 Continue,
+	// each as its status and sorted header lines.
+	Interim []string
 	// With Req.TLS: the certificate's subject and whether an OCSP response
 	// was stapled.
 	Cert   string
@@ -624,6 +629,20 @@ func send(ctx context.Context, client *http.Client, r Req, up *echo, scheme ...s
 			req.Header.Set(k, v)
 		}
 	}
+	var interim []string
+	req = req.WithContext(httptrace.WithClientTrace(req.Context(), &httptrace.ClientTrace{
+		Got1xxResponse: func(code int, h textproto.MIMEHeader) error {
+			if code != http.StatusContinue {
+				var lines []string
+				for k, v := range h {
+					lines = append(lines, strings.ToLower(k)+": "+strings.Join(v, ", "))
+				}
+				slices.Sort(lines)
+				interim = append(interim, fmt.Sprintf("%d %s", code, strings.Join(lines, "; ")))
+			}
+			return nil
+		},
+	}))
 	up.reset()
 	resp, err := client.Do(req)
 	if err != nil {
@@ -664,6 +683,7 @@ func send(ctx context.Context, client *http.Client, r Req, up *echo, scheme ...s
 		BodyLen:  len(body),
 		Body:     preview(body),
 		Upstream: up.last(),
+		Interim:  interim,
 	}
 	for k, v := range resp.Header {
 		out.Headers[strings.ToLower(k)] = strings.Join(v, ", ")
@@ -716,6 +736,9 @@ func compare(n, p Response, ignore []string) []string {
 	}
 	if n.Status != p.Status {
 		d = append(d, fmt.Sprintf("status: nginx %d, proxelo %d", n.Status, p.Status))
+	}
+	if !slices.Equal(n.Interim, p.Interim) {
+		d = append(d, fmt.Sprintf("interim: nginx %q, proxelo %q", n.Interim, p.Interim))
 	}
 	if n.Cert != p.Cert {
 		d = append(d, fmt.Sprintf("certificate: nginx %q, proxelo %q", n.Cert, p.Cert))

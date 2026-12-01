@@ -644,7 +644,8 @@ directives:
   - name: early_hints
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.earlyHints
   - name: error_page
     module: ngx_http_core_module
     contexts: [http, server, location, location if]

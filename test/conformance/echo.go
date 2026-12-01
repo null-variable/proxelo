@@ -85,7 +85,8 @@ func (r *EchoRecord) headerSet() []string {
 // adds response headers, "Name: value" lines joined with "|", so cases can
 // check what the proxy does with Location or Set-Cookie. X-Echo-Trailer,
 // in the same form, makes the body chunked and ends it with those trailer
-// fields.
+// fields. X-Echo-Hint, in the same form, sends a 103 Early Hints with
+// those fields before the response.
 type echo struct {
 	lns  []net.Listener
 	mu   sync.Mutex
@@ -206,6 +207,13 @@ func (e *echo) conn(c net.Conn) {
 			for _, h := range strings.Split(hs, "|") {
 				extra += strings.TrimSpace(h) + "\r\n"
 			}
+		}
+		if hs, ok := rec.header("x-echo-hint"); ok {
+			hint := ""
+			for _, h := range strings.Split(hs, "|") {
+				hint += strings.TrimSpace(h) + "\r\n"
+			}
+			fmt.Fprintf(c, "HTTP/1.1 103 Early Hints\r\n%s\r\n", hint)
 		}
 		if ts, ok := rec.header("x-echo-trailer"); ok {
 			// A chunked body ending with these trailer fields.
