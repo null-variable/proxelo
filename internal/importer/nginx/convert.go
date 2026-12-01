@@ -103,14 +103,26 @@ func Convert(tree []*Directive, files Files) (model.Config, Report) {
 			c.stream(d)
 		case "events":
 			c.note(d, Replaced, "the proxy sizes its event loop itself")
-			c.skipAll(d.Block, Replaced, "the proxy sizes its event loop itself")
+			for _, e := range d.Block {
+				switch e.Name {
+				case "worker_connections":
+					c.note(e, Replaced, "proxelo-proxy run --connections limits client connections for the whole process")
+				case "debug_connection":
+					c.note(e, Replaced, "the proxy has no debug log")
+				default:
+					c.note(e, Replaced, "the proxy sizes its event loop itself")
+					c.skipAll(e.Block, Replaced, "the proxy sizes its event loop itself")
+				}
+			}
 		case "load_module":
 			c.note(d, Unsupported, "third-party C modules are not loaded; port the logic to a WASM plugin")
 		case "worker_processes", "worker_cpu_affinity", "worker_rlimit_nofile", "worker_priority",
-			"worker_shutdown_timeout", "user", "pid", "daemon", "master_process", "lock_file",
+			"user", "pid", "daemon", "master_process", "lock_file",
 			"working_directory", "env", "thread_pool", "pcre_jit", "timer_resolution", "ssl_engine",
 			"worker_rlimit_core", "debug_points":
 			c.note(d, Replaced, "process settings belong to the proxelo up service and the systemd unit")
+		case "worker_shutdown_timeout":
+			c.note(d, Replaced, "proxelo-proxy run --drain sets how long open connections may finish")
 		case "error_log":
 			c.note(d, Replaced, "the proxy logs errors to stderr")
 		case "mail":
@@ -638,7 +650,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		c.limitNote(d, s, "limit_conn")
 		return true
 	case "limit_req_log_level", "limit_conn_log_level":
-		c.note(d, Replaced, "rejections are logged at warn")
+		c.note(d, Replaced, "rejections are not written to an error log; the access log has their status")
 		return true
 	case "auth_basic":
 		if arg(0) == "off" {
@@ -927,6 +939,17 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.http.LingeringTimeout = duration(arg(0))
 	case "reset_timedout_connection":
 		s.http.ResetTimedoutConnection = onOff(arg(0))
+	case "disable_symlinks":
+		ds := &model.DisableSymlinks{Mode: arg(0)}
+		for _, x := range a[1:] {
+			from, ok := strings.CutPrefix(x, "from=")
+			if !ok || ds.Mode == "off" {
+				c.note(d, Unsupported, "could not read "+x)
+				return true
+			}
+			ds.From = from
+		}
+		s.http.DisableSymlinks = ds
 	case "keepalive_disable":
 		s.http.KeepaliveDisable = slices.Clone(a)
 	case "server_tokens":

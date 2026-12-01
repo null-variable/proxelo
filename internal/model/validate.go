@@ -1164,6 +1164,17 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	default:
 		es.add(path+".lingeringClose", "must be on, off or always")
 	}
+	if d := h.DisableSymlinks; d != nil {
+		switch d.Mode {
+		case "on", "if_not_owner":
+		case "off":
+			if d.From != "" {
+				es.add(path+".disableSymlinks.from", "is not used with off")
+			}
+		default:
+			es.add(path+".disableSymlinks.mode", "must be on, if_not_owner or off")
+		}
+	}
 	if r := h.ValidReferers; r != nil {
 		r.validate(es, path+".validReferers")
 	}

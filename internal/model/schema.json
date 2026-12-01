@@ -776,6 +776,27 @@
         "methods"
       ]
     },
+    "DisableSymlinks": {
+      "type": "object",
+      "description": "DisableSymlinks is nginx disable_symlinks. A refused link answers 403.",
+      "properties": {
+        "from": {
+          "type": "string",
+          "description": "Template of the leading part of the path that is not checked, such as \"$document_root\" (from=). Not with \"off\"."
+        },
+        "mode": {
+          "type": "string",
+          "description": "\"on\" refuses every link, \"if_not_owner\" those whose owner differs from their target's, \"off\" follows them (to undo an outer setting)."
+        }
+      },
+      "x-order": [
+        "mode",
+        "from"
+      ],
+      "required": [
+        "mode"
+      ]
+    },
     "Discovery": {
       "type": "object",
       "description": "Discovery finds an upstream's targets with a service registry. The control plane polls it and sends what it finds to every proxy; the rest of the upstream (balancing, health checks, keepalive) applies to them as to configured targets. When the registry cannot be read the last targets found stay.",
@@ -1172,6 +1193,11 @@
           "type": "string",
           "description": "Media type of files with an unmapped extension (default_type). Empty: application/octet-stream."
         },
+        "disableSymlinks": {
+          "$ref": "#/$defs/DisableSymlinks",
+          "description": "Symbolic links in the paths of files served: static files, index, tryFiles and the file tests of if (disable_symlinks). Nil: followed.",
+          "x-nullable": true
+        },
         "etag": {
           "type": "boolean",
           "description": "Static files have an ETag (etag). Nil: true.",
@@ -1319,7 +1345,8 @@
         "lingeringTimeout",
         "resetTimedoutConnection",
         "keepaliveMinTimeout",
-        "validReferers"
+        "validReferers",
+        "disableSymlinks"
       ]
     },
     "HeaderOps": {

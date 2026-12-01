@@ -6,7 +6,9 @@ directives:
   - name: include
     module: ngx_conf_module
     contexts: [any]
-    status: missing
+    status: implemented
+    field: nginx importer
+    note: files and wildcards are expanded at import
   - name: daemon
     module: ngx_core_module
     contexts: [main]
@@ -33,7 +35,8 @@ directives:
   - name: lock_file
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: no accept mutex; the event loop is the proxy's own
   - name: worker_processes
     module: ngx_core_module
     contexts: [main]
@@ -42,11 +45,14 @@ directives:
   - name: debug_points
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: no debug build hooks
   - name: user
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: implemented
+    field: systemd unit (User=, Group=)
+    note: replaced by the process model
   - name: worker_priority
     module: ngx_core_module
     contexts: [main]
@@ -70,15 +76,20 @@ directives:
   - name: worker_shutdown_timeout
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: implemented
+    field: proxelo-proxy run --drain
   - name: working_directory
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: implemented
+    field: systemd unit (WorkingDirectory=)
+    note: replaced by the process model
   - name: env
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: implemented
+    field: systemd unit (Environment=)
+    note: replaced by the process model
   - name: load_module
     module: ngx_core_module
     contexts: [main]
@@ -110,7 +121,9 @@ directives:
   - name: worker_connections
     module: ngx_event_core_module
     contexts: [events]
-    status: missing
+    status: implemented
+    field: proxelo-proxy --connections
+    note: one limit for the whole process instead of per worker
   - name: use
     module: ngx_event_core_module
     contexts: [events]
@@ -134,7 +147,8 @@ directives:
   - name: debug_connection
     module: ngx_event_core_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: no debug build hooks
   - name: eventport_events
     module: ngx_eventport_module
     contexts: [events]
@@ -703,7 +717,8 @@ directives:
   - name: disable_symlinks
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Site/Route.spec.http.disableSymlinks
   - name: dav_methods
     module: ngx_http_dav_module
     contexts: [http, server, location]
@@ -1309,7 +1324,8 @@ directives:
   - name: limit_conn_log_level
     module: ngx_http_limit_conn_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: rejections are not written to an error log; they show in the access log status and metrics
   - name: limit_conn_status
     module: ngx_http_limit_conn_module
     contexts: [http, server, location]
@@ -1335,7 +1351,8 @@ directives:
   - name: limit_req_log_level
     module: ngx_http_limit_req_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: rejections are not written to an error log; they show in the access log status and metrics
   - name: limit_req_status
     module: ngx_http_limit_req_module
     contexts: [http, server, location]
@@ -1447,7 +1464,9 @@ directives:
   - name: http
     module: ngx_http_module
     contexts: [main]
-    status: missing
+    status: implemented
+    field: Listener, Site, Route
+    note: the block itself
   - name: mp4
     module: ngx_http_mp4_module
     contexts: [location]
@@ -3355,7 +3374,8 @@ directives:
   - name: limit_conn_log_level
     module: ngx_stream_limit_conn_module
     contexts: [stream, stream server]
-    status: missing
+    status: fixed
+    note: rejections are not written to an error log; they show in the access log status and metrics
   - name: limit_conn_dry_run
     module: ngx_stream_limit_conn_module
     contexts: [stream, stream server]

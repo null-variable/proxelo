@@ -475,6 +475,19 @@ type HTTPSettings struct {
 	// Which Referer values leave $invalid_referer empty (valid_referers).
 	// Nil: every request is valid.
 	ValidReferers *Referers `json:"validReferers,omitempty"`
+	// Symbolic links in the paths of files served: static files, index,
+	// tryFiles and the file tests of if (disable_symlinks). Nil: followed.
+	DisableSymlinks *DisableSymlinks `json:"disableSymlinks,omitempty"`
+}
+
+// DisableSymlinks is nginx disable_symlinks. A refused link answers 403.
+type DisableSymlinks struct {
+	// "on" refuses every link, "if_not_owner" those whose owner differs
+	// from their target's, "off" follows them (to undo an outer setting).
+	Mode string `json:"mode"`
+	// Template of the leading part of the path that is not checked, such
+	// as "$document_root" (from=). Not with "off".
+	From string `json:"from,omitempty"`
 }
 
 // Referers is nginx valid_referers. A Referer with an http:// or https://
@@ -548,6 +561,9 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	str(&out.KeepaliveMinTimeout, h.KeepaliveMinTimeout)
 	if h.ValidReferers != nil {
 		out.ValidReferers = h.ValidReferers
+	}
+	if h.DisableSymlinks != nil {
+		out.DisableSymlinks = h.DisableSymlinks
 	}
 	return out
 }

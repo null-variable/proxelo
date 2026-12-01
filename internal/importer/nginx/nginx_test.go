@@ -1521,3 +1521,61 @@ http {
 		}
 	}
 }
+
+func TestDisableSymlinksAndProcessDirectives(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `
+user www-data;
+worker_shutdown_timeout 10s;
+working_directory /tmp;
+env TZ;
+lock_file /run/nginx.lock;
+debug_points abort;
+events { worker_connections 1024; debug_connection 127.0.0.1; }
+http {
+    disable_symlinks if_not_owner from=$document_root;
+    limit_req_log_level warn;
+    server {
+        listen 80;
+        server_name example.com;
+        root /srv/www;
+        location / { }
+        location /strict/ { disable_symlinks on; }
+        location /open/ { disable_symlinks off; }
+    }
+}`})
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := snap.GetSites()[0]
+	if d := site.GetHttp().GetDisableSymlinks(); d.GetMode() != snapshotv1.DisableSymlinks_MODE_IF_NOT_OWNER || d.GetFrom() != "$document_root" {
+		t.Errorf("site disable_symlinks = %v", d)
+	}
+	for _, r := range site.GetRoutes() {
+		d := r.GetHttp().GetDisableSymlinks()
+		switch r.GetPath().GetValue() {
+		case "/":
+			if d.GetMode() != snapshotv1.DisableSymlinks_MODE_IF_NOT_OWNER {
+				t.Errorf("/ = %v", d)
+			}
+		case "/strict/":
+			if d.GetMode() != snapshotv1.DisableSymlinks_MODE_ON || d.GetFrom() != "" {
+				t.Errorf("/strict/ = %v", d)
+			}
+		case "/open/":
+			if d != nil {
+				t.Errorf("/open/ = %v", d)
+			}
+		}
+	}
+	for _, e := range rep.Entries {
+		want := Replaced
+		if e.Directive == "disable_symlinks" || e.Directive == "http" || e.Directive == "server" ||
+			e.Directive == "listen" || e.Directive == "server_name" || e.Directive == "root" || e.Directive == "location" {
+			want = Converted
+		}
+		if e.Class != want {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+}

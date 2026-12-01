@@ -407,6 +407,17 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 	}
 }
 
+func disableSymlinks(d *model.DisableSymlinks) *snapshotv1.DisableSymlinks {
+	if d == nil || d.Mode == "off" {
+		return nil
+	}
+	mode := snapshotv1.DisableSymlinks_MODE_ON
+	if d.Mode == "if_not_owner" {
+		mode = snapshotv1.DisableSymlinks_MODE_IF_NOT_OWNER
+	}
+	return &snapshotv1.DisableSymlinks{Mode: mode, From: d.From}
+}
+
 func referers(r *model.Referers) *snapshotv1.Referers {
 	if r == nil {
 		return nil
@@ -447,6 +458,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		ResetTimedoutConnection: on(h.ResetTimedoutConnection),
 		KeepaliveMinTimeoutMs:   millis(h.KeepaliveMinTimeout),
 		ValidReferers:           referers(h.ValidReferers),
+		DisableSymlinks:         disableSymlinks(h.DisableSymlinks),
 	}
 	switch h.MaxBodySize {
 	case "":
