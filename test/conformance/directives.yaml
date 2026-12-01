@@ -1380,9 +1380,8 @@ directives:
   - name: access_log
     module: ngx_http_log_module
     contexts: [http, server, location, location if, limit_except]
-    status: partial
+    status: implemented
     field: Policy.spec.accessLog
-    note: path, format and if=; no buffer, gzip or flush
   - name: open_log_file_cache
     module: ngx_http_log_module
     contexts: [http, server, location]

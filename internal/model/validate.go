@@ -393,6 +393,20 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		if l.EscapeNone && (l.EscapeJSON || l.Format == "json") {
 			es.add("spec.accessLog.escapeNone", "must be false with JSON escaping")
 		}
+		if l.Buffer != "" {
+			if n, err := ParseSize(l.Buffer); err != nil || n == 0 || n > math.MaxUint32 {
+				es.add("spec.accessLog.buffer", "must be a size such as \"32k\"")
+			}
+		}
+		if l.Flush != "" {
+			checkDuration(es, "spec.accessLog.flush", l.Flush)
+			if l.Buffer == "" {
+				es.add("spec.accessLog.flush", "needs buffer")
+			}
+		}
+		if l.Gzip > 9 {
+			es.add("spec.accessLog.gzip", "must be 1 to 9")
+		}
 	case PolicyRateLimit:
 		r := s.RateLimit
 		if _, err := ParseRate(r.Rate); err != nil {

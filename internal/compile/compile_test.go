@@ -1819,3 +1819,43 @@ func TestCompileTrailers(t *testing.T) {
 		}
 	}
 }
+
+func TestAccessLogBuffers(t *testing.T) {
+	logPolicy := func(id, path string, l model.AccessLogPolicy) *model.Policy {
+		l.Path = path
+		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyAccessLog, AccessLog: &l}}
+	}
+	cfg := validConfig()
+	cfg.Policies = []*model.Policy{
+		logPolicy("pol_a", "/var/log/a.log", model.AccessLogPolicy{Buffer: "32k", Flush: "5s"}),
+		// The same settings, written differently, share the file.
+		logPolicy("pol_b", "/var/log/a.log", model.AccessLogPolicy{Buffer: "32768", Flush: "5000ms", Format: "main"}),
+		logPolicy("pol_c", "/var/log/c.log.gz", model.AccessLogPolicy{Gzip: 6}),
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_a"}
+	cfg.Routes[0].Spec.Policies = []string{"pol_b"}
+	cfg.Routes[1].Spec.Policies = []string{"pol_c"}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][][3]uint32{}
+	for _, l := range snap.GetAccessLogs() {
+		got[l.GetPath()] = append(got[l.GetPath()], [3]uint32{l.GetBufferSize(), l.GetFlushMs(), l.GetGzipLevel()})
+	}
+	a := [3]uint32{32 << 10, 5000, 0}
+	if !slices.Equal(got["/var/log/a.log"], [][3]uint32{a, a}) || !slices.Equal(got["/var/log/c.log.gz"], [][3]uint32{{0, 0, 6}}) {
+		t.Errorf("logs = %v", got)
+	}
+
+	cfg.Policies[1] = logPolicy("pol_b", "/var/log/a.log", model.AccessLogPolicy{Buffer: "16k"})
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), `like policy "pol_a"`) {
+		t.Errorf("conflicting buffers: %v", err)
+	}
+
+	for i, l := range []model.AccessLogPolicy{{Buffer: "lots"}, {Buffer: "0"}, {Flush: "5s"}, {Buffer: "4k", Flush: "soon"}, {Gzip: 10}} {
+		if es := model.Validate(logPolicy("pol_x", "/var/log/x.log", l)); len(es) == 0 {
+			t.Errorf("case %d: no error", i)
+		}
+	}
+}

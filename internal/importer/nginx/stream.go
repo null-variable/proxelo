@@ -67,10 +67,12 @@ func (c *converter) stream(st *Directive) {
 
 func (c *converter) streamLog(d *Directive) *model.AccessLogPolicy {
 	l := &model.AccessLogPolicy{Path: firstArg(d.Args)}
+	// The stream format is required: access_log path format [params].
 	if len(d.Args) > 1 {
 		if f, ok := c.formats[d.Args[1]]; ok {
-			l.Format, l.EscapeJSON = f.format, f.json
+			l.Format, l.EscapeJSON, l.EscapeNone = f.format, f.json, f.none
 		}
+		logParams(l, d.Args[2:])
 	}
 	return l
 }

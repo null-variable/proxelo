@@ -37,6 +37,8 @@ var logFormats = map[string]string{
 type logKey struct {
 	path, format, cond string
 	json, none         bool
+	buffer, flushMs    uint32
+	gzip               uint32
 }
 
 // resolvePolicies returns the enabled policies listed at path, in order.
@@ -287,6 +289,40 @@ func realIP(pols []*model.Policy) *snapshotv1.RealIp {
 	return out
 }
 
+// checkLogBuffers reports access log policies that write one file with
+// different buffer, flush or gzip settings: nginx gives a file one buffer.
+func checkLogBuffers(c *compiler, policies index[*model.Policy]) {
+	type mode struct{ buffer, flush, gzip string }
+	first := map[string]struct {
+		id string
+		m  mode
+	}{}
+	for _, p := range policies.items {
+		l := p.Spec.AccessLog
+		if p.Spec.Type != model.PolicyAccessLog || l == nil || (l.Enabled != nil && !*l.Enabled) {
+			continue
+		}
+		m := mode{l.Buffer, l.Flush, strconv.FormatUint(uint64(l.Gzip), 10)}
+		if b, err := model.ParseSize(l.Buffer); err == nil {
+			m.buffer = strconv.FormatUint(b, 10)
+		}
+		if d, err := time.ParseDuration(l.Flush); err == nil {
+			m.flush = d.String()
+		}
+		f, ok := first[l.Path]
+		if !ok {
+			first[l.Path] = struct {
+				id string
+				m  mode
+			}{p.ID, m}
+			continue
+		}
+		if f.m != m {
+			c.add("policies["+p.ID+"].spec.accessLog", "writes %s like policy %q but with other buffer, flush or gzip settings", l.Path, f.id)
+		}
+	}
+}
+
 // accessLog returns the index of the snapshot access log for l, adding it on
 // first use.
 func (st *site) accessLog(l *model.AccessLogPolicy) uint32 {
@@ -294,13 +330,18 @@ func (st *site) accessLog(l *model.AccessLogPolicy) uint32 {
 	if !builtin {
 		format = l.Format
 	}
-	k := logKey{l.Path, format, l.If, l.EscapeJSON || l.Format == "json", l.EscapeNone}
+	var buffer uint64
+	if l.Buffer != "" {
+		buffer, _ = model.ParseSize(l.Buffer)
+	}
+	k := logKey{l.Path, format, l.If, l.EscapeJSON || l.Format == "json", l.EscapeNone, uint32(buffer), millis(l.Flush), l.Gzip}
 	if i, ok := st.logs[k]; ok {
 		return i
 	}
 	i := uint32(len(st.snap.AccessLogs))
 	st.snap.AccessLogs = append(st.snap.AccessLogs, &snapshotv1.AccessLog{
 		Path: k.path, Format: k.format, EscapeJson: k.json, EscapeNone: k.none, Condition: k.cond,
+		BufferSize: k.buffer, FlushMs: k.flushMs, GzipLevel: k.gzip,
 	})
 	st.logs[k] = i
 	return i

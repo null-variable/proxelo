@@ -1270,6 +1270,8 @@ http {
         location /a/ { access_log /var/log/a.log raw if=$loggable; }
         location /b/ { access_log /var/log/b.log if=$arg_log; }
         location /c/ { access_log /var/log/c.log combined buffer=32k flush=5s; }
+        location /d/ { access_log /var/log/d.log.gz combined gzip; }
+        location /e/ { access_log /var/log/e.log.gz combined gzip=6 buffer=8k; }
     }
 }`})
 	logs := map[string]*model.AccessLogPolicy{}
@@ -1284,14 +1286,19 @@ http {
 	if l := logs["/var/log/b.log"]; l == nil || l.Format != "" || l.If != "$arg_log" {
 		t.Errorf("b = %+v", l)
 	}
-	if l := logs["/var/log/c.log"]; l == nil || l.If != "" {
+	if l := logs["/var/log/c.log"]; l == nil || l.If != "" || l.Buffer != "32k" || l.Flush != "5s" || l.Gzip != 0 {
 		t.Errorf("c = %+v", l)
+	}
+	if l := logs["/var/log/d.log.gz"]; l == nil || l.Gzip != 1 || l.Buffer != "" {
+		t.Errorf("d = %+v", l)
+	}
+	if l := logs["/var/log/e.log.gz"]; l == nil || l.Gzip != 6 || l.Buffer != "8k" {
+		t.Errorf("e = %+v", l)
 	}
 	for _, e := range rep.Entries {
 		switch {
 		case e.Directive == "log_format" && e.Class != Converted,
-			e.Directive == "access_log" && e.Line < 7 && e.Class != Converted,
-			e.Directive == "access_log" && e.Line == 8 && (e.Class != ConvertedWithNote || !strings.Contains(e.Note, "buffer, flush")):
+			e.Directive == "access_log" && e.Class != Converted:
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -1299,13 +1306,24 @@ http {
 	if err != nil {
 		t.Fatal(err)
 	}
-	found := false
+	found := 0
 	for _, l := range snap.GetAccessLogs() {
-		if l.GetPath() == "/var/log/a.log" {
-			found = l.GetEscapeNone() && l.GetCondition() == "$loggable"
+		switch l.GetPath() {
+		case "/var/log/a.log":
+			if l.GetEscapeNone() && l.GetCondition() == "$loggable" {
+				found++
+			}
+		case "/var/log/c.log":
+			if l.GetBufferSize() == 32<<10 && l.GetFlushMs() == 5000 && l.GetGzipLevel() == 0 {
+				found++
+			}
+		case "/var/log/e.log.gz":
+			if l.GetBufferSize() == 8<<10 && l.GetGzipLevel() == 6 {
+				found++
+			}
 		}
 	}
-	if !found {
+	if found != 3 {
 		t.Errorf("snapshot logs = %v", snap.GetAccessLogs())
 	}
 }
@@ -2100,6 +2118,27 @@ http {
 	if x == nil || x.Ranges || !x.ProxyRecursive || !slices.Equal(x.Proxies, []string{"10.0.0.0/8", "127.0.0.1"}) ||
 		len(x.Entries) != 3 || !x.Entries[2].Delete {
 		t.Errorf("x = %+v", x)
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStreamAccessLogParams(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+stream {
+    log_format basic '$remote_addr $status';
+    access_log /var/log/s.log.gz basic gzip=4 buffer=16k flush=2s if=$x;
+    server { listen 9000; proxy_pass 127.0.0.1:9001; }
+}`})
+	var l *model.AccessLogPolicy
+	for _, p := range cfg.Policies {
+		if p.Spec.AccessLog != nil {
+			l = p.Spec.AccessLog
+		}
+	}
+	if l == nil || l.Format != "$remote_addr $status" || l.Gzip != 4 || l.Buffer != "16k" || l.Flush != "2s" || l.If != "$x" {
+		t.Fatalf("log = %+v", l)
 	}
 	if _, err := compile.Compile(cfg, 1); err != nil {
 		t.Fatal(err)

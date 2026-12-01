@@ -763,20 +763,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			c.note(d, ConvertedWithNote, "relative path resolved against /var/log/nginx")
 			return true
 		}
-		var dropped []string
-		for _, x := range a[min(len(a), opts):] {
-			if v, ok := strings.CutPrefix(x, "if="); ok {
-				l.If = v
-			} else {
-				k, _, _ := strings.Cut(x, "=")
-				dropped = append(dropped, k)
-			}
-		}
-		if len(dropped) > 0 {
-			s.accessLog, s.logOff = l, false
-			c.note(d, ConvertedWithNote, strings.Join(dropped, ", ")+": lines are written as requests finish, uncompressed")
-			return true
-		}
+		logParams(l, a[min(len(a), opts):])
 		s.accessLog, s.logOff = l, false
 	case "gzip":
 		if arg(0) == "on" {
@@ -1255,6 +1242,27 @@ func zeroOff(d string) string {
 		return ""
 	}
 	return d
+}
+
+// logParams sets access_log's if=, buffer=, flush= and gzip on l.
+func logParams(l *model.AccessLogPolicy, params []string) {
+	for _, x := range params {
+		k, v, _ := strings.Cut(x, "=")
+		switch k {
+		case "if":
+			l.If = v
+		case "buffer":
+			l.Buffer = v
+		case "flush":
+			l.Flush = duration(v)
+		case "gzip":
+			// gzip alone is level 1, nginx's Z_BEST_SPEED.
+			l.Gzip = 1
+			if v != "" {
+				l.Gzip = atou(v)
+			}
+		}
+	}
 }
 
 func duration(v string) string {

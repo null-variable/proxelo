@@ -1454,6 +1454,18 @@ type AccessLogPolicy struct {
 	// Template; a request it expands to "" or "0" for is not logged (nginx
 	// access_log if=).
 	If string `json:"if,omitempty"`
+	// Lines collect in a buffer of this size per file, such as "32k", and
+	// are written when it is full, after flush, and on reopen and exit
+	// (nginx access_log buffer=). Empty: each line as its request
+	// finishes; with gzip, 64k. Logs to one file must agree on buffer,
+	// flush and gzip.
+	Buffer string `json:"buffer,omitempty"`
+	// Longest time a buffered line waits, such as "5s" (nginx flush=).
+	// Needs buffer.
+	Flush string `json:"flush,omitempty"`
+	// Each write is one gzip member at this level, 1 to 9 (nginx gzip).
+	// Zero: plain.
+	Gzip uint32 `json:"gzip,omitempty"`
 	// False turns logging off for the routes it applies to.
 	Enabled *bool `json:"enabled,omitempty"`
 }

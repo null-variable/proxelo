@@ -104,6 +104,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 	upstreams := newIndex(c, "upstreams", cfg.Upstreams)
 	certs := newIndex(c, "certificates", cfg.Certificates)
 	policies := newIndex(c, "policies", cfg.Policies)
+	checkLogBuffers(c, policies)
 
 	snap := &snapshotv1.Snapshot{Revision: revision}
 	snap.Lookups = c.lookups(newIndex(c, "lookups", cfg.Lookups))
