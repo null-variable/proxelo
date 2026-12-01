@@ -1,0 +1,323 @@
+{
+ "listeners": [
+  {
+   "id": "lst_main",
+   "name": "main",
+   "spec": {
+    "address": "127.0.0.1:18480",
+    "defaultSite": "site_main"
+   }
+  }
+ ],
+ "sites": [
+  {
+   "id": "site_main",
+   "name": "main",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "policies": [
+     "pol_server"
+    ],
+    "routes": [
+     "rt_ret",
+     "rt_nf",
+     "rt_always",
+     "rt_merge",
+     "rt_off",
+     "rt_p",
+     "rt_pt"
+    ]
+   }
+  }
+ ],
+ "upstreams": [
+  {
+   "id": "up_backend",
+   "name": "backend",
+   "spec": {
+    "targets": [
+     {
+      "address": "127.0.0.1:18481"
+     }
+    ]
+   }
+  }
+ ],
+ "policies": [
+  {
+   "id": "pol_server",
+   "name": "server",
+   "spec": {
+    "type": "headers",
+    "headers": {
+     "trailers": {
+      "add": [
+       {
+        "name": "X-Server",
+        "value": "s"
+       }
+      ]
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_ret",
+   "name": "ret",
+   "spec": {
+    "type": "headers",
+    "headers": {
+     "trailers": {
+      "add": [
+       {
+        "name": "X-Uri",
+        "value": "$uri"
+       },
+       {
+        "name": "X-Empty",
+        "value": ""
+       }
+      ],
+      "replace": true
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_nf",
+   "name": "nf",
+   "spec": {
+    "type": "headers",
+    "headers": {
+     "trailers": {
+      "add": [
+       {
+        "name": "X-Nf",
+        "value": "n"
+       }
+      ],
+      "replace": true
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_always",
+   "name": "always",
+   "spec": {
+    "type": "headers",
+    "headers": {
+     "trailers": {
+      "add": [
+       {
+        "name": "X-A",
+        "value": "a",
+        "always": true
+       },
+       {
+        "name": "X-B",
+        "value": "b"
+       }
+      ],
+      "replace": true
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_merge",
+   "name": "merge",
+   "spec": {
+    "type": "headers",
+    "headers": {
+     "trailers": {
+      "add": [
+       {
+        "name": "X-M",
+        "value": "m"
+       }
+      ]
+     },
+     "response": {
+      "set": {
+       "X-H": "h"
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_off",
+   "name": "off",
+   "spec": {
+    "type": "headers",
+    "headers": {
+     "trailers": {
+      "add": [],
+      "replace": true
+     }
+    }
+   }
+  }
+ ],
+ "routes": [
+  {
+   "id": "rt_ret",
+   "name": "ret",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/ret/"
+     }
+    },
+    "action": {
+     "type": "return",
+     "return": {
+      "status": 200,
+      "text": "hello\n"
+     }
+    },
+    "policies": [
+     "pol_ret"
+    ]
+   }
+  },
+  {
+   "id": "rt_nf",
+   "name": "nf",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/nf/"
+     }
+    },
+    "action": {
+     "type": "return",
+     "return": {
+      "status": 404,
+      "text": "nope\n"
+     }
+    },
+    "policies": [
+     "pol_nf"
+    ]
+   }
+  },
+  {
+   "id": "rt_always",
+   "name": "always",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/always/"
+     }
+    },
+    "action": {
+     "type": "return",
+     "return": {
+      "status": 404,
+      "text": "nope\n"
+     }
+    },
+    "policies": [
+     "pol_always"
+    ]
+   }
+  },
+  {
+   "id": "rt_merge",
+   "name": "merge",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/merge/"
+     }
+    },
+    "action": {
+     "type": "return",
+     "return": {
+      "status": 200,
+      "text": "m\n"
+     }
+    },
+    "policies": [
+     "pol_merge"
+    ]
+   }
+  },
+  {
+   "id": "rt_off",
+   "name": "off",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/off/"
+     }
+    },
+    "action": {
+     "type": "return",
+     "return": {
+      "status": 200,
+      "text": "o\n"
+     }
+    },
+    "policies": [
+     "pol_off"
+    ]
+   }
+  },
+  {
+   "id": "rt_p",
+   "name": "p",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/p/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_backend"
+     }
+    }
+   }
+  },
+  {
+   "id": "rt_pt",
+   "name": "pt",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/pt/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_backend",
+      "passTrailers": true,
+      "hideHeaders": [
+       "X-Hidden"
+      ]
+     }
+    }
+   }
+  }
+ ]
+}

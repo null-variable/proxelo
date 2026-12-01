@@ -63,6 +63,7 @@ func (st *site) resolvePolicies(path string, ids []string) []*model.Policy {
 type effect struct {
 	response  *snapshotv1.HeaderOps
 	request   *snapshotv1.HeaderOps
+	trailers  []*snapshotv1.HeaderValue
 	log       *uint32
 	access    *snapshotv1.Access
 	bandwidth *snapshotv1.Bandwidth
@@ -116,7 +117,7 @@ func (h *headerSet) apply(o model.HeaderOps) {
 		h.remove[k] = true
 	}
 	for _, a := range o.Add {
-		h.add = append(h.add, &snapshotv1.HeaderValue{Name: a.Name, Value: a.Value, Always: o.Always})
+		h.add = append(h.add, &snapshotv1.HeaderValue{Name: a.Name, Value: a.Value, Always: o.Always || a.Always})
 	}
 }
 
@@ -139,7 +140,7 @@ func (h *headerSet) ops() *snapshotv1.HeaderOps {
 
 // effective folds a full policy list, outermost first.
 func (st *site) effective(all []*model.Policy) effect {
-	resp, req := newHeaderSet(), newHeaderSet()
+	resp, req, trail := newHeaderSet(), newHeaderSet(), newHeaderSet()
 	var e effect
 	var log *model.AccessLogPolicy
 	a := &snapshotv1.Access{}
@@ -149,6 +150,7 @@ func (st *site) effective(all []*model.Policy) effect {
 			if h := p.Spec.Headers; h != nil {
 				resp.apply(h.Response)
 				req.apply(h.Request)
+				trail.apply(h.Trailers)
 			}
 		case model.PolicyAccessLog:
 			log = p.Spec.AccessLog
@@ -167,6 +169,9 @@ func (st *site) effective(all []*model.Policy) effect {
 				e.bandwidth = &snapshotv1.Bandwidth{Rate: rate, After: after}
 			}
 		case model.PolicyIPAccess:
+			if p.Spec.IPAccess.Replace {
+				a.Rules = nil
+			}
 			a.Rules = append(a.Rules, accessRules(p.Spec.IPAccess)...)
 		case model.PolicyBasicAuth:
 			if b := p.Spec.BasicAuth; b != nil {
@@ -203,6 +208,9 @@ func (st *site) effective(all []*model.Policy) effect {
 		e.access = a
 	}
 	e.response, e.request = resp.ops(), req.ops()
+	if t := trail.ops(); t != nil {
+		e.trailers = append(t.Set, t.Add...)
+	}
 	if log != nil && (log.Enabled == nil || *log.Enabled) {
 		e.log = proto.Uint32(st.accessLog(log))
 	}

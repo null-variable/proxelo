@@ -340,8 +340,10 @@ func (c *converter) server(d *Directive, sc scope) {
 	if p := c.realIPPolicy(sc.realIP); p != "" {
 		site.Spec.Policies = append(site.Spec.Policies, p)
 	}
-	// The site carries the server level's policies; routes add theirs.
-	site.Spec.Policies = append(site.Spec.Policies, c.scopePolicies(sc, scope{})...)
+	// The site carries the http level's policies, then the server level's;
+	// routes add theirs.
+	site.Spec.Policies = append(site.Spec.Policies, c.httpPolicies...)
+	site.Spec.Policies = append(site.Spec.Policies, c.scopePolicies(&sc, c.httpScope)...)
 	for _, l := range locations {
 		if id := c.location(s, l, sc); id != "" {
 			site.Spec.Routes = append(site.Spec.Routes, id)
@@ -638,7 +640,7 @@ func (c *converter) rewriteStep(e *Directive, block func([]*Directive) string) (
 func ifDirective(name string) bool {
 	switch name {
 	case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass",
-		"add_header", "expires", "root", "error_page", "access_log", "gzip", "limit_rate", "limit_rate_after",
+		"add_header", "add_trailer", "add_header_inherit", "add_trailer_inherit", "expires", "root", "error_page", "access_log", "gzip", "limit_rate", "limit_rate_after",
 		"charset", "source_charset", "override_charset", "ssi", "sendfile", "rewrite_log", "uninitialized_variable_warn":
 		return true
 	}
@@ -924,7 +926,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 		}
 	}
 	// Policies: what this location sets over its parent.
-	r.Spec.Policies = c.scopePolicies(sc, parentScope)
+	r.Spec.Policies = c.scopePolicies(&sc, parentScope)
 	if m, ok := actionModule(r.Spec.Action); ok {
 		if id := c.cachePolicy(&sc, m); id != "" {
 			r.Spec.Policies = append(r.Spec.Policies, id)
@@ -1001,7 +1003,7 @@ func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.
 			s.pending = append(s.pending, func() { s.resolveNamed(&ep.Route) })
 		}
 	}
-	r.Spec.Policies = c.scopePolicies(sc, parent)
+	r.Spec.Policies = c.scopePolicies(&sc, parent)
 	if action != nil {
 		if m, ok := actionModule(*action); ok {
 			if id := c.cachePolicy(&sc, m); id != "" {
@@ -1100,6 +1102,7 @@ func (c *converter) proxyBase(up string, sc scope, m upstreamModule) model.Proxy
 		PassHeaders: slices.Clone(u.passHeaders), HideHeaders: slices.Clone(u.hideHeaders),
 		LimitRate: u.limitRate, Bind: u.bind,
 		NextUpstreamTimeout: u.nextTimeout, SocketKeepalive: u.socketKeep,
+		PassTrailers: u.passTrailers,
 	}
 	if len(u.nextUpstream) > 0 || u.nextTries != 0 {
 		on := []string{}
@@ -1262,7 +1265,7 @@ func (c *converter) limitExcept(d *Directive, r *model.Route, parent scope) {
 	for _, m := range d.Args {
 		methods = append(methods, strings.ToUpper(m))
 	}
-	pols := c.scopePolicies(inner, scope{})
+	pols := c.scopePolicies(&inner, scope{})
 	// Only access policies apply inside limitExcept.
 	pols = slices.DeleteFunc(pols, func(id string) bool {
 		for _, p := range c.cfg.Policies {

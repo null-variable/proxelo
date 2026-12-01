@@ -46,6 +46,10 @@ type converter struct {
 	files  Files
 	cfg    model.Config
 	report Report
+	// The http block's scope and the policies it sets, which every site
+	// starts with.
+	httpScope    scope
+	httpPolicies []string
 	// Upstream name to ID.
 	upstreams map[string]string
 	// Listener address to ID.
@@ -198,18 +202,23 @@ type scope struct {
 	mirrorNoBody bool
 	// Core HTTP settings set at this level, and how request heads are read
 	// (server level and above).
-	http       model.HTTPSettings
-	head       model.RequestHead
+	http model.HTTPSettings
+	head model.RequestHead
 	// http2_max_concurrent_streams (server level and above).
 	h2Streams uint32
 	// The server's server_name arguments, for valid_referers server_names.
 	serverNames []string
-	addHeader  []header
-	setHeader  []header
-	errorPages []model.ErrorPage
-	rules      []model.IPRule
-	limitReq   []limitReq
-	limitConn  []limitConn
+	// add_header and add_trailer as set at this level or inherited
+	// (headers and trailers); *Inherit are add_header_inherit and
+	// add_trailer_inherit, "" for on.
+	addHeader                     []header
+	addTrailer                    []header
+	headerInherit, trailerInherit string
+	setHeader                     []header
+	errorPages                    []model.ErrorPage
+	rules                         []model.IPRule
+	limitReq                      []limitReq
+	limitConn                     []limitConn
 	// limit_req_status, limit_req_dry_run and the limit_conn twins.
 	reqStatus, connStatus uint32
 	reqDry, connDry       bool
@@ -280,6 +289,8 @@ type upstreamSettings struct {
 	nextTimeout  string
 	socketKeep   bool
 	intercept    bool
+	// proxy_pass_trailers.
+	passTrailers bool
 	passHeaders  []string
 	hideHeaders  []string
 	limitRate    string
@@ -387,6 +398,9 @@ func (c *converter) http(h *Directive) {
 	}
 	// nginx picks the first server of a listen socket as its default unless
 	// one says default_server; the converter does the same.
+	// The http level's policies, made once and shared by every site.
+	c.httpPolicies = c.scopePolicies(&top, scope{})
+	c.httpScope = top
 	for _, s := range servers {
 		c.server(s, top.clone())
 	}
@@ -554,6 +568,18 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		}
 	case "add_header":
 		s.addHeader = append(slices.Clip(fresh(s, "add_header", s.addHeader)), header{arg(0), arg(1), arg(2) == "always"})
+	case "add_trailer":
+		s.addTrailer = append(slices.Clip(fresh(s, "add_trailer", s.addTrailer)), header{arg(0), arg(1), arg(2) == "always"})
+	case "add_header_inherit", "add_trailer_inherit":
+		v := arg(0)
+		if v == "on" {
+			v = ""
+		}
+		if d.Name == "add_header_inherit" {
+			s.headerInherit = v
+		} else {
+			s.trailerInherit = v
+		}
 	case "proxy_set_header", "grpc_set_header":
 		if slices.Contains(model.ReservedHeaders, strings.ToLower(arg(0))) {
 			c.note(d, Replaced, arg(0)+" is set by the proxy")
@@ -1715,6 +1741,11 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		u.nextTimeout = zeroOff(duration(arg(0)))
 	case "socket_keepalive":
 		u.socketKeep = arg(0) == "on"
+	case "pass_trailers":
+		if m != modProxy {
+			return false, true
+		}
+		u.passTrailers = arg(0) == "on"
 	case "intercept_errors":
 		if m == modMemcached {
 			return false, true

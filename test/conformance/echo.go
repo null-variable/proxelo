@@ -83,7 +83,9 @@ func (r *EchoRecord) headerSet() []string {
 // A request with X-Echo-Status gets that status instead, with a Basic
 // challenge for 401, so cases can make the upstream refuse. X-Echo-Header
 // adds response headers, "Name: value" lines joined with "|", so cases can
-// check what the proxy does with Location or Set-Cookie.
+// check what the proxy does with Location or Set-Cookie. X-Echo-Trailer,
+// in the same form, makes the body chunked and ends it with those trailer
+// fields.
 type echo struct {
 	lns  []net.Listener
 	mu   sync.Mutex
@@ -205,8 +207,18 @@ func (e *echo) conn(c net.Conn) {
 				extra += strings.TrimSpace(h) + "\r\n"
 			}
 		}
-		fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nX-Upstream: echo\r\n%sConnection: %s\r\n\r\n%s",
-			status, http.StatusText(status), len(resp), extra, conn, resp)
+		if ts, ok := rec.header("x-echo-trailer"); ok {
+			// A chunked body ending with these trailer fields.
+			trailer := ""
+			for _, t := range strings.Split(ts, "|") {
+				trailer += strings.TrimSpace(t) + "\r\n"
+			}
+			fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\nX-Upstream: echo\r\n%sConnection: %s\r\n\r\n%x\r\n%s\r\n0\r\n%s\r\n",
+				status, http.StatusText(status), extra, conn, len(resp), resp, trailer)
+		} else {
+			fmt.Fprintf(c, "HTTP/1.1 %d %s\r\nContent-Type: text/plain\r\nContent-Length: %d\r\nX-Upstream: echo\r\n%sConnection: %s\r\n\r\n%s",
+				status, http.StatusText(status), len(resp), extra, conn, resp)
+		}
 		if closeConn {
 			return
 		}

@@ -834,6 +834,10 @@ type ProxyAction struct {
 	NextUpstreamTimeout string `json:"nextUpstreamTimeout,omitempty"`
 	// SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive).
 	SocketKeepalive bool `json:"socketKeepalive,omitempty"`
+	// The upstream's trailer fields go on to the client, less the hidden
+	// headers (nginx proxy_pass_trailers). Only for proxy actions; grpc
+	// always passes them.
+	PassTrailers bool `json:"passTrailers,omitempty"`
 }
 
 // ProxyBuffering is how bodies move between the client and the upstream.
@@ -1267,13 +1271,17 @@ type PolicySpec struct {
 	Filters     *FiltersPolicy     `json:"filters,omitempty"`
 }
 
-// HeadersPolicy replaces nginx add_header, proxy_set_header and
-// proxy_hide_header. Several headers policies merge by header name, the
-// closer one winning.
+// HeadersPolicy replaces nginx add_header, add_trailer, proxy_set_header
+// and proxy_hide_header. Several headers policies merge by header name,
+// the closer one winning.
 type HeadersPolicy struct {
 	Response HeaderOps `json:"response,omitzero"`
 	// Headers of the request sent upstream.
 	Request HeaderOps `json:"request,omitzero"`
+	// Trailer fields of responses (nginx add_trailer); no Remove. A
+	// response with a trailer for its status is sent chunked; HTTP/1.0
+	// clients and HEAD requests get none, and empty values are left out.
+	Trailers HeaderOps `json:"trailers,omitzero"`
 }
 
 type HeaderOps struct {
@@ -1295,6 +1303,9 @@ type HeaderOps struct {
 type HeaderValue struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
+	// Response headers and trailers only: send with every status, like
+	// HeaderOps.Always for this one.
+	Always bool `json:"always,omitempty"`
 }
 
 // AccessLogPolicy is nginx access_log with log_format. One applies: the
@@ -1366,6 +1377,9 @@ type BandwidthPolicy struct {
 // match allows. A denied request gets 403.
 type IPAccessPolicy struct {
 	Rules []IPRule `json:"rules"`
+	// Drop the rules of outer policies (nginx allow and deny at a level
+	// replace the inherited ones).
+	Replace bool `json:"replace,omitempty"`
 }
 
 type IPRule struct {

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"math"
 	"os"
 	"path/filepath"
@@ -1113,6 +1114,7 @@ func TestValidateProxyRequestEdits(t *testing.T) {
 		"spec.action.memcached.passHeaders": {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", PassHeaders: []string{"Date"}}}},
 		"spec.action.memcached.limitRate":   {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", LimitRate: "1k"}}},
 		"spec.action.gateway.request":       {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Request: &model.UpstreamRequest{}}}},
+		"spec.action.grpc.passTrailers":     {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", PassTrailers: true}},
 	} {
 		r := &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{Match: model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, Action: a}}
 		if es := model.Validate(r); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
@@ -1635,5 +1637,54 @@ func TestCompileStubStatusAndHTTP2Streams(t *testing.T) {
 	}
 	if n := snap.GetListeners()[0].GetHttp2MaxConcurrentStreams(); n != 64 {
 		t.Errorf("streams = %d", n)
+	}
+}
+
+func TestCompileTrailers(t *testing.T) {
+	cfg := validConfig()
+	pol := func(id string, h model.HeadersPolicy) *model.Policy {
+		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &h}}
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_site"}
+	cfg.Routes[0].Spec.Policies = []string{"pol_route"}
+	cfg.Policies = []*model.Policy{
+		pol("pol_site", model.HeadersPolicy{Trailers: model.HeaderOps{Set: map[string]string{"X-S": "s"}}}),
+		pol("pol_route", model.HeadersPolicy{Trailers: model.HeaderOps{
+			Set: map[string]string{"X-R": "r"},
+			Add: []model.HeaderValue{{Name: "X-A", Value: "a", Always: true}},
+		}}),
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	str := func(hs []*snapshotv1.HeaderValue) string {
+		var out []string
+		for _, h := range hs {
+			out = append(out, fmt.Sprintf("%s=%s/%v", h.GetName(), h.GetValue(), h.GetAlways()))
+		}
+		return strings.Join(out, " ")
+	}
+	site := snap.GetSites()[0]
+	if got := str(site.GetResponseTrailers()); got != "X-S=s/false" {
+		t.Errorf("site trailers = %s", got)
+	}
+	routes := site.GetRoutes()
+	if got := str(routes[0].GetResponseTrailers()); got != "X-R=r/false X-S=s/false X-A=a/true" {
+		t.Errorf("route trailers = %s", got)
+	}
+	if got := str(routes[1].GetResponseTrailers()); got != "X-S=s/false" {
+		t.Errorf("inherited trailers = %s", got)
+	}
+
+	bad := pol("pol_bad", model.HeadersPolicy{
+		Trailers: model.HeaderOps{Remove: []string{"X-S"}},
+		Request:  model.HeaderOps{Add: []model.HeaderValue{{Name: "X-Q", Value: "q", Always: true}}},
+	})
+	es := model.Validate(bad)
+	for _, want := range []string{"spec.headers.trailers.remove", "spec.headers.request.add[0].always"} {
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == want }) {
+			t.Errorf("%s: got %v", want, es)
+		}
 	}
 }

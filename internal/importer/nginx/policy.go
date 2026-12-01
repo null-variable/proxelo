@@ -44,25 +44,21 @@ func (c *converter) realIPPolicy(r *model.RealIPPolicy) string {
 // family the level resets in nginx terms (an array directive set here)
 // replaces the parent's: add_header and proxy_set_header set here drop the
 // inherited ones (HeaderOps.Replace).
-func (c *converter) scopePolicies(s, parent scope) []string {
+// add_header and add_trailer follow add_header_inherit and
+// add_trailer_inherit; s keeps the lists that result, which nested levels
+// inherit.
+func (c *converter) scopePolicies(s *scope, parent scope) []string {
 	var out []string
-	if s.set["add_header"] || s.set["proxy_set_header"] {
+	var hset, tset bool
+	s.addHeader, hset = inherit(s.addHeader, parent.addHeader, s.set["add_header"], s.headerInherit)
+	s.addTrailer, tset = inherit(s.addTrailer, parent.addTrailer, s.set["add_trailer"], s.trailerInherit)
+	if hset || tset || s.set["proxy_set_header"] {
 		h := &model.HeadersPolicy{}
-		if s.set["add_header"] {
-			always := false
-			for _, x := range s.addHeader {
-				if h.Response.Set == nil {
-					h.Response.Set = map[string]string{}
-				}
-				if _, dup := h.Response.Set[x.name]; dup {
-					h.Response.Add = append(h.Response.Add, model.HeaderValue{Name: x.name, Value: x.value})
-				} else {
-					h.Response.Set[x.name] = x.value
-				}
-				always = always || x.always
-			}
-			h.Response.Always = always
-			h.Response.Replace = len(parent.addHeader) > 0
+		if hset {
+			h.Response = headerOps(s.addHeader, len(parent.addHeader) > 0)
+		}
+		if tset {
+			h.Trailers = trailerOps(s.addTrailer, len(parent.addTrailer) > 0)
 		}
 		if s.set["proxy_set_header"] {
 			for _, x := range s.setHeader {
@@ -76,7 +72,8 @@ func (c *converter) scopePolicies(s, parent scope) []string {
 		out = append(out, c.policy("headers", model.PolicySpec{Type: model.PolicyHeaders, Headers: h}))
 	}
 	if s.set["access"] && len(s.rules) > 0 {
-		out = append(out, c.policy("ip-access", model.PolicySpec{Type: model.PolicyIPAccess, IPAccess: &model.IPAccessPolicy{Rules: s.rules}}))
+		ip := &model.IPAccessPolicy{Rules: s.rules, Replace: len(parent.rules) > 0}
+		out = append(out, c.policy("ip-access", model.PolicySpec{Type: model.PolicyIPAccess, IPAccess: ip}))
 	}
 	if s.set["limit_req"] {
 		for _, l := range s.limitReq {
@@ -117,7 +114,7 @@ func (c *converter) scopePolicies(s, parent scope) []string {
 		g := *s.gzip
 		out = append(out, c.policy("compression", model.PolicySpec{Type: model.PolicyCompression, Compression: &g}))
 	}
-	if f, ok := c.filtersPolicy(s, parent); ok {
+	if f, ok := c.filtersPolicy(*s, parent); ok {
 		out = append(out, c.policy("filters", model.PolicySpec{Type: model.PolicyFilters, Filters: f}))
 	}
 	if s.rate != "" && (s.rate != parent.rate || s.after != parent.after) && s.rate != "0" {
@@ -407,4 +404,47 @@ func varsExpr(vars []string) string {
 		parts = append(parts, fmt.Sprintf(`(%[2]q in %[1]s && %[1]s[%[2]q] != "" && %[1]s[%[2]q] != "0")`, m, k))
 	}
 	return strings.Join(parts, " || ")
+}
+
+// inherit is nginx's merge of an add_header or add_trailer list (own, set
+// at this level) with the parent's by add_header_inherit or
+// add_trailer_inherit (mode "" for on): the effective list, and whether it
+// differs from the parent's so the level needs its own.
+func inherit(own, parent []header, set bool, mode string) ([]header, bool) {
+	switch {
+	case mode == "off" && !set:
+		return nil, len(parent) > 0
+	case mode == "merge" && set:
+		return append(slices.Clip(own), parent...), true
+	}
+	return own, set
+}
+
+// headerOps is a headers policy's response operations for the add_header
+// list hs, dropping the outer ones when replace. Repeated names are added
+// after the first.
+func headerOps(hs []header, replace bool) model.HeaderOps {
+	o := model.HeaderOps{Replace: replace}
+	for _, x := range hs {
+		if _, dup := o.Set[x.name]; dup {
+			o.Add = append(o.Add, model.HeaderValue{Name: x.name, Value: x.value, Always: x.always})
+		} else {
+			if o.Set == nil {
+				o.Set = map[string]string{}
+			}
+			o.Set[x.name] = x.value
+			o.Always = o.Always || x.always
+		}
+	}
+	return o
+}
+
+// trailerOps is a headers policy's trailer operations for the add_trailer
+// list hs: added in order, as nginx sends them.
+func trailerOps(hs []header, replace bool) model.HeaderOps {
+	o := model.HeaderOps{Replace: replace}
+	for _, x := range hs {
+		o.Add = append(o.Add, model.HeaderValue{Name: x.name, Value: x.value, Always: x.always})
+	}
+	return o
 }

@@ -200,7 +200,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		}
 		st.sitePolicies = st.resolvePolicies(base+".policies", s.Spec.Policies)
 		eff := st.effective(st.sitePolicies)
-		out.ResponseHeaders = eff.response
+		out.ResponseHeaders, out.ResponseTrailers = eff.response, eff.trailers
 		out.AccessLog = eff.log
 		out.RealIp = realIP(st.sitePolicies)
 		out.Compression = compression(st.sitePolicies)
@@ -809,6 +809,7 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 	out.ErrorPages = st.errorPages(fmt.Sprintf("routes[%s].spec.errorPages", r.ID), r.Spec.ErrorPages)
 	eff := st.effective(pols)
 	out.ResponseHeaders, out.RequestHeaders, out.AccessLog = eff.response, eff.request, eff.log
+	out.ResponseTrailers = eff.trailers
 	out.Access, out.Bandwidth = eff.access, eff.bandwidth
 	out.Compression = compression(pols)
 	out.Filters = filters(pols)
@@ -931,6 +932,7 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	for _, h := range p.HideHeaders {
 		pa.HideHeaders = append(pa.HideHeaders, strings.ToLower(h))
 	}
+	pa.PassTrailers = p.PassTrailers
 	pa.LimitRate, _ = model.ParseSize(p.LimitRate)
 	pa.Bind = p.Bind
 	pa.NextUpstreamTimeoutMs = millis(p.NextUpstreamTimeout)

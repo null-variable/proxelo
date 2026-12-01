@@ -668,6 +668,14 @@ func send(ctx context.Context, client *http.Client, r Req, up *echo, scheme ...s
 	for k, v := range resp.Header {
 		out.Headers[strings.ToLower(k)] = strings.Join(v, ", ")
 	}
+	// The framing and trailer fields, which net/http keeps apart; the
+	// trailers are read with the body.
+	if len(resp.TransferEncoding) > 0 {
+		out.Headers["transfer-encoding"] = strings.Join(resp.TransferEncoding, ", ")
+	}
+	for k, v := range resp.Trailer {
+		out.Headers["trailer:"+strings.ToLower(k)] = strings.Join(v, ", ")
+	}
 	if n, err := strconv.Atoi(out.Headers["content-length"]); err == nil && grew != 0 {
 		out.Headers["content-length"] = strconv.Itoa(n + grew)
 	}

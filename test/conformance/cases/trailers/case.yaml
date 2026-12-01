@@ -1,0 +1,16 @@
+directives: [add_trailer, add_trailer_inherit, add_header_inherit, proxy_pass_trailers]
+# add_trailer at http and location level: chunked framing, $uri, an empty
+# value left out, the safe statuses and always; add_trailer_inherit merge
+# and off, add_header_inherit merge; proxy_pass_trailers off and on with a
+# hidden field; HTTP/1.0 and HEAD get no trailers.
+requests:
+  - {target: /ret/a, headers: {Host: example.com}}
+  - {target: /ret/a, method: HEAD, headers: {Host: example.com}}
+  - {target: /nf/, headers: {Host: example.com}}
+  - {target: /always/, headers: {Host: example.com}}
+  - {target: /merge/, headers: {Host: example.com}}
+  - {target: /off/, headers: {Host: example.com}}
+  - {target: /other, headers: {Host: example.com}}
+  - {target: /p/, headers: {Host: example.com, X-Echo-Trailer: "X-Up: u|X-Hidden: h"}}
+  - {target: /pt/, headers: {Host: example.com, X-Echo-Trailer: "X-Up: u|X-Hidden: h"}}
+  - {target: /pt/, headers: {Host: example.com}}

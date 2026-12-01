@@ -363,8 +363,17 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 	case PolicyHeaders:
 		s.Headers.Response.validate(es, "spec.headers.response")
 		s.Headers.Request.validate(es, "spec.headers.request")
+		s.Headers.Trailers.validate(es, "spec.headers.trailers")
 		if s.Headers.Request.Always {
 			es.add("spec.headers.request.always", "applies to responses only")
+		}
+		for i, h := range s.Headers.Request.Add {
+			if h.Always {
+				es.add(fmt.Sprintf("spec.headers.request.add[%d].always", i), "applies to responses only")
+			}
+		}
+		if len(s.Headers.Trailers.Remove) > 0 {
+			es.add("spec.headers.trailers.remove", "trailers can only be set or added")
 		}
 	case PolicyAccessLog:
 		l := s.AccessLog
@@ -1613,6 +1622,9 @@ func (p *ProxyAction) onlyProxy(es *FieldErrors, path string) {
 	}
 	if p.Request != nil {
 		es.add(path+".request", "only for proxy actions")
+	}
+	if p.PassTrailers {
+		es.add(path+".passTrailers", "only for proxy actions")
 	}
 }
 

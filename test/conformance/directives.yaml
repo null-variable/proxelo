@@ -1241,15 +1241,18 @@ directives:
   - name: add_trailer
     module: ngx_http_headers_filter_module
     contexts: [http, server, location, location if]
-    status: missing
+    status: implemented
+    field: Policy headers.trailers.set/add, always
   - name: add_header_inherit
     module: ngx_http_headers_filter_module
     contexts: [http, server, location, location if]
-    status: missing
+    status: implemented
+    field: Policy headers.response.replace (importer resolves off and merge)
   - name: add_trailer_inherit
     module: ngx_http_headers_filter_module
     contexts: [http, server, location, location if]
-    status: missing
+    status: implemented
+    field: Policy headers.trailers.replace (importer resolves off and merge)
   - name: image_filter
     module: ngx_http_image_filter_module
     contexts: [location]
@@ -1602,7 +1605,8 @@ directives:
   - name: proxy_pass_trailers
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.proxy.passTrailers
   - name: proxy_buffer_size
     module: ngx_http_proxy_module
     contexts: [http, server, location]

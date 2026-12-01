@@ -1397,3 +1397,127 @@ http {
 		}
 	}
 }
+
+func TestTrailersAndInherit(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `
+events {}
+http {
+    add_header X-Http h;
+    add_trailer X-Http t;
+    upstream app { server 127.0.0.1:8080; }
+    server {
+        listen 80;
+        server_name example.com;
+        location /inherit/ { return 200; }
+        location /own/ { add_trailer X-Own o always; return 200; }
+        location /merge/ {
+            add_header_inherit merge;
+            add_trailer_inherit merge;
+            add_header X-Loc l;
+            add_trailer X-Loc l;
+            add_trailer X-Loc m;
+            return 200;
+        }
+        location /off/ { add_header_inherit off; add_trailer_inherit off; return 200; }
+        location /p/ { proxy_pass_trailers on; proxy_pass http://app; }
+        location /g/ { grpc_pass_trailers on; grpc_pass grpc://app; }
+    }
+}`})
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	trailers := map[string]string{}
+	headers := map[string]string{}
+	for _, s := range snap.GetSites() {
+		var walk func(rs []*snapshotv1.Route)
+		walk = func(rs []*snapshotv1.Route) {
+			for _, r := range rs {
+				var ts, hs []string
+				for _, h := range r.GetResponseTrailers() {
+					ts = append(ts, fmt.Sprintf("%s=%s/%v", h.GetName(), h.GetValue(), h.GetAlways()))
+				}
+				for _, h := range append(r.GetResponseHeaders().GetSet(), r.GetResponseHeaders().GetAdd()...) {
+					hs = append(hs, h.GetName()+"="+h.GetValue())
+				}
+				slices.Sort(hs)
+				p := r.GetPath().GetValue()
+				trailers[p], headers[p] = strings.Join(ts, " "), strings.Join(hs, " ")
+				if p == "/p/" && !r.GetAction().GetProxy().GetPassTrailers() {
+					t.Errorf("/p/ pass_trailers = %v", r.GetAction().GetProxy())
+				}
+			}
+		}
+		walk(s.GetRoutes())
+	}
+	wantT := map[string]string{
+		"/inherit/": "X-Http=t/false",
+		"/own/":     "X-Own=o/true",
+		"/merge/":   "X-Loc=l/false X-Loc=m/false X-Http=t/false",
+		"/off/":     "",
+	}
+	wantH := map[string]string{
+		"/inherit/": "X-Http=h",
+		"/own/":     "X-Http=h",
+		"/merge/":   "X-Http=h X-Loc=l",
+		"/off/":     "",
+	}
+	for p, w := range wantT {
+		if trailers[p] != w {
+			t.Errorf("%s trailers = %q, want %q", p, trailers[p], w)
+		}
+		if headers[p] != wantH[p] {
+			t.Errorf("%s headers = %q, want %q", p, headers[p], wantH[p])
+		}
+	}
+	for _, e := range rep.Entries {
+		want := Converted
+		if e.Directive == "grpc_pass_trailers" {
+			want = Unsupported
+		}
+		if strings.Contains(e.Directive, "trailer") || strings.HasSuffix(e.Directive, "_inherit") {
+			if e.Class != want {
+				t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+			}
+		}
+	}
+}
+
+// allow and deny at a level replace the inherited rules, as in nginx.
+func TestAccessRulesReplaceInherited(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `
+events {}
+http {
+    deny all;
+    server {
+        listen 80;
+        server_name example.com;
+        allow 127.0.0.1;
+        location / { return 200; }
+        location /in/ { return 200; }
+        location /own/ { deny 10.0.0.1; return 200; }
+    }
+}`})
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		var rules []string
+		for _, x := range r.GetAccess().GetRules() {
+			rules = append(rules, fmt.Sprintf("%v %v", x.GetAllow(), x.GetCidr()))
+		}
+		got[r.GetPath().GetValue()] = strings.Join(rules, "; ")
+	}
+	want := map[string]string{
+		"/":     "true 127.0.0.1",
+		"/in/":  "true 127.0.0.1",
+		"/own/": "false 10.0.0.1",
+	}
+	for p, w := range want {
+		if got[p] != w {
+			t.Errorf("%s rules = %q, want %q", p, got[p], w)
+		}
+	}
+}
