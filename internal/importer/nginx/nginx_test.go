@@ -586,6 +586,9 @@ http {
     keepalive_min_timeout 1s;
     large_client_header_buffers 4 16k;
     underscores_in_headers on;
+    max_headers 2000;
+    gzip on;
+    gzip_disable msie6 "Lynx/";
     server {
         listen 80;
         merge_slashes off;
@@ -615,8 +618,25 @@ http {
 		t.Fatalf("site http = %+v", h)
 	}
 	head := cfg.Listeners[0].Spec.RequestHead
-	if head == nil || head.MaxSize != "65536" || !head.Underscores || head.Timeout != "10s" || head.MergeSlashes == nil || *head.MergeSlashes {
+	if head == nil || head.MaxSize != "65536" || head.LineSize != "16384" || head.MaxHeaders != 2000 || !head.Underscores || head.Timeout != "10s" || head.MergeSlashes == nil || *head.MergeSlashes {
 		t.Errorf("head = %+v", head)
+	}
+	for _, e := range rep.Entries {
+		if (e.Directive == "large_client_header_buffers" || e.Directive == "max_headers" || e.Directive == "gzip_disable") && e.Class != Converted {
+			t.Errorf("%s: %s %s", e.Directive, e.Class, e.Note)
+		}
+	}
+	gzipped := false
+	for _, p := range cfg.Policies {
+		if c := p.Spec.Compression; c != nil {
+			gzipped = true
+			if !c.DisableMSIE6 || c.Disable != "Lynx/" {
+				t.Errorf("compression = %+v", c)
+			}
+		}
+	}
+	if !gzipped {
+		t.Error("no compression policy")
 	}
 	routes := map[string]*model.HTTPSettings{}
 	for _, r := range cfg.Routes {

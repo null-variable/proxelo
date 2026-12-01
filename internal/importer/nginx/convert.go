@@ -812,10 +812,16 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		case "gzip_http_version":
 			g.HTTP10 = arg(0) == "1.0"
 		case "gzip_disable":
-			g.Disable = strings.Join(a, "|")
-			if arg(0) == "msie6" {
-				g.Disable = `MSIE [4-6]\.`
+			// msie6 is nginx's built-in test; the rest are regexes.
+			var res []string
+			for _, v := range a {
+				if v == "msie6" {
+					g.DisableMSIE6 = true
+				} else {
+					res = append(res, v)
+				}
 			}
+			g.Disable = strings.Join(res, "|")
 		}
 	case "gzip_buffers", "gzip_window", "gzip_hash":
 		c.note(d, Replaced, "buffers are sized by the proxy")
@@ -1030,20 +1036,15 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		c.note(d, Replaced, "obsolete in nginx; client_header_timeout, keepalive_timeout and keepalive_requests apply")
 		return true
 	case "large_client_header_buffers":
-		// n buffers of size: the head may total n×size.
+		// n buffers of size: each line fits one, the head n of them.
 		if n, err := model.ParseSize(strings.ToLower(arg(1))); err == nil {
 			s.head.MaxSize = strconv.FormatUint(uint64(atou(arg(0)))*n, 10)
+			s.head.LineSize = strconv.FormatUint(n, 10)
 		}
-		c.note(d, ConvertedWithNote, "the head may total number × size; one header line is not limited to size")
-		return true
 	case "client_header_timeout":
 		s.head.Timeout = duration(arg(0))
 	case "max_headers":
-		s.head.MaxHeaders = min(atou(arg(0)), 100)
-		if atou(arg(0)) > 100 {
-			c.note(d, ConvertedWithNote, "the proxy allows at most 100 headers")
-			return true
-		}
+		s.head.MaxHeaders = atou(arg(0))
 	case "underscores_in_headers":
 		s.head.Underscores = arg(0) == "on"
 	case "ignore_invalid_headers":

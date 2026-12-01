@@ -327,15 +327,13 @@ directives:
   - name: large_client_header_buffers
     module: ngx_http_core_module
     contexts: [http, server]
-    status: partial
-    field: Listener.spec.requestHead.maxSize
-    note: one limit on the whole head (number × size); a single line is not limited to size
+    status: implemented
+    field: Listener.spec.requestHead.lineSize
   - name: max_headers
     module: ngx_http_core_module
     contexts: [http, server]
-    status: partial
+    status: implemented
     field: Listener.spec.requestHead.maxHeaders
-    note: at most 100 headers; nginx allows more
   - name: ignore_invalid_headers
     module: ngx_http_core_module
     contexts: [http, server]
@@ -717,9 +715,8 @@ directives:
   - name: gzip_disable
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Policy.spec.compression.disable
-    note: PCRE2 regex only; no "msie6"
   - name: disable_symlinks
     module: ngx_http_core_module
     contexts: [http, server, location]

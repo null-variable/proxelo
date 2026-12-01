@@ -1,4 +1,4 @@
-directives: [gzip, gzip_vary, gzip_types, gzip_static, gzip_min_length, map, geo, split_clients]
+directives: [gzip, gzip_vary, gzip_types, gzip_static, gzip_min_length, gzip_disable, map, geo, split_clients]
 requests:
   - {target: /a.html, headers: {Host: example.com, Accept-Encoding: gzip}}
   - {method: HEAD, target: /a.html, headers: {Host: example.com, Accept-Encoding: gzip}}
@@ -24,3 +24,10 @@ requests:
   # Responses that close the connection are encoded too.
   - {target: /missing, headers: {Host: example.com, Accept-Encoding: gzip, Connection: close}}
   - {target: /a.html, headers: {Host: example.com, Accept-Encoding: gzip, Connection: close}}
+  # gzip_disable msie6: MSIE 4 to 6 without SV1 get plain responses; Opera
+  # naming MSIE is not MSIE.
+  - {target: /up/x, headers: {Host: example.com, Accept-Encoding: gzip, User-Agent: "Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.0)"}}
+  - {target: /up/x, headers: {Host: example.com, Accept-Encoding: gzip, User-Agent: "Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.1; SV1)"}}
+  - {target: /up/x, headers: {Host: example.com, Accept-Encoding: gzip, User-Agent: "Mozilla/4.0 (compatible; MSIE 5.5; Windows 98)"}}
+  - {target: /up/x, headers: {Host: example.com, Accept-Encoding: gzip, User-Agent: "Opera/9.0 (MSIE 6.0; Windows NT 5.0)"}}
+  - {target: /a.html, headers: {Host: example.com, Accept-Encoding: gzip, User-Agent: "Mozilla/4.0 (compatible; MSIE 6.0; Windows NT 5.0)"}}

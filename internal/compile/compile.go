@@ -430,6 +430,7 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 	return &snapshotv1.RequestHead{
 		BufferSize:  uint32(size(h.BufferSize)),
 		MaxSize:     uint32(size(h.MaxSize)),
+		LineSize:    uint32(size(h.LineSize)),
 		MaxHeaders:  h.MaxHeaders,
 		TimeoutMs:   millis(h.Timeout),
 		Underscores: h.Underscores,

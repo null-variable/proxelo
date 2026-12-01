@@ -23,9 +23,9 @@
   ],
   "policies": [
     {"id": "pol_gzip", "name": "gzip", "spec": {"type": "compression", "compression": {
-      "encodings": ["gzip"], "types": ["text/plain"], "vary": true, "static": "on"}}},
+      "encodings": ["gzip"], "types": ["text/plain"], "vary": true, "static": "on", "disableMsie6": true}}},
     {"id": "pol_gzip_css", "name": "gzip-css", "spec": {"type": "compression", "compression": {
-      "encodings": ["gzip"], "types": ["text/css"], "vary": true, "static": "on"}}}
+      "encodings": ["gzip"], "types": ["text/css"], "vary": true, "static": "on", "disableMsie6": true}}}
   ],
   "lookups": [
     {"id": "lk_kind", "name": "kind", "spec": {"type": "map", "source": "$http_x_kind", "map": {"default": "other", "entries": [

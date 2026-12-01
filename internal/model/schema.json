@@ -599,6 +599,10 @@
           "type": "string",
           "description": "PCRE2 pattern; clients whose User-Agent matches get plain responses (nginx gzip_disable)."
         },
+        "disableMsie6": {
+          "type": "boolean",
+          "description": "MSIE 4 to 6 before SP2 get plain responses (nginx gzip_disable msie6)."
+        },
         "encodings": {
           "type": "array",
           "description": "Dynamic encodings in order of preference: \"gzip\", \"br\", \"zstd\". The first one the client accepts is used. Empty: none, only static and gunzip apply.",
@@ -662,7 +666,8 @@
         "static",
         "gunzip",
         "http10",
-        "disable"
+        "disable",
+        "disableMsie6"
       ]
     },
     "ConnLimitPolicy": {
@@ -2791,9 +2796,13 @@
           "description": "False answers 400 to a header name other than letters, digits and hyphens instead of dropping the header.",
           "x-nullable": true
         },
+        "lineSize": {
+          "type": "string",
+          "description": "One line with its ending at most; a longer request line is 414, a longer header line 400. Empty: 8k (large_client_header_buffers 4 8k)."
+        },
         "maxHeaders": {
           "type": "integer",
-          "description": "Header lines at most, at most 100; more is 400. Zero: 100.",
+          "description": "Header lines at most; more is 400. Zero: 1000.",
           "minimum": 0
         },
         "maxSize": {
@@ -2817,6 +2826,7 @@
       "x-order": [
         "bufferSize",
         "maxSize",
+        "lineSize",
         "maxHeaders",
         "timeout",
         "underscores",

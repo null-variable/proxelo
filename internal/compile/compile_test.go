@@ -520,7 +520,7 @@ func TestCompileLookupsAndCompression(t *testing.T) {
 	br := uint32(4)
 	cfg.Policies = []*model.Policy{
 		{Meta: meta("pol_gz", "gz"), Spec: model.PolicySpec{Type: model.PolicyCompression, Compression: &model.CompressionPolicy{
-			Encodings: []string{"zstd", "gzip"}, Types: []string{"text/css"}, Proxied: []string{"any"}, Static: "on",
+			Encodings: []string{"zstd", "gzip"}, Types: []string{"text/css"}, Proxied: []string{"any"}, Static: "on", DisableMSIE6: true,
 		}}},
 		{Meta: meta("pol_br", "br"), Spec: model.PolicySpec{Type: model.PolicyCompression, Compression: &model.CompressionPolicy{
 			Encodings: []string{"br"}, MinLength: "1k", BrotliLevel: &br, Vary: true,
@@ -555,7 +555,7 @@ func TestCompileLookupsAndCompression(t *testing.T) {
 		t.Fatalf("split = %v", p)
 	}
 	site := snap.GetSites()[0]
-	if c := site.GetCompression(); c.GetMinLength() != 20 || c.GetEncodings()[0] != snapshotv1.Compression_ENCODING_ZSTD ||
+	if c := site.GetCompression(); c.GetMinLength() != 20 || c.GetEncodings()[0] != snapshotv1.Compression_ENCODING_ZSTD || !c.GetDisableMsie6() ||
 		c.GetStatic() != snapshotv1.Compression_STATIC_ON || c.GetProxied()[0] != snapshotv1.Compression_PROXIED_ANY {
 		t.Fatalf("site compression = %v", c)
 	}
@@ -1193,7 +1193,7 @@ func TestCompileHTTPSettings(t *testing.T) {
 	cfg := validConfig()
 	off, on, zero := false, true, uint32(0)
 	merge := false
-	cfg.Listeners[0].Spec.RequestHead = &model.RequestHead{BufferSize: "2k", MaxSize: "64k", MaxHeaders: 50, Timeout: "10s", Underscores: true, IgnoreInvalidHeaders: &off, MergeSlashes: &merge}
+	cfg.Listeners[0].Spec.RequestHead = &model.RequestHead{BufferSize: "2k", MaxSize: "64k", LineSize: "16k", MaxHeaders: 5000, Timeout: "10s", Underscores: true, IgnoreInvalidHeaders: &off, MergeSlashes: &merge}
 	cfg.Sites[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "10m", ServerTokens: "off", KeepaliveTimeout: "30s", KeepaliveHeader: "25s", ETag: &off, Expires: "1h",
 		LingeringClose: "always", LingeringTime: "10s", LingeringTimeout: "2s", ResetTimedoutConnection: &on, KeepaliveMinTimeout: "1s",
 		ValidReferers: &model.Referers{None: true, Hosts: []string{"*.example.com"}, Regex: []string{"g"}, HostRegex: []string{"h"}}}
@@ -1215,7 +1215,7 @@ func TestCompileHTTPSettings(t *testing.T) {
 		t.Fatal(err)
 	}
 	head := snap.GetListeners()[0].GetHead()
-	if head.GetBufferSize() != 2048 || head.GetMaxSize() != 65536 || head.GetMaxHeaders() != 50 || head.GetTimeoutMs() != 10000 ||
+	if head.GetBufferSize() != 2048 || head.GetMaxSize() != 65536 || head.GetLineSize() != 16384 || head.GetMaxHeaders() != 5000 || head.GetTimeoutMs() != 10000 ||
 		!head.GetUnderscores() || !head.GetStrictNames() || !head.GetKeepSlashes() {
 		t.Errorf("head = %v", head)
 	}
@@ -1304,8 +1304,8 @@ func TestValidateHTTPSettings(t *testing.T) {
 		t.Errorf("http2MaxStreams without http2: %v", es)
 	}
 	l = validConfig().Listeners[0]
-	l.Spec.RequestHead = &model.RequestHead{MaxHeaders: 101, MaxSize: "0"}
-	if es := model.Validate(l); es == nil || !strings.Contains(es.Error(), "maxHeaders") || !strings.Contains(es.Error(), "maxSize") {
+	l.Spec.RequestHead = &model.RequestHead{LineSize: "big", MaxSize: "0"}
+	if es := model.Validate(l); es == nil || !strings.Contains(es.Error(), "lineSize") || !strings.Contains(es.Error(), "maxSize") {
 		t.Errorf("head: %v", es)
 	}
 }

@@ -1263,16 +1263,13 @@ func (h *RequestHead) validate(es *FieldErrors, path string) {
 	if h == nil {
 		return
 	}
-	for _, f := range []struct{ name, v string }{{"bufferSize", h.BufferSize}, {"maxSize", h.MaxSize}} {
+	for _, f := range []struct{ name, v string }{{"bufferSize", h.BufferSize}, {"maxSize", h.MaxSize}, {"lineSize", h.LineSize}} {
 		if f.v == "" {
 			continue
 		}
 		if n, err := ParseSize(f.v); err != nil || n == 0 || n > math.MaxUint32 {
 			es.add(path+"."+f.name, "must be a size such as \"8k\"")
 		}
-	}
-	if h.MaxHeaders > 100 {
-		es.add(path+".maxHeaders", "must be at most 100")
 	}
 	checkDuration(es, path+".timeout", h.Timeout)
 }

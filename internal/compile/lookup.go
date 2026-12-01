@@ -299,7 +299,7 @@ func compression(pols []*model.Policy) *snapshotv1.Compression {
 	}
 	out := &snapshotv1.Compression{
 		Types: c.Types, MinLength: 20, GzipLevel: c.GzipLevel, BrotliLevel: c.BrotliLevel, ZstdLevel: c.ZstdLevel,
-		Vary: c.Vary, Gunzip: c.Gunzip, Http10: c.HTTP10, Disable: c.Disable,
+		Vary: c.Vary, Gunzip: c.Gunzip, Http10: c.HTTP10, Disable: c.Disable, DisableMsie6: c.DisableMSIE6,
 	}
 	for _, e := range c.Encodings {
 		out.Encodings = append(out.Encodings, encodings[e])

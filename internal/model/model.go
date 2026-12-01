@@ -137,7 +137,10 @@ type RequestHead struct {
 	// The whole head at most; a longer request line is 414, longer headers
 	// 400. Empty: 32k (large_client_header_buffers 4 8k).
 	MaxSize string `json:"maxSize,omitempty"`
-	// Header lines at most, at most 100; more is 400. Zero: 100.
+	// One line with its ending at most; a longer request line is 414, a
+	// longer header line 400. Empty: 8k (large_client_header_buffers 4 8k).
+	LineSize string `json:"lineSize,omitempty"`
+	// Header lines at most; more is 400. Zero: 1000.
 	MaxHeaders uint32 `json:"maxHeaders,omitempty"`
 	// Between two reads of the head. Empty: 60s.
 	Timeout string `json:"timeout,omitempty"`
@@ -1639,6 +1642,9 @@ type CompressionPolicy struct {
 	// PCRE2 pattern; clients whose User-Agent matches get plain responses
 	// (nginx gzip_disable).
 	Disable string `json:"disable,omitempty"`
+	// MSIE 4 to 6 before SP2 get plain responses (nginx gzip_disable
+	// msie6).
+	DisableMSIE6 bool `json:"disableMsie6,omitempty"`
 }
 
 // FiltersPolicy holds response body filters. Each filter is taken from the

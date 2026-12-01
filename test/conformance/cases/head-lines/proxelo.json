@@ -1,0 +1,14 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main",
+      "requestHead": {"bufferSize": "512", "maxSize": "4k", "lineSize": "1k", "maxHeaders": 8}}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"], "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_all"]}}
+  ],
+  "routes": [
+    {"id": "rt_all", "name": "all", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "action": {"type": "return", "return": {"status": 200, "text": "ok\n"}}}}
+  ]
+}
