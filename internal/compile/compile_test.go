@@ -1139,7 +1139,8 @@ func TestCompileHTTPSettings(t *testing.T) {
 	merge := false
 	cfg.Listeners[0].Spec.RequestHead = &model.RequestHead{BufferSize: "2k", MaxSize: "64k", MaxHeaders: 50, Timeout: "10s", Underscores: true, IgnoreInvalidHeaders: &off, MergeSlashes: &merge}
 	cfg.Sites[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "10m", ServerTokens: "off", KeepaliveTimeout: "30s", KeepaliveHeader: "25s", ETag: &off, Expires: "1h",
-		LingeringClose: "always", LingeringTime: "10s", LingeringTimeout: "2s", ResetTimedoutConnection: &on, KeepaliveMinTimeout: "1s"}
+		LingeringClose: "always", LingeringTime: "10s", LingeringTimeout: "2s", ResetTimedoutConnection: &on, KeepaliveMinTimeout: "1s",
+		ValidReferers: &model.Referers{None: true, Hosts: []string{"*.example.com"}, Regex: []string{"g"}, HostRegex: []string{"h"}}}
 	// A child of /api/ overrides one field and keeps the rest.
 	cfg.Routes[0].Spec.HTTP = &model.HTTPSettings{MaxBodySize: "0", MaxRanges: &zero, KeepaliveDisable: []string{"safari"}}
 	cfg.Routes[0].Spec.Children = []string{"rt_child"}
@@ -1169,6 +1170,14 @@ func TestCompileHTTPSettings(t *testing.T) {
 		h.GetLingeringTimeoutMs() != 2000 || !h.GetResetTimedoutConnection() || h.GetKeepaliveMinTimeoutMs() != 1000 {
 		t.Errorf("site http = %v", h)
 	}
+	if r := site.GetHttp().GetValidReferers(); !r.GetNone() || r.GetBlocked() || !slices.Equal(r.GetHosts(), []string{"*.example.com"}) ||
+		!slices.Equal(r.GetRegex(), []string{"g"}) || !slices.Equal(r.GetHostRegex(), []string{"h"}) {
+		t.Errorf("referers = %v", r)
+	}
+	// Inherited by routes.
+	if r := site.GetRoutes()[0].GetHttp().GetValidReferers(); !r.GetNone() {
+		t.Errorf("route referers = %v", r)
+	}
 	api := site.GetRoutes()[0]
 	if h := api.GetHttp(); h.GetMaxBody() != math.MaxUint64 || h.MaxRanges == nil || h.GetMaxRanges() != 0 ||
 		h.GetServerTokens() != snapshotv1.ServerTokens_SERVER_TOKENS_OFF || !h.GetNoEtag() ||
@@ -1196,15 +1205,19 @@ func TestCompileHTTPSettings(t *testing.T) {
 
 func TestValidateHTTPSettings(t *testing.T) {
 	for name, h := range map[string]*model.HTTPSettings{
-		"maxBodySize":      {MaxBodySize: "big"},
-		"keepaliveHeader":  {KeepaliveHeader: "1500ms"},
-		"keepaliveDisable": {KeepaliveDisable: []string{"none", "msie6"}},
-		"serverTokens":     {ServerTokens: "maybe"},
-		"ifModifiedSince":  {IfModifiedSince: "after"},
-		"lingeringClose":   {LingeringClose: "sometimes"},
-		"lingeringTimeout": {LingeringTimeout: "soon"},
-		"defaultType":      {DefaultType: "html"},
-		"types":            {Types: map[string]string{".html": "text/html"}},
+		"maxBodySize":            {MaxBodySize: "big"},
+		"keepaliveHeader":        {KeepaliveHeader: "1500ms"},
+		"keepaliveDisable":       {KeepaliveDisable: []string{"none", "msie6"}},
+		"serverTokens":           {ServerTokens: "maybe"},
+		"ifModifiedSince":        {IfModifiedSince: "after"},
+		"lingeringClose":         {LingeringClose: "sometimes"},
+		"lingeringTimeout":       {LingeringTimeout: "soon"},
+		"defaultType":            {DefaultType: "html"},
+		"types":                  {Types: map[string]string{".html": "text/html"}},
+		"validReferers":          {ValidReferers: &model.Referers{None: true}},
+		"validReferers.hosts[0]": {ValidReferers: &model.Referers{Hosts: []string{"a.*.com"}}},
+		"validReferers.regex[0]": {ValidReferers: &model.Referers{Regex: []string{""}}},
+		"validReferers.hosts[1]": {ValidReferers: &model.Referers{Hosts: []string{"a.com", "A.com/img/"}}},
 	} {
 		s := validConfig().Sites[0]
 		s.Spec.HTTP = h
@@ -1213,6 +1226,11 @@ func TestValidateHTTPSettings(t *testing.T) {
 		}
 	}
 	l := validConfig().Listeners[0]
+	l.Spec.HTTP2MaxStreams = 10
+	if es := model.Validate(l); es == nil || !strings.Contains(es.Error(), "http2MaxStreams") {
+		t.Errorf("http2MaxStreams without http2: %v", es)
+	}
+	l = validConfig().Listeners[0]
 	l.Spec.RequestHead = &model.RequestHead{MaxHeaders: 101, MaxSize: "0"}
 	if es := model.Validate(l); es == nil || !strings.Contains(es.Error(), "maxHeaders") || !strings.Contains(es.Error(), "maxSize") {
 		t.Errorf("head: %v", es)
@@ -1596,5 +1614,26 @@ func TestCompileHeaderReplace(t *testing.T) {
 	}
 	if h := routes[1].GetResponseHeaders(); len(h.GetSet()) != 1 || len(h.GetAdd()) != 1 {
 		t.Errorf("inherited = %v", h)
+	}
+}
+
+func TestCompileStubStatusAndHTTP2Streams(t *testing.T) {
+	cfg := validConfig()
+	cfg.Routes[0].Spec.Action = model.Action{Type: model.ActionStubStatus}
+	l := cfg.Listeners[0]
+	l.Spec.TLS = &model.ListenerTLS{}
+	l.Spec.HTTP2, l.Spec.HTTP2MaxStreams = true, 64
+	if es := model.Validate(cfg.Routes[0]); es != nil {
+		t.Fatal(es)
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.GetSites()[0].GetRoutes()[0].GetAction().GetStubStatus() == nil {
+		t.Errorf("action = %v", snap.GetSites()[0].GetRoutes()[0].GetAction())
+	}
+	if n := snap.GetListeners()[0].GetHttp2MaxConcurrentStreams(); n != 64 {
+		t.Errorf("streams = %d", n)
 	}
 }

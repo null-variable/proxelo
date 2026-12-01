@@ -200,6 +200,10 @@ type scope struct {
 	// (server level and above).
 	http       model.HTTPSettings
 	head       model.RequestHead
+	// http2_max_concurrent_streams (server level and above).
+	h2Streams uint32
+	// The server's server_name arguments, for valid_referers server_names.
+	serverNames []string
 	addHeader  []header
 	setHeader  []header
 	errorPages []model.ErrorPage
@@ -922,6 +926,19 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.http.RecursiveErrorPages = onOff(arg(0))
 	case "client_header_buffer_size":
 		s.head.BufferSize = strings.ToLower(arg(0))
+	case "valid_referers":
+		s.http.ValidReferers = c.validReferers(d, s)
+		return true
+	case "http2_max_concurrent_streams":
+		s.h2Streams = atou(arg(0))
+		c.note(d, Converted, "")
+		return true
+	case "http2_push", "http2_push_preload", "http2_max_concurrent_pushes":
+		c.note(d, Replaced, "obsolete in nginx; server push is not supported")
+		return true
+	case "http2_recv_timeout", "http2_idle_timeout", "http2_max_requests":
+		c.note(d, Replaced, "obsolete in nginx; client_header_timeout, keepalive_timeout and keepalive_requests apply")
+		return true
 	case "large_client_header_buffers":
 		// n buffers of size: the head may total n×size.
 		if n, err := model.ParseSize(strings.ToLower(arg(1))); err == nil {
@@ -1783,4 +1800,41 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 	}
 	c.note(d, Converted, "")
 	return true, true
+}
+
+// validReferers converts nginx valid_referers. server_names stands for the
+// server's names: plain and wildcard ones as hosts, regex ones (~) as host
+// patterns. Several valid_referers in one block add up, as in nginx.
+func (c *converter) validReferers(d *Directive, s *scope) *model.Referers {
+	// Several in one block add up; the first replaces an inherited list.
+	r := &model.Referers{}
+	if s.http.ValidReferers != nil && s.set["valid_referers"] {
+		cp := *s.http.ValidReferers
+		r = &cp
+	}
+	s.set["valid_referers"] = true
+	for _, a := range d.Args {
+		switch {
+		case a == "none":
+			r.None = true
+		case a == "blocked":
+			r.Blocked = true
+		case a == "server_names":
+			for _, n := range s.serverNames {
+				switch {
+				case n == "" || n == "_":
+				case strings.HasPrefix(n, "~"):
+					r.HostRegex = append(r.HostRegex, n[1:])
+				default:
+					r.Hosts = append(r.Hosts, n)
+				}
+			}
+		case strings.HasPrefix(a, "~"):
+			r.Regex = append(r.Regex, a[1:])
+		default:
+			r.Hosts = append(r.Hosts, a)
+		}
+	}
+	c.note(d, Converted, "")
+	return r
 }

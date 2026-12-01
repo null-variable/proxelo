@@ -1327,3 +1327,73 @@ stream {
 		}
 	}
 }
+
+func TestStubStatusRefererHTTP2(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    valid_referers none *.example.com;
+    server {
+        listen 80;
+        server_name other.test;
+        valid_referers server_names;
+        location / { return 200; }
+    }
+    server {
+        listen 443 ssl;
+        http2 on;
+        http2_max_concurrent_streams 32;
+        http2_push_preload on;
+        http2_idle_timeout 1m;
+        server_name example.com ~^img\d+\.example\.net$;
+        ssl_certificate /etc/nginx/cert.pem;
+        ssl_certificate_key /etc/nginx/key.pem;
+        location = /basic_status { stub_status; }
+        location /img/ {
+            valid_referers blocked server_names;
+            valid_referers ~\.google\.;
+            if ($invalid_referer) { return 403; }
+        }
+        location / { return 200; }
+    }
+}`, "/etc/nginx/cert.pem": testdata(t, "cert.pem"), "/etc/nginx/key.pem": testdata(t, "key.pem")})
+	routes := map[string]*model.Route{}
+	for _, r := range cfg.Routes {
+		routes[r.Spec.Match.Path.Value] = r
+	}
+	if a := routes["/basic_status"].Spec.Action; a.Type != model.ActionStubStatus {
+		t.Errorf("stub_status action = %+v", a)
+	}
+	img := routes["/img/"].Spec.HTTP
+	want := &model.Referers{Blocked: true, Hosts: []string{"example.com"}, HostRegex: []string{`^img\d+\.example\.net$`}, Regex: []string{`\.google\.`}}
+	if img == nil || !reflect.DeepEqual(img.ValidReferers, want) {
+		t.Errorf("location referers = %+v", img)
+	}
+	// The http one is inherited; a server's or location's replaces it.
+	sites := map[string]*model.Site{}
+	for _, x := range cfg.Sites {
+		sites[x.Spec.Hostnames[0].Value] = x
+	}
+	if h := sites["example.com"].Spec.HTTP; h == nil || !reflect.DeepEqual(h.ValidReferers, &model.Referers{None: true, Hosts: []string{"*.example.com"}}) {
+		t.Errorf("site = %+v", h)
+	}
+	if h := sites["other.test"].Spec.HTTP; h == nil || !reflect.DeepEqual(h.ValidReferers, &model.Referers{Hosts: []string{"other.test"}}) {
+		t.Errorf("other site = %+v", h)
+	}
+	for _, l := range cfg.Listeners {
+		if want := map[bool]uint32{true: 32, false: 0}[l.Spec.HTTP2]; l.Spec.HTTP2MaxStreams != want {
+			t.Errorf("%s http2MaxStreams = %d", l.Spec.Address, l.Spec.HTTP2MaxStreams)
+		}
+	}
+	for _, e := range rep.Entries {
+		switch e.Directive {
+		case "http2_push_preload", "http2_idle_timeout":
+			if e.Class != Replaced {
+				t.Errorf("%s: %s", e.Directive, e.Class)
+			}
+		case "stub_status", "valid_referers", "http2_max_concurrent_streams":
+			if e.Class != Converted {
+				t.Errorf("%s: %s %s", e.Directive, e.Class, e.Note)
+			}
+		}
+	}
+}

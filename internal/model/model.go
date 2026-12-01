@@ -94,6 +94,9 @@ type ListenerSpec struct {
 	TLS *ListenerTLS `json:"tls,omitempty"`
 	// Offer HTTP/2 through ALPN; requires TLS.
 	HTTP2 bool `json:"http2,omitempty"`
+	// Streams an HTTP/2 connection may have open at once
+	// (http2_max_concurrent_streams). Zero: 128.
+	HTTP2MaxStreams uint32 `json:"http2MaxStreams,omitempty"`
 	// HTTP3 also serves HTTP/3 over QUIC on the same UDP address
 	// (TLS 1.3, the same certificates) and advertises it with Alt-Svc.
 	HTTP3 bool `json:"http3,omitempty"`
@@ -469,6 +472,26 @@ type HTTPSettings struct {
 	// response, even during a graceful shutdown (keepalive_min_timeout).
 	// Empty: none.
 	KeepaliveMinTimeout string `json:"keepaliveMinTimeout,omitempty"`
+	// Which Referer values leave $invalid_referer empty (valid_referers).
+	// Nil: every request is valid.
+	ValidReferers *Referers `json:"validReferers,omitempty"`
+}
+
+// Referers is nginx valid_referers. A Referer with an http:// or https://
+// scheme is checked by its host (and path) against Hosts, then HostRegex,
+// then the Referer after the scheme against Regex.
+type Referers struct {
+	// A request without Referer is valid ("none").
+	None bool `json:"none,omitempty"`
+	// A Referer without an http:// or https:// scheme is valid ("blocked").
+	Blocked bool `json:"blocked,omitempty"`
+	// "example.com", "*.example.com", ".example.com" (both), "www.example.*",
+	// optionally followed by a path prefix: "example.com/img/".
+	Hosts []string `json:"hosts,omitempty"`
+	// Caseless PCRE patterns over the Referer after the scheme.
+	Regex []string `json:"regex,omitempty"`
+	// PCRE patterns over the lowercase host.
+	HostRegex []string `json:"hostRegex,omitempty"`
 }
 
 // Merge returns parent with the fields h sets replaced. Types and
@@ -523,6 +546,9 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	str(&out.LingeringTimeout, h.LingeringTimeout)
 	flag(&out.ResetTimedoutConnection, h.ResetTimedoutConnection)
 	str(&out.KeepaliveMinTimeout, h.KeepaliveMinTimeout)
+	if h.ValidReferers != nil {
+		out.ValidReferers = h.ValidReferers
+	}
 	return out
 }
 
@@ -608,6 +634,9 @@ const (
 	ActionGateway   ActionType = "gateway"
 	ActionMemcached ActionType = "memcached"
 	ActionGrpc      ActionType = "grpc"
+	// nginx stub_status: connection and request counters of the proxy
+	// process, as text, for GET and HEAD.
+	ActionStubStatus ActionType = "stubStatus"
 )
 
 // Action carries the settings for Type and nothing else.

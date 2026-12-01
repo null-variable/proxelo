@@ -1,0 +1,19 @@
+{
+  "listeners": [{"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}],
+  "sites": [{"id": "site_main", "name": "main", "spec": {
+    "listeners": ["lst_main"],
+    "hostnames": [{"type": "exact", "value": "example.com"}, {"type": "wildcard", "value": "*.example.org"}],
+    "routes": ["rt_root", "rt_open", "rt_strict"],
+    "http": {"validReferers": {"none": true, "blocked": true, "hosts": ["example.com", "*.example.org", "*.example.net", "img.example.com/pics/"], "regex": ["\\.google\\."]}}
+  }}],
+  "routes": [
+    {"id": "rt_root", "name": "root", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "rewrite": [{"if": {"value": "$invalid_referer", "then": [{"return": {"status": 403}}]}}],
+      "action": {"type": "return", "return": {"status": 200, "text": "ok\n"}}}},
+    {"id": "rt_open", "name": "open", "spec": {"match": {"path": {"type": "prefix", "value": "/open/"}},
+      "action": {"type": "return", "return": {"status": 200, "text": "[$invalid_referer]\n"}}}},
+    {"id": "rt_strict", "name": "strict", "spec": {"match": {"path": {"type": "prefix", "value": "/strict/"}},
+      "http": {"validReferers": {"hosts": ["example.net"]}},
+      "action": {"type": "return", "return": {"status": 200, "text": "[$invalid_referer]\n"}}}}
+  ]
+}

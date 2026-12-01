@@ -1862,7 +1862,8 @@ directives:
   - name: valid_referers
     module: ngx_http_referer_module
     contexts: [server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.validReferers
   - name: referer_hash_max_size
     module: ngx_http_referer_module
     contexts: [server, location]
@@ -2357,7 +2358,9 @@ directives:
   - name: stub_status
     module: ngx_http_status_module
     contexts: [server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.type stubStatus
+    note: handled equals accepts
   - name: sub_filter
     module: ngx_http_sub_filter_module
     contexts: [http, server, location]
@@ -2886,15 +2889,18 @@ directives:
   - name: http2_max_concurrent_streams
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.http2MaxStreams
   - name: http2_max_concurrent_pushes
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: obsolete in nginx; no server push
   - name: http2_max_requests
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: obsolete in nginx; keepalive_requests applies
   - name: http2_max_field_size
     module: ngx_http_v2_module
     contexts: [http, server]
@@ -2918,11 +2924,13 @@ directives:
   - name: http2_recv_timeout
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: obsolete in nginx; client_header_timeout applies
   - name: http2_idle_timeout
     module: ngx_http_v2_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: obsolete in nginx; keepalive_timeout applies
   - name: http2_chunk_size
     module: ngx_http_v2_module
     contexts: [http, server, location]
@@ -2931,11 +2939,13 @@ directives:
   - name: http2_push_preload
     module: ngx_http_v2_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: obsolete in nginx; no server push
   - name: http2_push
     module: ngx_http_v2_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: obsolete in nginx; no server push
   - name: http3
     module: ngx_http_v3_module
     contexts: [http, server]

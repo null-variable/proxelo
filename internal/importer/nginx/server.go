@@ -188,6 +188,14 @@ func (c *converter) server(d *Directive, sc scope) {
 	var locations []*Directive
 	var listens []listen
 	names := []string{}
+	// valid_referers server_names takes all the server's names, wherever
+	// server_name is.
+	sc.serverNames = nil
+	for _, e := range d.Block {
+		if e.Name == "server_name" {
+			sc.serverNames = append(sc.serverNames, e.Args...)
+		}
+	}
 	for _, e := range d.Block {
 		a := e.Args
 		switch e.Name {
@@ -309,6 +317,9 @@ func (c *converter) server(d *Directive, sc scope) {
 		if sc.head != (model.RequestHead{}) && lst.Spec.RequestHead == nil && (l.defaultServer || lst.Spec.DefaultSite == "") {
 			h := sc.head
 			lst.Spec.RequestHead = &h
+		}
+		if sc.h2Streams != 0 && lst.Spec.HTTP2 && lst.Spec.HTTP2MaxStreams == 0 && (l.defaultServer || lst.Spec.DefaultSite == "") {
+			lst.Spec.HTTP2MaxStreams = sc.h2Streams
 		}
 		if l.defaultServer || lst.Spec.DefaultSite == "" {
 			lst.Spec.DefaultSite = site.ID
@@ -772,6 +783,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	var tryFiles []string
 	var proxyPass, fastcgiPass, uwsgiPass, scgiPass, grpcPass, memcachedPass *Directive
 	var memcachedKey string
+	stubStatus := false
 	// if blocks converted so far, to name their routes.
 	ifs := 0
 	for _, e := range d.Block {
@@ -791,6 +803,9 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			grpcPass = e
 		case "memcached_pass":
 			memcachedPass = e
+		case "stub_status":
+			stubStatus = true
+			c.note(e, Converted, "")
 		case "try_files":
 			tryFiles = a
 			c.note(e, Converted, "")
@@ -852,6 +867,8 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 		}
 	}
 	switch {
+	case stubStatus:
+		action = &model.Action{Type: model.ActionStubStatus}
 	case proxyPass != nil:
 		action = c.proxyPass(proxyPass, sc, r)
 	case fastcgiPass != nil:

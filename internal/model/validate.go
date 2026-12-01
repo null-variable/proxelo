@@ -145,6 +145,9 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 	if s.HTTP3 && s.TLS == nil {
 		es.add("spec.http3", "requires tls")
 	}
+	if s.HTTP2MaxStreams != 0 && !s.HTTP2 {
+		es.add("spec.http2MaxStreams", "requires http2")
+	}
 	s.RequestHead.validate(es, "spec.requestHead")
 	if _, err := ParseSoKeepalive(s.SoKeepalive); err != "" {
 		es.add("spec.soKeepalive", "%s", err)
@@ -1152,6 +1155,9 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	default:
 		es.add(path+".lingeringClose", "must be on, off or always")
 	}
+	if r := h.ValidReferers; r != nil {
+		r.validate(es, path+".validReferers")
+	}
 	for i, b := range h.KeepaliveDisable {
 		switch b {
 		case "none", "msie6", "safari":
@@ -1502,6 +1508,7 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 			return
 		}
 		a.Gateway.validate(es, "spec.action.gateway")
+	case ActionStubStatus:
 	case ActionReturn:
 		if a.Return == nil {
 			es.add("spec.action.return", "is required when type is %q", a.Type)
@@ -1509,8 +1516,8 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		}
 		a.Return.validate(es, "spec.action.return")
 	default:
-		es.add("spec.action.type", "must be one of %q, %q, %q, %q, %q, %q",
-			ActionStatic, ActionProxy, ActionReturn, ActionGateway, ActionMemcached, ActionGrpc)
+		es.add("spec.action.type", "must be one of %q, %q, %q, %q, %q, %q, %q",
+			ActionStatic, ActionProxy, ActionReturn, ActionGateway, ActionMemcached, ActionGrpc, ActionStubStatus)
 	}
 }
 
@@ -2101,4 +2108,36 @@ func parseNginxSeconds(v string) (int64, bool) {
 		}
 	}
 	return total + value, valid
+}
+
+func (r *Referers) validate(es *FieldErrors, path string) {
+	seen := map[string]bool{}
+	for i, h := range r.Hosts {
+		name, _, _ := strings.Cut(h, "/")
+		p := fmt.Sprintf("%s.hosts[%d]", path, i)
+		// nginx: "conflicting parameter", even with different paths.
+		key := strings.ToLower(name)
+		switch {
+		case seen[key]:
+			es.add(p, "repeats the host %q", name)
+		case name == "" || strings.Contains(name, ":"):
+			es.add(p, "must be a host name, optionally followed by a path")
+		case strings.Contains(strings.TrimSuffix(strings.TrimPrefix(name, "*."), ".*"), "*"):
+			es.add(p, "may have a wildcard only as its first or last label")
+		}
+		seen[key] = true
+	}
+	for i, x := range r.Regex {
+		if x == "" {
+			es.add(fmt.Sprintf("%s.regex[%d]", path, i), "must not be empty")
+		}
+	}
+	for i, x := range r.HostRegex {
+		if x == "" {
+			es.add(fmt.Sprintf("%s.hostRegex[%d]", path, i), "must not be empty")
+		}
+	}
+	if (r.None || r.Blocked) && len(r.Hosts)+len(r.Regex)+len(r.HostRegex) == 0 {
+		es.add(path, "none and blocked need a valid referer")
+	}
 }

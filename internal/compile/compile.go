@@ -131,7 +131,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 
 	for _, l := range listeners.items {
 		base := fmt.Sprintf("listeners[%s].spec", l.ID)
-		out := &snapshotv1.Listener{Id: l.ID, Address: l.Spec.Address, ReusePort: l.Spec.ReusePort, Backlog: l.Spec.Backlog, Http2: l.Spec.HTTP2, Http3: l.Spec.HTTP3,
+		out := &snapshotv1.Listener{Id: l.ID, Address: l.Spec.Address, ReusePort: l.Spec.ReusePort, Backlog: l.Spec.Backlog, Http2: l.Spec.HTTP2, Http2MaxConcurrentStreams: l.Spec.HTTP2MaxStreams, Http3: l.Spec.HTTP3,
 			ProxyProtocol: l.Spec.ProxyProtocol, SoKeepalive: soKeepalive(l.Spec.SoKeepalive), DualStack: l.Spec.DualStack}
 		out.Head = requestHead(l.Spec.RequestHead)
 		if id := l.Spec.DefaultSite; id != "" {
@@ -407,6 +407,13 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 	}
 }
 
+func referers(r *model.Referers) *snapshotv1.Referers {
+	if r == nil {
+		return nil
+	}
+	return &snapshotv1.Referers{None: r.None, Blocked: r.Blocked, Hosts: r.Hosts, Regex: r.Regex, HostRegex: r.HostRegex}
+}
+
 // httpSettings is the snapshot form of resolved core settings; nil when
 // everything is nginx's default.
 func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
@@ -439,6 +446,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		LingeringTimeoutMs:      millis(h.LingeringTimeout),
 		ResetTimedoutConnection: on(h.ResetTimedoutConnection),
 		KeepaliveMinTimeoutMs:   millis(h.KeepaliveMinTimeout),
+		ValidReferers:           referers(h.ValidReferers),
 	}
 	switch h.MaxBodySize {
 	case "":
@@ -850,6 +858,8 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 			sa.TryFiles = tf
 		}
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Static{Static: sa}}
+	case a.Type == model.ActionStubStatus:
+		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_StubStatus{StubStatus: &snapshotv1.StubStatusAction{}}}
 	case a.Type == model.ActionReturn && a.Return != nil:
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Return{Return: &snapshotv1.ReturnAction{
 			Status: a.Return.Status, Text: a.Return.Text,

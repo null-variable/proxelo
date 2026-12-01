@@ -1,0 +1,21 @@
+directives: [valid_referers]
+# $invalid_referer by host, wildcard, path prefix, regex, server_names, none
+# and blocked; a location's valid_referers replaces the server's.
+requests:
+  - {target: /a, headers: {Host: example.com}}
+  - {target: /a, headers: {Host: example.com, Referer: "http://example.com/x"}}
+  - {target: /a, headers: {Host: example.com, Referer: "https://WWW.Example.ORG:8443/"}}
+  - {target: /a, headers: {Host: example.com, Referer: "http://a.b.example.net/"}}
+  - {target: /a, headers: {Host: example.com, Referer: "http://example.net/"}}
+  - {target: /a, headers: {Host: example.com, Referer: "http://www.google.de/search"}}
+  - {target: /a, headers: {Host: example.com, Referer: "http://img.example.com/pics/1.png"}}
+  - {target: /a, headers: {Host: example.com, Referer: "http://img.example.com/other"}}
+  - {target: /a, headers: {Host: example.com, Referer: "http://evil.com/"}}
+  - {target: /a, headers: {Host: example.com, Referer: "example.com"}}
+  - {target: /a, headers: {Host: example.com, Referer: "ftp://evil.com/"}}
+  - {target: /a, headers: {Host: example.com, Referer: "http://a"}}
+  - {target: /open/, headers: {Host: example.com, Referer: "http://evil.com/"}}
+  - {target: /open/, headers: {Host: example.com, Referer: "http://example.com/"}}
+  - {target: /strict/, headers: {Host: example.com}}
+  - {target: /strict/, headers: {Host: example.com, Referer: "http://example.net/x"}}
+  - {target: /strict/, headers: {Host: example.com, Referer: "http://example.com/"}}
