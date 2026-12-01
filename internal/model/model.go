@@ -2052,12 +2052,24 @@ type MapEntry struct {
 type GeoTable struct {
 	Entries []GeoEntry `json:"entries"`
 	Default string     `json:"default,omitempty"`
+	// Networks are IPv4 ranges, "start-end" (nginx geo ranges); IPv6
+	// addresses look up as 255.255.255.255.
+	Ranges bool `json:"ranges,omitempty"`
+	// From these CIDRs or addresses, the address looked up is the one
+	// X-Forwarded-For reports (nginx geo proxy).
+	Proxies []string `json:"proxies,omitempty"`
+	// Skip trusted addresses in X-Forwarded-For from the right
+	// (proxy_recursive).
+	ProxyRecursive bool `json:"proxyRecursive,omitempty"`
 }
 
 type GeoEntry struct {
-	// CIDR or address.
+	// CIDR or address; with ranges, "start-end".
 	Network string `json:"network"`
-	Value   string `json:"value"`
+	Value   string `json:"value,omitempty"`
+	// Removes the network, or the range, an earlier entry added (nginx geo
+	// delete); value is unused.
+	Delete bool `json:"delete,omitempty"`
 }
 
 // SplitClients is nginx split_clients: the source's hash picks a bucket by

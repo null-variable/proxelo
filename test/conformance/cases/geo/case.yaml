@@ -1,0 +1,22 @@
+directives: [geo]
+# ranges split and shift earlier ones and look up IPv4 only; delete takes
+# out an earlier network or range; proxy reads X-Forwarded-For from listed
+# addresses, the last entry, or with proxy_recursive the first untrusted.
+requests:
+  - {target: /, headers: {Host: example.com}}
+  - {target: /, headers: {Host: example.com, X-Ip: 10.0.0.9}}
+  - {target: /, headers: {Host: example.com, X-Ip: 10.0.1.9}}
+  - {target: /, headers: {Host: example.com, X-Ip: 10.0.2.0}}
+  - {target: /, headers: {Host: example.com, X-Ip: 10.1.255.1}}
+  - {target: /, headers: {Host: example.com, X-Ip: 10.2.0.255}}
+  - {target: /, headers: {Host: example.com, X-Ip: 10.2.1.0}}
+  - {target: /, headers: {Host: example.com, X-Ip: 172.16.0.5}}
+  - {target: /, headers: {Host: example.com, X-Ip: 172.16.0.10}}
+  - {target: /, headers: {Host: example.com, X-Ip: 127.0.0.1}}
+  - {target: /, headers: {Host: example.com, X-Ip: "::ffff:10.0.0.1"}}
+  - {target: /, headers: {Host: example.com, X-Ip: "2001:db8::1"}}
+  - {target: /, headers: {Host: example.com, X-Ip: bogus}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: 192.168.1.1}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: "192.168.0.1, 10.1.1.1"}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: "8.8.8.8, 10.1.1.1"}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: bogus}}

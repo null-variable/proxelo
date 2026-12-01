@@ -1029,9 +1029,8 @@ directives:
   - name: geo
     module: ngx_http_geo_module
     contexts: [http]
-    status: partial
+    status: implemented
     field: Lookup.spec.geo
-    note: CIDR entries; no ranges, delete, include or proxy
   - name: geoip_country
     module: ngx_http_geoip_module
     contexts: [http]

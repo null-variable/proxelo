@@ -132,10 +132,18 @@ func lookup(l *model.Lookup) *snapshotv1.Lookup {
 		if out.Source == "" {
 			out.Source = "$remote_addr"
 		}
-		g := &snapshotv1.LookupGeo{Default: s.Geo.Default}
+		g := &snapshotv1.LookupGeo{Default: s.Geo.Default, Ranges: s.Geo.Ranges, ProxyRecursive: s.Geo.ProxyRecursive}
 		for _, e := range s.Geo.Entries {
-			n, _ := model.ParseNetwork(e.Network)
-			g.Entries = append(g.Entries, &snapshotv1.LookupGeoEntry{Cidr: n.String(), Value: e.Value})
+			net := e.Network
+			if !s.Geo.Ranges {
+				n, _ := model.ParseNetwork(e.Network)
+				net = n.String()
+			}
+			g.Entries = append(g.Entries, &snapshotv1.LookupGeoEntry{Cidr: net, Value: e.Value, Delete: e.Delete})
+		}
+		for _, px := range s.Geo.Proxies {
+			n, _ := model.ParseNetwork(px)
+			g.Proxies = append(g.Proxies, n.String())
 		}
 		out.Kind = &snapshotv1.Lookup_Geo{Geo: g}
 	case s.Type == model.LookupSplit && s.Split != nil:

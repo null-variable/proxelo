@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/base64"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -890,17 +891,49 @@ func (s *LookupSpec) validate(es *FieldErrors, variable string) {
 		}
 	case LookupGeo:
 		checkOneLine(es, "spec.geo.default", s.Geo.Default)
-		seen := map[netip.Prefix]bool{}
+		seen := map[string]bool{}
+		ranges := geoRanges{}
 		for i, e := range s.Geo.Entries {
 			p := fmt.Sprintf("spec.geo.entries[%d]", i)
-			n, ok := ParseNetwork(e.Network)
-			if !ok {
+			key := ""
+			if s.Geo.Ranges {
+				lo, hi, ok := ParseRange(e.Network)
+				if !ok {
+					es.add(p+".network", "must be a range of IPv4 addresses such as \"10.0.0.0-10.0.0.255\"")
+				}
+				key = lo.String() + "-" + hi.String()
+				if ok {
+					a, b := binary.BigEndian.Uint32(lo.AsSlice()), binary.BigEndian.Uint32(hi.AsSlice())
+					if e.Delete {
+						ranges.remove(a, b)
+					} else if !ranges.add(a, b) {
+						es.add(p+".network", "partly overlaps an earlier range")
+					}
+				}
+			} else if n, ok := ParseNetwork(e.Network); ok {
+				key = n.String()
+			} else {
 				es.add(p+".network", "must be a CIDR or an address")
-			} else if seen[n] {
-				es.add(p+".network", "duplicate network %s", n)
 			}
-			seen[n] = true
+			switch {
+			case e.Delete && e.Value != "":
+				es.add(p+".value", "is not used with delete")
+			case e.Delete:
+				delete(seen, key)
+			case seen[key]:
+				es.add(p+".network", "duplicate network %s", key)
+			default:
+				seen[key] = true
+			}
 			checkOneLine(es, p+".value", e.Value)
+		}
+		for i, px := range s.Geo.Proxies {
+			if _, ok := ParseNetwork(px); !ok {
+				es.add(fmt.Sprintf("spec.geo.proxies[%d]", i), "must be a CIDR or an address")
+			}
+		}
+		if s.Geo.ProxyRecursive && len(s.Geo.Proxies) == 0 {
+			es.add("spec.geo.proxyRecursive", "requires proxies")
 		}
 	case LookupSplit:
 		if len(s.Split.Buckets) == 0 {
@@ -936,6 +969,84 @@ func ParseNetwork(s string) (netip.Prefix, bool) {
 		return netip.Prefix{}, false
 	}
 	return netip.PrefixFrom(a, a.BitLen()), true
+}
+
+// ParseRange parses an nginx geo range, "start-end" IPv4 addresses with
+// start not after end.
+func ParseRange(s string) (netip.Addr, netip.Addr, bool) {
+	a, b, ok := strings.Cut(s, "-")
+	if !ok {
+		return netip.Addr{}, netip.Addr{}, false
+	}
+	lo, err1 := netip.ParseAddr(a)
+	hi, err2 := netip.ParseAddr(b)
+	if err1 != nil || err2 != nil || !lo.Is4() || !hi.Is4() || hi.Less(lo) {
+		return netip.Addr{}, netip.Addr{}, false
+	}
+	return lo, hi, true
+}
+
+// geoRanges checks ranges as nginx ngx_http_geo_add_range adds them, one
+// 64k block at a time: per block the disjoint pieces in order. A range
+// equal to a piece or inside one is fine (it replaces or splits it); any
+// other overlap is nginx's error.
+type geoRanges map[uint32][][2]uint32
+
+// blocks calls f with each block of lo..hi and the part in it.
+func blocks(lo, hi uint32, f func(h, s, e uint32) bool) bool {
+	for n := lo; ; n = (n + 0x10000) &^ 0xffff {
+		h, s, e := n>>16, n&0xffff, uint32(0xffff)
+		if n|0xffff > hi {
+			e = hi & 0xffff
+		}
+		if !f(h, s, e) {
+			return false
+		}
+		if h == 0xffff || (n+0x10000)&^0xffff > hi {
+			return true
+		}
+	}
+}
+
+func (g geoRanges) add(lo, hi uint32) bool {
+	return blocks(lo, hi, func(h, s, e uint32) bool {
+		l := g[h]
+		for i := len(l) - 1; i >= 0; i-- {
+			r := l[i]
+			if e < r[0] {
+				continue
+			}
+			switch {
+			case s > r[1]:
+				l = slices.Insert(l, i+1, [2]uint32{s, e})
+			case s == r[0] && e == r[1]:
+			case s > r[0] && e < r[1]:
+				l[i][1] = s - 1
+				l = slices.Insert(l, i+1, [2]uint32{s, e}, [2]uint32{e + 1, r[1]})
+			case s == r[0] && e < r[1]:
+				l[i] = [2]uint32{s, e}
+				l = slices.Insert(l, i+1, [2]uint32{e + 1, r[1]})
+			case s > r[0] && e == r[1]:
+				l[i][1] = s - 1
+				l = slices.Insert(l, i+1, [2]uint32{s, e})
+			default:
+				return false
+			}
+			g[h] = l
+			return true
+		}
+		g[h] = slices.Insert(l, 0, [2]uint32{s, e})
+		return true
+	})
+}
+
+func (g geoRanges) remove(lo, hi uint32) {
+	blocks(lo, hi, func(h, s, e uint32) bool {
+		if i := slices.Index(g[h], [2]uint32{s, e}); i >= 0 {
+			g[h] = slices.Delete(g[h], i, i+1)
+		}
+		return true
+	})
 }
 
 // ParsePercent parses "20%" or "0.25%" into basis points, two decimals as

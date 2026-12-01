@@ -1480,22 +1480,28 @@ func (c *converter) lookup(d *Directive) {
 		t := &model.GeoTable{}
 		note := ""
 		for _, e := range d.Block {
-			if len(e.Args) != 1 {
-				if e.Name != "ranges" && e.Name != "proxy_recursive" {
-					note = "entries with other than one value were skipped"
-				} else {
-					note = e.Name + " is not supported"
-				}
-				continue
-			}
-			switch e.Name {
-			case "default":
+			// include is expanded by the parser.
+			switch {
+			case len(e.Args) == 0 && e.Name == "ranges":
+				t.Ranges = true
+			case len(e.Args) == 0 && e.Name == "proxy_recursive":
+				t.ProxyRecursive = true
+			case len(e.Args) == 0 && e.Name == "volatile":
+			case len(e.Args) != 1:
+				note = "entries with other than one value were skipped"
+			case e.Name == "default":
 				t.Default = e.Args[0]
-			case "proxy", "include", "delete":
-				note = e.Name + " inside geo is not supported"
+			case e.Name == "proxy":
+				t.Proxies = append(t.Proxies, e.Args[0])
+			case e.Name == "delete":
+				t.Entries = append(t.Entries, model.GeoEntry{Network: e.Args[0], Delete: true})
 			default:
 				t.Entries = append(t.Entries, model.GeoEntry{Network: e.Name, Value: e.Args[0]})
 			}
+		}
+		if t.ProxyRecursive && len(t.Proxies) == 0 {
+			// nginx ignores it without proxies.
+			t.ProxyRecursive = false
 		}
 		add(model.LookupSpec{Type: model.LookupGeo, Source: src, Geo: t}, v)
 		c.noteOr(d, note)

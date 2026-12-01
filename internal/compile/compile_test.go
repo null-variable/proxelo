@@ -583,12 +583,40 @@ func TestCompileLookupsAndCompression(t *testing.T) {
 	wantPaths(t, err, "lookups[lk_country].spec.variable")
 }
 
+func TestCompileGeoRangesAndProxy(t *testing.T) {
+	cfg := validConfig()
+	cfg.Lookups = []*model.Lookup{{Meta: meta("lk_g", "g"), Spec: model.LookupSpec{Type: model.LookupGeo, Geo: &model.GeoTable{
+		Ranges: true, Default: "d", Proxies: []string{"10.0.0.1", "10.1.0.0/16"}, ProxyRecursive: true,
+		Entries: []model.GeoEntry{{Network: "10.0.0.0-10.0.0.255", Value: "a"}, {Network: "10.0.0.0-10.0.0.255", Delete: true}},
+	}}}}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := snap.GetLookups()[0].GetGeo()
+	if !g.GetRanges() || !g.GetProxyRecursive() || strings.Join(g.GetProxies(), ",") != "10.0.0.1/32,10.1.0.0/16" ||
+		g.GetEntries()[0].GetCidr() != "10.0.0.0-10.0.0.255" || g.GetEntries()[0].GetDelete() || !g.GetEntries()[1].GetDelete() {
+		t.Fatalf("geo = %v", g)
+	}
+}
+
 func TestValidateLookupsAndCompression(t *testing.T) {
 	bad := []model.LookupSpec{
 		{Type: model.LookupMap, Map: &model.MapTable{}},
 		{Type: model.LookupMap, Source: "$host", Map: &model.MapTable{Entries: []model.MapEntry{{Key: "A"}, {Key: "a"}}}},
 		{Type: model.LookupMap, Source: "$host", Map: &model.MapTable{Entries: []model.MapEntry{{Match: "glob", Key: "a"}}}},
 		{Type: model.LookupGeo, Geo: &model.GeoTable{Entries: []model.GeoEntry{{Network: "10.0.0.0/33"}}}},
+		{Type: model.LookupGeo, Geo: &model.GeoTable{Ranges: true, Entries: []model.GeoEntry{{Network: "10.0.0.0/8"}}}},
+		{Type: model.LookupGeo, Geo: &model.GeoTable{Ranges: true, Entries: []model.GeoEntry{{Network: "10.0.0.9-10.0.0.1"}}}},
+		{Type: model.LookupGeo, Geo: &model.GeoTable{Ranges: true, Entries: []model.GeoEntry{{Network: "::1-::2"}}}},
+		{Type: model.LookupGeo, Geo: &model.GeoTable{Ranges: true, Entries: []model.GeoEntry{
+			{Network: "10.0.0.0-10.0.0.100", Value: "a"}, {Network: "10.0.0.50-10.0.0.200", Value: "b"}}}},
+		{Type: model.LookupGeo, Geo: &model.GeoTable{Entries: []model.GeoEntry{{Network: "10.0.0.0/8", Value: "a", Delete: true}}}},
+		// The overlap is in the second block only.
+		{Type: model.LookupGeo, Geo: &model.GeoTable{Ranges: true, Entries: []model.GeoEntry{
+			{Network: "10.2.0.10-10.2.0.100", Value: "a"}, {Network: "10.1.255.0-10.2.0.50", Value: "b"}}}},
+		{Type: model.LookupGeo, Geo: &model.GeoTable{Proxies: []string{"proxy.local"}}},
+		{Type: model.LookupGeo, Geo: &model.GeoTable{ProxyRecursive: true}},
 		{Type: model.LookupSplit, Source: "$host", Split: &model.SplitClients{Buckets: []model.SplitBucket{{Percent: "*"}, {Percent: "1%"}}}},
 		{Type: model.LookupSplit, Source: "$host", Split: &model.SplitClients{Buckets: []model.SplitBucket{{Percent: "60%"}, {Percent: "50%"}}}},
 		{Type: model.LookupSplit, Source: "$host", Split: &model.SplitClients{Buckets: []model.SplitBucket{{Percent: "0.125%"}}}},
@@ -615,6 +643,27 @@ func TestValidateLookupsAndCompression(t *testing.T) {
 		sp := model.PolicySpec{Type: model.PolicyCompression, Compression: &c}
 		if es := model.Validate(&model.Policy{Meta: meta("pol_x", "x"), Spec: sp}); len(es) == 0 {
 			t.Errorf("compression case %d: no error", i)
+		}
+	}
+	// nginx's own rules: inside a piece is fine, after a delete
+	// the same range is new again, and a range across blocks is checked
+	// per block.
+	okGeo := []model.GeoTable{
+		{Ranges: true, Entries: []model.GeoEntry{
+			{Network: "10.0.0.0-10.0.255.255", Value: "a"}, {Network: "10.0.1.0-10.0.1.255", Value: "b"},
+			{Network: "10.0.1.0-10.0.1.9", Value: "c"}, {Network: "10.0.0.0-10.0.0.9", Value: "d"},
+			{Network: "10.0.255.0-10.0.255.255", Value: "e"}}},
+		{Ranges: true, Entries: []model.GeoEntry{
+			{Network: "10.0.0.0-10.0.0.100", Value: "a"}, {Network: "10.0.0.0-10.0.0.100", Delete: true},
+			{Network: "10.0.0.50-10.0.0.200", Value: "b"}}},
+		{Ranges: true, Entries: []model.GeoEntry{
+			{Network: "10.1.255.0-10.2.0.255", Value: "a"}, {Network: "10.2.0.0-10.2.0.255", Value: "b"}}},
+		{Entries: []model.GeoEntry{{Network: "10.0.0.0/8", Value: "a"}, {Network: "10.0.0.0/8", Delete: true}, {Network: "10.0.0.0/8", Value: "b"}},
+			Proxies: []string{"10.0.0.0/8", "::1"}, ProxyRecursive: true},
+	}
+	for i, g := range okGeo {
+		if es := model.Validate(&model.Lookup{Meta: meta("lk_x", "x"), Spec: model.LookupSpec{Type: model.LookupGeo, Geo: &g}}); len(es) > 0 {
+			t.Errorf("geo case %d: %v", i, es)
 		}
 	}
 	for s, want := range map[string]uint32{"20%": 2000, "0.5%": 50, "0.25%": 25, "100%": 10000} {

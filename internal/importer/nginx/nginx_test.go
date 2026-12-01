@@ -2033,3 +2033,47 @@ stream {
 		t.Fatal(err)
 	}
 }
+
+func TestGeoRangesDeleteProxy(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    geo $r {
+        ranges;
+        default far;
+        include /etc/nginx/ranges.conf;
+        delete 127.0.0.1-127.0.0.1;
+    }
+    geo $x {
+        proxy 10.0.0.0/8;
+        proxy 127.0.0.1;
+        proxy_recursive;
+        default far;
+        10.0.0.0/8 ten;
+        10.1.0.0/16 one;
+        delete 10.1.0.0/16;
+    }
+    server { listen 80; location / { return 200 "$r $x"; } }
+}`, "/etc/nginx/ranges.conf": "10.0.0.0-10.0.0.255 ten;\n127.0.0.1-127.0.0.1 lo;\n"})
+	for _, e := range rep.Entries {
+		if e.Directive == "geo" && e.Class != Converted {
+			t.Errorf("geo: %s %s", e.Class, e.Note)
+		}
+	}
+	geo := map[string]*model.GeoTable{}
+	for _, l := range cfg.Lookups {
+		geo[l.Name] = l.Spec.Geo
+	}
+	r := geo["r"]
+	if r == nil || !r.Ranges || r.Default != "far" || len(r.Entries) != 3 || r.Entries[0].Network != "10.0.0.0-10.0.0.255" ||
+		!r.Entries[2].Delete || r.Entries[2].Network != "127.0.0.1-127.0.0.1" {
+		t.Errorf("r = %+v", r)
+	}
+	x := geo["x"]
+	if x == nil || x.Ranges || !x.ProxyRecursive || !slices.Equal(x.Proxies, []string{"10.0.0.0/8", "127.0.0.1"}) ||
+		len(x.Entries) != 3 || !x.Entries[2].Delete {
+		t.Errorf("x = %+v", x)
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}

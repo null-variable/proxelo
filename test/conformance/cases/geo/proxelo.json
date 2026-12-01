@@ -1,0 +1,26 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"], "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_all"]}}
+  ],
+  "routes": [
+    {"id": "rt_all", "name": "all", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "action": {"type": "return", "return": {"status": 200, "text": "r=$r x=$x y=$y\n"}}}}
+  ],
+  "lookups": [
+    {"id": "lk_r", "name": "r", "spec": {"type": "geo", "source": "$http_x_ip", "geo": {"ranges": true, "default": "far", "entries": [
+      {"network": "10.0.0.0-10.0.255.255", "value": "a"}, {"network": "10.0.1.0-10.0.1.255", "value": "b"},
+      {"network": "10.1.255.0-10.2.0.255", "value": "c"}, {"network": "172.16.0.0-172.16.0.255", "value": "e"},
+      {"network": "172.16.0.0-172.16.0.9", "value": "s"}, {"network": "127.0.0.1-127.0.0.1", "value": "lo"},
+      {"network": "127.0.0.1-127.0.0.1", "delete": true}]}}},
+    {"id": "lk_x", "name": "x", "spec": {"type": "geo", "geo": {"proxies": ["127.0.0.1", "10.0.0.0/8"], "default": "far", "entries": [
+      {"network": "10.0.0.0/8", "value": "ten"}, {"network": "192.168.0.0/16", "value": "lan"},
+      {"network": "192.168.1.0/24", "value": "one"}, {"network": "192.168.1.0/24", "delete": true},
+      {"network": "127.0.0.1", "value": "lo"}]}}},
+    {"id": "lk_y", "name": "y", "spec": {"type": "geo", "geo": {"proxies": ["127.0.0.1", "10.0.0.0/8"], "proxyRecursive": true, "default": "far", "entries": [
+      {"network": "10.0.0.0/8", "value": "ten"}, {"network": "192.168.0.0/16", "value": "lan"}]}}}
+  ]
+}
