@@ -2076,3 +2076,64 @@ func TestListenOptionsStreamTLSAndUwsgiString(t *testing.T) {
 		t.Errorf("fastcgi uwsgiString: %q", got)
 	}
 }
+
+func TestOCSPAndCertificateCompression(t *testing.T) {
+	b, err := os.ReadFile("../importer/nginx/testdata/ca.pem")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ca := string(b)
+	cfg := validConfig()
+	cfg.Listeners[0].Spec.TLS = &model.ListenerTLS{
+		Stapling: &model.Stapling{Responder: "http://ocsp.test/x", Verify: true, Trusted: ca},
+		ClientAuth: &model.ClientAuth{Mode: model.ClientAuthRequire, CA: ca, OCSP: &model.ClientOCSP{
+			Leaf: true, Responder: "HTTP://ocsp.test:81", Cache: "one", CacheSize: 9,
+		}},
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lt := snap.Listeners[0].Tls
+	if s := lt.Stapling; s == nil || s.Responder != "http://ocsp.test/x" || !s.Verify || s.Trusted != ca {
+		t.Errorf("stapling = %v", lt.Stapling)
+	}
+	if o := lt.ClientAuth.Ocsp; o == nil || !o.Leaf || o.Responder != "HTTP://ocsp.test:81" || o.Cache != "one" || o.CacheSize != 9 {
+		t.Errorf("ocsp = %v", lt.ClientAuth.Ocsp)
+	}
+	if lt.CertificateCompression {
+		t.Error("compression set")
+	}
+	cfg.Listeners[0].Spec.TLS = &model.ListenerTLS{CertificateCompression: true}
+	if snap, err = Compile(cfg, 1); err != nil || !snap.Listeners[0].Tls.CertificateCompression || snap.Listeners[0].Tls.Stapling != nil {
+		t.Errorf("compression: %v %v", err, snap)
+	}
+
+	auth := func(o model.ClientOCSP, mode model.ClientAuthMode) *model.ClientAuth {
+		return &model.ClientAuth{Mode: mode, CA: ca, OCSP: &o}
+	}
+	for _, tc := range []struct {
+		tls  model.ListenerTLS
+		want string
+	}{
+		{model.ListenerTLS{ClientAuth: auth(model.ClientOCSP{}, model.ClientAuthOptionalNoCA)}, "spec.tls.clientAuth.ocsp: conflicts with optional_no_ca"},
+		{model.ListenerTLS{ClientAuth: auth(model.ClientOCSP{Responder: "https://x"}, model.ClientAuthRequire)}, "spec.tls.clientAuth.ocsp.responder: must start with http://"},
+		{model.ListenerTLS{ClientAuth: auth(model.ClientOCSP{Responder: "http:///p"}, model.ClientAuthRequire)}, "spec.tls.clientAuth.ocsp.responder: must have a host"},
+		{model.ListenerTLS{ClientAuth: auth(model.ClientOCSP{Cache: "c"}, model.ClientAuthRequire)}, "spec.tls.clientAuth.ocsp.cacheSize: required with cache"},
+		{model.ListenerTLS{ClientAuth: auth(model.ClientOCSP{CacheSize: 3}, model.ClientAuthRequire)}, "spec.tls.clientAuth.ocsp.cache: required with cacheSize"},
+		{model.ListenerTLS{CertificateCompression: true, Stapling: &model.Stapling{}}, "spec.tls.stapling: conflicts with certificateCompression"},
+		{model.ListenerTLS{Stapling: &model.Stapling{Responder: "ftp://x"}}, "spec.tls.stapling.responder: must start with http://"},
+		{model.ListenerTLS{Stapling: &model.Stapling{Trusted: "junk"}}, "spec.tls.stapling.trusted"},
+	} {
+		l := &model.Listener{Meta: cfg.Listeners[0].Meta, Spec: model.ListenerSpec{Address: "127.0.0.1:9443", TLS: &tc.tls}}
+		if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", tc.tls, got, tc.want)
+		}
+	}
+	// A stream's TLS is checked the same way.
+	s := &model.Stream{Meta: meta("st_x", "x"), Spec: model.StreamSpec{Address: "127.0.0.1:9100", RejectHandshake: true,
+		TLS: &model.ListenerTLS{Stapling: &model.Stapling{Responder: "x"}}, Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}}}}
+	if got := fmt.Sprint(model.Validate(s)); !strings.Contains(got, "spec.tls.stapling.responder: must start with http://") {
+		t.Errorf("stream: %q", got)
+	}
+}

@@ -1,0 +1,64 @@
+{
+ "listeners": [
+  {
+   "id": "lst_main",
+   "name": "main",
+   "spec": {
+    "address": "127.0.0.1:18480",
+    "defaultSite": "site_example",
+    "tls": {
+     "defaultCertificate": "cert_example",
+     "stapling": {
+      "verify": true,
+      "trusted": "-----BEGIN CERTIFICATE-----\nMIIBgjCCASigAwIBAgIUbg3aBBLQzVutfb9Uc/qgL3kOa34wCgYIKoZIzj0EAwIw\nHjEcMBoGA1UEAwwTY29uZm9ybWFuY2Utb2NzcC1jYTAgFw0yNjEyMDMwOTAzNDVa\nGA8yMTI2MTEwOTA5MDM0NVowHjEcMBoGA1UEAwwTY29uZm9ybWFuY2Utb2NzcC1j\nYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABEPxGOQVmGULVtw76oc5DSBqqqHI\nw/nlgYXXJANG0AGMziKyDWtfuNMBvPrqXRWTZhU3WvXpF20B9oeAe6CO9tSjQjBA\nMB0GA1UdDgQWBBQ4avwZ5tlz0732T4dX+G7NOXkvqzAPBgNVHRMBAf8EBTADAQH/\nMA4GA1UdDwEB/wQEAwIBhjAKBggqhkjOPQQDAgNIADBFAiEA7y18coGmS5i0JKCT\n+t8ttKbGLjH6QFDRyKLdYPbrzTYCIEou3IpUSgoMHgujjsUV+aCfbTFN9mxpjJCH\nF7iaKbMC\n-----END CERTIFICATE-----\n"
+     },
+     "clientAuth": {
+      "mode": "optional",
+      "ca": "-----BEGIN CERTIFICATE-----\nMIIBgjCCASigAwIBAgIUbg3aBBLQzVutfb9Uc/qgL3kOa34wCgYIKoZIzj0EAwIw\nHjEcMBoGA1UEAwwTY29uZm9ybWFuY2Utb2NzcC1jYTAgFw0yNjEyMDMwOTAzNDVa\nGA8yMTI2MTEwOTA5MDM0NVowHjEcMBoGA1UEAwwTY29uZm9ybWFuY2Utb2NzcC1j\nYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABEPxGOQVmGULVtw76oc5DSBqqqHI\nw/nlgYXXJANG0AGMziKyDWtfuNMBvPrqXRWTZhU3WvXpF20B9oeAe6CO9tSjQjBA\nMB0GA1UdDgQWBBQ4avwZ5tlz0732T4dX+G7NOXkvqzAPBgNVHRMBAf8EBTADAQH/\nMA4GA1UdDwEB/wQEAwIBhjAKBggqhkjOPQQDAgNIADBFAiEA7y18coGmS5i0JKCT\n+t8ttKbGLjH6QFDRyKLdYPbrzTYCIEou3IpUSgoMHgujjsUV+aCfbTFN9mxpjJCH\nF7iaKbMC\n-----END CERTIFICATE-----\n",
+      "depth": 2,
+      "ocsp": {
+       "leaf": true,
+       "responder": "http://127.0.0.1:18487/ocsp",
+       "cache": "ocsp",
+       "cacheSize": 4096
+      }
+     }
+    }
+   }
+  }
+ ],
+ "certificates": [
+  {
+   "id": "cert_example",
+   "name": "example",
+   "spec": {
+    "chainPem": "-----BEGIN CERTIFICATE-----\nMIIBeTCCAR6gAwIBAgICEAMwCgYIKoZIzj0EAwIwHjEcMBoGA1UEAwwTY29uZm9y\nbWFuY2Utb2NzcC1jYTAgFw0yNjEyMDMwOTAzNDVaGA8yMTI2MTEwOTA5MDM0NVow\nFjEUMBIGA1UEAwwLZXhhbXBsZS5jb20wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC\nAATJjPAWycwRhIRdR731NOAtR4otMLLNl1FRIw9eVhB1+ZVpsYvgtshxX95FJmUg\nV901os2PROQGdYkIp+ac5fDGo1IwUDAWBgNVHREEDzANggtleGFtcGxlLmNvbTA2\nBggrBgEFBQcBAQQqMCgwJgYIKwYBBQUHMAGGGmh0dHA6Ly8xMjcuMC4wLjE6MTg0\nODcvYWlhMAoGCCqGSM49BAMCA0kAMEYCIQDlhkb5eSpmMSvUJwIlU5cLgFbnDP5H\n99JkXsTJR1Z/5QIhALtLUYWfldC+FzYr+/AbCUqvYKe2wzpte2aagcAX2YU1\n-----END CERTIFICATE-----\n",
+    "keyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg3DadI4lqHqUlqjUg\nQe7nQDLZxNowMYiLeTxKkutq3smhRANCAATJjPAWycwRhIRdR731NOAtR4otMLLN\nl1FRIw9eVhB1+ZVpsYvgtshxX95FJmUgV901os2PROQGdYkIp+ac5fDG\n-----END PRIVATE KEY-----\n"
+   }
+  }
+ ],
+ "sites": [
+  {
+   "id": "site_example",
+   "name": "example",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "certificates": [
+     "cert_example"
+    ],
+    "return": {
+     "status": 200,
+     "text": "verify=$ssl_client_verify dn=$ssl_client_s_dn\n"
+    }
+   }
+  }
+ ]
+}

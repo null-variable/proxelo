@@ -206,6 +206,11 @@ type ListenerTLS struct {
 	// OpenSSL configuration commands applied in order after the other
 	// settings (nginx ssl_conf_command).
 	ConfCommands []ConfCommand `json:"confCommands,omitempty"`
+	// Send certificates compressed to clients that support it (nginx
+	// ssl_certificate_compression). Ignored when OpenSSL has no algorithm.
+	CertificateCompression bool `json:"certificateCompression,omitempty"`
+	// Fetch OCSP responses to staple. Nil: only ocspResponse is stapled.
+	Stapling *Stapling `json:"stapling,omitempty"`
 }
 
 // ConfCommand is one OpenSSL SSL_CONF_cmd, such as {"Options",
@@ -237,6 +242,40 @@ type ClientAuth struct {
 	Depth uint32 `json:"depth,omitempty"`
 	// PEM revocation lists checked for the whole chain (nginx ssl_crl).
 	CRL string `json:"crl,omitempty"`
+	// Check verified certificates with OCSP after the handshake (nginx
+	// ssl_ocsp). Nil: no.
+	OCSP *ClientOCSP `json:"ocsp,omitempty"`
+}
+
+// ClientOCSP asks OCSP responders about client certificates; a revoked or
+// unknown certificate, or a failed request, fails verification.
+type ClientOCSP struct {
+	// Only the client certificate, not its intermediates (nginx ssl_ocsp
+	// leaf).
+	Leaf bool `json:"leaf,omitempty"`
+	// http:// URL of the responder (nginx ssl_ocsp_responder). Empty: each
+	// certificate's own.
+	Responder string `json:"responder,omitempty"`
+	// Answers are kept until their next update, or an hour, in the cache
+	// with this name, shared by every listener naming it (nginx
+	// ssl_ocsp_cache shared:NAME). Empty: none.
+	Cache string `json:"cache,omitempty"`
+	// Entries the cache holds. Required with cache.
+	CacheSize uint32 `json:"cacheSize,omitempty"`
+}
+
+// Stapling fetches OCSP responses for certificates without ocspResponse and
+// staples them, refreshing before they expire (nginx ssl_stapling).
+type Stapling struct {
+	// http:// URL of the responder (nginx ssl_stapling_responder). Empty:
+	// each certificate's own.
+	Responder string `json:"responder,omitempty"`
+	// Verify responses against trusted and the chain (nginx
+	// ssl_stapling_verify).
+	Verify bool `json:"verify,omitempty"`
+	// PEM CA certificates for finding the issuer and verifying responses
+	// (nginx ssl_trusted_certificate).
+	Trusted string `json:"trusted,omitempty"`
 }
 
 // Site groups routes served for a set of hostnames (nginx server).

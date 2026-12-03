@@ -383,17 +383,21 @@ func confCommands(list []model.ConfCommand) []*snapshotv1.ConfCommand {
 
 func listenerTLS(t *model.ListenerTLS) *snapshotv1.ListenerTls {
 	out := &snapshotv1.ListenerTls{
-		MinVersion:          tlsVersions[t.MinVersion],
-		MaxVersion:          tlsVersions[t.MaxVersion],
-		Ciphers:             t.Ciphers,
-		Ciphersuites:        t.Ciphersuites,
-		PreferServerCiphers: t.PreferServerCiphers,
-		Groups:              t.Groups,
-		NoSessionTickets:    t.NoSessionTickets,
-		SessionCacheSize:    t.SessionCacheSize,
-		DhParams:            t.DHParams,
-		SessionTimeoutS:     seconds(t.SessionTimeout),
-		ConfCommands:        confCommands(t.ConfCommands),
+		MinVersion:             tlsVersions[t.MinVersion],
+		MaxVersion:             tlsVersions[t.MaxVersion],
+		Ciphers:                t.Ciphers,
+		Ciphersuites:           t.Ciphersuites,
+		PreferServerCiphers:    t.PreferServerCiphers,
+		Groups:                 t.Groups,
+		NoSessionTickets:       t.NoSessionTickets,
+		SessionCacheSize:       t.SessionCacheSize,
+		DhParams:               t.DHParams,
+		SessionTimeoutS:        seconds(t.SessionTimeout),
+		ConfCommands:           confCommands(t.ConfCommands),
+		CertificateCompression: t.CertificateCompression,
+	}
+	if s := t.Stapling; s != nil {
+		out.Stapling = &snapshotv1.Stapling{Responder: s.Responder, Verify: s.Verify, Trusted: s.Trusted}
 	}
 	for _, k := range t.SessionTicketKeys {
 		// Validation checked the encoding and size.
@@ -402,6 +406,9 @@ func listenerTLS(t *model.ListenerTLS) *snapshotv1.ListenerTls {
 	}
 	if a := t.ClientAuth; a != nil {
 		out.ClientAuth = &snapshotv1.ClientAuth{Mode: clientAuthModes[a.Mode], Ca: a.CA, Trusted: a.Trusted, Depth: a.Depth, Crl: a.CRL}
+		if o := a.OCSP; o != nil {
+			out.ClientAuth.Ocsp = &snapshotv1.ClientOcsp{Leaf: o.Leaf, Responder: o.Responder, Cache: o.Cache, CacheSize: o.CacheSize}
+		}
 	}
 	return out
 }

@@ -54,6 +54,8 @@ type converter struct {
 	upstreams map[string]string
 	// Listener address to ID.
 	listeners map[string]*model.Listener
+	// Unfinished ssl_stapling and ssl_ocsp settings of the TLS being read.
+	tlsDrafts map[*model.ListenerTLS]*tlsDraft
 	// Certificate (cert, key path) to ID.
 	certs map[[2]string]string
 	// Names taken per kind, for unique resource names.
@@ -94,6 +96,7 @@ func Convert(tree []*Directive, files Files) (model.Config, Report) {
 		files:      files,
 		upstreams:  map[string]string{},
 		listeners:  map[string]*model.Listener{},
+		tlsDrafts:  map[*model.ListenerTLS]*tlsDraft{},
 		certs:      map[[2]string]string{},
 		upTLS:      map[string][]tlsVariant{},
 		names:      map[string]map[string]bool{},

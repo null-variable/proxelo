@@ -69,6 +69,8 @@ const (
 	fastcgiPort = 18485
 	// The echo over TLS, for upstream TLS cases.
 	tlsEchoPort = 18486
+	// The OCSP responder, answering from the case's www/ocsp.
+	ocspPort = 18487
 )
 
 type config struct {
@@ -163,6 +165,11 @@ func run(ctx context.Context, c config) (bool, error) {
 		return false, err
 	}
 	defer fcgiLn.Close()
+	ocspLn, err := startOCSP(fmt.Sprintf("127.0.0.1:%d", ocspPort))
+	if err != nil {
+		return false, err
+	}
+	defer ocspLn.Close()
 
 	var results []CaseResult
 	for _, k := range cases {
@@ -228,6 +235,9 @@ type Req struct {
 	// Send the request as HTTP/1.0 over a raw connection; the answer is
 	// read until the server closes.
 	HTTP10 bool `yaml:"http10,omitempty"`
+	// Milliseconds to wait before sending, for work the server does in the
+	// background such as fetching an OCSP response to staple.
+	Wait int `yaml:"wait,omitempty"`
 }
 
 func (r Req) String() string {
@@ -323,6 +333,7 @@ func runCase(ctx context.Context, c config, k *Case, work string, up *echo) (Cas
 	if _, err := os.Stat(www); err != nil {
 		www = ""
 	}
+	ocspDir.Store(filepath.Join(www, "ocsp"))
 
 	var ngx server
 	var err error
@@ -605,6 +616,7 @@ func waitListening(ctx context.Context, port int) error {
 func sendAll(ctx context.Context, reqs []Req, up *echo, www string) []Response {
 	out := make([]Response, len(reqs))
 	for i, r := range reqs {
+		time.Sleep(time.Duration(r.Wait) * time.Millisecond)
 		if r.HTTP10 {
 			out[i] = sendStream(ctx, http10(r), up)
 			continue

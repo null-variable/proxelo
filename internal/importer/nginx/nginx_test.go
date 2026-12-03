@@ -1124,7 +1124,7 @@ http {
 	}
 	for d, want := range map[string]Class{
 		"ssl_reject_handshake": Converted, "ssl_session_timeout": Converted, "ssl_session_ticket_key": Converted,
-		"ssl_crl": Converted, "ssl_stapling_file": Converted, "ssl_stapling": ConvertedWithNote,
+		"ssl_crl": Converted, "ssl_stapling_file": Converted, "ssl_stapling": Converted,
 		"ssl_trusted_certificate": Converted,
 	} {
 		if class[d] != want {
@@ -2630,6 +2630,90 @@ stream {
 	}
 	if plain.ALPN != nil || !plain.Deferred || plain.RealIPFrom != nil {
 		t.Errorf("plain stream = %+v", plain)
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOCSPDirectives(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/c.pem":  testFile(t, "cert.pem"),
+		"/etc/nginx/k.pem":  testFile(t, "key.pem"),
+		"/etc/nginx/ca.pem": testFile(t, "ca.pem"),
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    server {
+        listen 443 ssl;
+        server_name a.test;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_stapling_responder http://ocsp.test:8080/x;
+        ssl_stapling_verify on;
+        ssl_stapling on;
+        ssl_trusted_certificate /etc/nginx/ca.pem;
+        ssl_verify_client on;
+        ssl_client_certificate /etc/nginx/ca.pem;
+        ssl_ocsp leaf;
+        ssl_ocsp_responder http://ocsp.test/;
+        ssl_ocsp_cache shared:one:1m;
+        return 200 ok;
+    }
+    server {
+        listen 444 ssl;
+        server_name b.test;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_stapling_verify on;
+        ssl_ocsp on;
+        ssl_ocsp_cache shared:bad;
+        ssl_ocsp_cache shared:bad:lots;
+        ssl_certificate_compression on;
+        return 200 ok;
+    }
+}
+stream {
+    server {
+        listen 9000 ssl;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_verify_client optional;
+        ssl_client_certificate /etc/nginx/ca.pem;
+        ssl_ocsp on;
+        ssl_ocsp_cache shared:two:1m;
+        ssl_ocsp_cache off;
+        ssl_stapling on;
+        ssl_certificate_compression off;
+        return ok;
+    }
+}`})
+	tls := map[string]*model.ListenerTLS{}
+	for _, l := range cfg.Listeners {
+		tls[l.Spec.Address] = l.Spec.TLS
+	}
+	a := tls["0.0.0.0:443"]
+	if s := a.Stapling; s == nil || s.Responder != "http://ocsp.test:8080/x" || !s.Verify || s.Trusted != testFile(t, "ca.pem") {
+		t.Errorf("stapling = %+v", a.Stapling)
+	}
+	if o := a.ClientAuth.OCSP; o == nil || *o != (model.ClientOCSP{Leaf: true, Responder: "http://ocsp.test/", Cache: "one", CacheSize: 4096}) {
+		t.Errorf("ocsp = %+v", a.ClientAuth.OCSP)
+	}
+	// ssl_stapling_verify alone stapled nothing; ssl_ocsp without
+	// ssl_verify_client is noted and dropped.
+	b := tls["0.0.0.0:444"]
+	if b.Stapling != nil || b.ClientAuth != nil || !b.CertificateCompression {
+		t.Errorf("b = %+v", b)
+	}
+	s := cfg.Streams[0].Spec.TLS
+	if s.Stapling == nil || s.ClientAuth.OCSP == nil || s.ClientAuth.OCSP.Leaf || s.ClientAuth.OCSP.Cache != "" || s.CertificateCompression {
+		t.Errorf("stream tls = %+v", s)
+	}
+	notes := map[string]string{}
+	for _, e := range rep.Entries {
+		notes[e.Directive] += string(e.Class) + " " + e.Note + ";"
+	}
+	if strings.Count(notes["ssl_ocsp_cache"], string(Unsupported)) != 2 || !strings.Contains(notes["return"]+notes["server"], "ssl_ocsp is ignored without ssl_verify_client") {
+		t.Errorf("notes = %v", notes)
 	}
 	if _, err := compile.Compile(cfg, 1); err != nil {
 		t.Fatal(err)

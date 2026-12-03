@@ -1,0 +1,13 @@
+directives: [ssl_stapling, ssl_stapling_verify, ssl_trusted_certificate, ssl_ocsp, ssl_ocsp_responder, ssl_ocsp_cache]
+# ssl_stapling fetches the response from the certificate's AIA responder:
+# the first handshake starts the fetch, a later one gets the staple.
+# ssl_ocsp asks the configured responder about client certificates: a good
+# one passes, revoked and unknown ones fail with 400.
+requests:
+  - {target: /, tls: example.com, headers: {Host: example.com}}
+  - {target: /, tls: example.com, headers: {Host: example.com}, wait: 500}
+  - {target: /, tls: example.com, clientCert: good, headers: {Host: example.com}}
+  - {target: /, tls: example.com, clientCert: good, headers: {Host: example.com}}
+  - {target: /, tls: example.com, clientCert: revoked, headers: {Host: example.com}}
+  - {target: /, tls: example.com, clientCert: unknown, headers: {Host: example.com}}
+  - {target: /, tls: example.com, headers: {Host: example.com}}

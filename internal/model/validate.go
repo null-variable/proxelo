@@ -133,6 +133,27 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 			if a.CRL != "" {
 				checkPEM(es, "spec.tls.clientAuth.crl", a.CRL, "X509 CRL")
 			}
+			if o := a.OCSP; o != nil {
+				if a.Mode == ClientAuthOptionalNoCA {
+					es.add("spec.tls.clientAuth.ocsp", "conflicts with optional_no_ca")
+				}
+				checkResponder(es, "spec.tls.clientAuth.ocsp.responder", o.Responder)
+				if o.Cache != "" && o.CacheSize == 0 {
+					es.add("spec.tls.clientAuth.ocsp.cacheSize", "required with cache")
+				}
+				if o.Cache == "" && o.CacheSize != 0 {
+					es.add("spec.tls.clientAuth.ocsp.cache", "required with cacheSize")
+				}
+			}
+		}
+		if st := t.Stapling; st != nil {
+			if t.CertificateCompression {
+				es.add("spec.tls.stapling", "conflicts with certificateCompression")
+			}
+			checkResponder(es, "spec.tls.stapling.responder", st.Responder)
+			if st.Trusted != "" {
+				checkPEM(es, "spec.tls.stapling.trusted", st.Trusted, "CERTIFICATE")
+			}
 		}
 		checkDuration(es, "spec.tls.sessionTimeout", t.SessionTimeout)
 		if d, err := time.ParseDuration(t.SessionTimeout); err == nil && d%time.Second != 0 {
@@ -282,6 +303,22 @@ func checkConfCommands(es *FieldErrors, path string, list []ConfCommand) {
 		if strings.ContainsRune(c.Name, 0) || strings.ContainsRune(c.Value, 0) {
 			es.add(p, "must not contain NUL")
 		}
+	}
+}
+
+// checkResponder checks an OCSP responder URL: http:// with a host, as
+// nginx requires.
+func checkResponder(es *FieldErrors, path, url string) {
+	if url == "" {
+		return
+	}
+	rest, ok := strings.CutPrefix(strings.ToLower(url), "http://")
+	host, _, _ := strings.Cut(rest, "/")
+	switch {
+	case !ok:
+		es.add(path, "must start with http://")
+	case host == "" || strings.ContainsAny(host, " ?#@"):
+		es.add(path, "must have a host")
 	}
 }
 

@@ -599,6 +599,11 @@
             "optional_no_ca"
           ]
         },
+        "ocsp": {
+          "$ref": "#/$defs/ClientOCSP",
+          "description": "Check verified certificates with OCSP after the handshake (nginx ssl_ocsp). Nil: no.",
+          "x-nullable": true
+        },
         "trusted": {
           "type": "string",
           "description": "PEM CA certificates that verify like ca but are not named in the certificate request (nginx ssl_trusted_certificate)."
@@ -609,10 +614,40 @@
         "ca",
         "trusted",
         "depth",
-        "crl"
+        "crl",
+        "ocsp"
       ],
       "required": [
         "mode"
+      ]
+    },
+    "ClientOCSP": {
+      "type": "object",
+      "description": "ClientOCSP asks OCSP responders about client certificates; a revoked or unknown certificate, or a failed request, fails verification.",
+      "properties": {
+        "cache": {
+          "type": "string",
+          "description": "Answers are kept until their next update, or an hour, in the cache with this name, shared by every listener naming it (nginx ssl_ocsp_cache shared:NAME). Empty: none."
+        },
+        "cacheSize": {
+          "type": "integer",
+          "description": "Entries the cache holds. Required with cache.",
+          "minimum": 0
+        },
+        "leaf": {
+          "type": "boolean",
+          "description": "Only the client certificate, not its intermediates (nginx ssl_ocsp leaf)."
+        },
+        "responder": {
+          "type": "string",
+          "description": "http:// URL of the responder (nginx ssl_ocsp_responder). Empty: each certificate's own."
+        }
+      },
+      "x-order": [
+        "leaf",
+        "responder",
+        "cache",
+        "cacheSize"
       ]
     },
     "CompressionPolicy": {
@@ -1948,6 +1983,10 @@
     "ListenerTLS": {
       "type": "object",
       "properties": {
+        "certificateCompression": {
+          "type": "boolean",
+          "description": "Send certificates compressed to clients that support it (nginx ssl_certificate_compression). Ignored when OpenSSL has no algorithm."
+        },
         "ciphers": {
           "type": "string",
           "description": "OpenSSL cipher list for TLS 1.2 and below (nginx ssl_ciphers). Empty: \"HIGH:!aNULL:!MD5\"."
@@ -2012,6 +2051,11 @@
         "sessionTimeout": {
           "type": "string",
           "description": "How long a session stays resumable, e.g. \"10m\" (nginx ssl_session_timeout). Empty: \"5m\"."
+        },
+        "stapling": {
+          "$ref": "#/$defs/Stapling",
+          "description": "Fetch OCSP responses to staple. Nil: only ocspResponse is stapled.",
+          "x-nullable": true
         }
       },
       "x-order": [
@@ -2028,7 +2072,9 @@
         "clientAuth",
         "sessionTimeout",
         "sessionTicketKeys",
-        "confCommands"
+        "confCommands",
+        "certificateCompression",
+        "stapling"
       ]
     },
     "LookupSpec": {
@@ -3441,6 +3487,29 @@
       ],
       "required": [
         "buckets"
+      ]
+    },
+    "Stapling": {
+      "type": "object",
+      "description": "Stapling fetches OCSP responses for certificates without ocspResponse and staples them, refreshing before they expire (nginx ssl_stapling).",
+      "properties": {
+        "responder": {
+          "type": "string",
+          "description": "http:// URL of the responder (nginx ssl_stapling_responder). Empty: each certificate's own."
+        },
+        "trusted": {
+          "type": "string",
+          "description": "PEM CA certificates for finding the issuer and verifying responses (nginx ssl_trusted_certificate)."
+        },
+        "verify": {
+          "type": "boolean",
+          "description": "Verify responses against trusted and the chain (nginx ssl_stapling_verify)."
+        }
+      },
+      "x-order": [
+        "responder",
+        "verify",
+        "trusted"
       ]
     },
     "StaticAction": {

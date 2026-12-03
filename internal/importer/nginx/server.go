@@ -256,7 +256,8 @@ func (c *converter) server(d *Directive, sc scope) {
 		case "ssl_protocols", "ssl_ciphers", "ssl_prefer_server_ciphers", "ssl_ecdh_curve", "ssl_session_tickets",
 			"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth",
 			"ssl_session_timeout", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate", "ssl_conf_command",
-			"ssl_session_ticket_key", "ssl_crl", "ssl_stapling_responder":
+			"ssl_session_ticket_key", "ssl_crl", "ssl_stapling_responder", "ssl_ocsp", "ssl_ocsp_responder",
+			"ssl_ocsp_cache", "ssl_certificate_compression":
 			c.tlsDirective(e, &s.tls)
 			s.tlsSet = true
 		case "ssl_reject_handshake":
@@ -336,6 +337,7 @@ func (c *converter) server(d *Directive, sc scope) {
 			c.note(d, ConvertedWithNote, note)
 		}
 	}
+	c.finishTLS(d, &s.tls)
 	for _, l := range listens {
 		lst := c.listener(l)
 		if lst.Spec.TLS != nil && s.tlsSet {
@@ -500,6 +502,9 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 		}
 		if e.Name == "ssl_trusted_certificate" {
 			t.ClientAuth.Trusted = pem
+			// nginx finds the stapled certificate's issuer and checks the
+			// responses with it too.
+			c.draft(t).stapling.Trusted = pem
 		} else {
 			t.ClientAuth.CA = pem
 		}
@@ -536,11 +541,41 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 		t.ClientAuth.CRL = pem
 		c.note(e, Converted, "")
 	case "ssl_stapling":
-		if firstArg(a) == "on" {
-			c.note(e, ConvertedWithNote, "responses are stapled from ssl_stapling_file only; none are fetched")
-		} else {
+		c.draft(t).staplingOn = firstArg(a) == "on"
+		c.note(e, Converted, "")
+	case "ssl_stapling_responder":
+		c.draft(t).stapling.Responder = firstArg(a)
+		c.note(e, Converted, "")
+	case "ssl_stapling_verify":
+		c.draft(t).stapling.Verify = firstArg(a) == "on"
+		c.note(e, Converted, "")
+	case "ssl_ocsp":
+		v := firstArg(a)
+		c.draft(t).ocspOn = v == "on" || v == "leaf"
+		c.draft(t).ocsp.Leaf = v == "leaf"
+		c.note(e, Converted, "")
+	case "ssl_ocsp_responder":
+		c.draft(t).ocsp.Responder = firstArg(a)
+		c.note(e, Converted, "")
+	case "ssl_ocsp_cache":
+		v := firstArg(a)
+		if v == "off" {
+			c.draft(t).ocsp.Cache, c.draft(t).ocsp.CacheSize = "", 0
 			c.note(e, Converted, "")
+			return
 		}
+		name, size, ok := strings.Cut(strings.TrimPrefix(v, "shared:"), ":")
+		b, err := model.ParseSize(size)
+		if !strings.HasPrefix(v, "shared:") || !ok || err != nil {
+			c.note(e, Unsupported, "want off or shared:name:size")
+			return
+		}
+		// nginx keeps about 4000 answers per megabyte.
+		c.draft(t).ocsp.Cache, c.draft(t).ocsp.CacheSize = name, uint32(max(b/256, 1))
+		c.note(e, Converted, "")
+	case "ssl_certificate_compression":
+		t.CertificateCompression = firstArg(a) == "on"
+		c.note(e, Converted, "")
 	case "ssl_conf_command":
 		if len(a) != 2 {
 			c.note(e, Unsupported, "needs a name and a value")
@@ -550,6 +585,47 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 		c.note(e, Converted, "")
 	default:
 		c.note(e, Unsupported, "")
+	}
+}
+
+// tlsDraft holds what ssl_stapling* and ssl_ocsp* set while a server block
+// is read: they take effect only when ssl_stapling or ssl_ocsp is on, which
+// may come after them.
+type tlsDraft struct {
+	stapling   model.Stapling
+	staplingOn bool
+	ocsp       model.ClientOCSP
+	ocspOn     bool
+}
+
+func (c *converter) draft(t *model.ListenerTLS) *tlsDraft {
+	d := c.tlsDrafts[t]
+	if d == nil {
+		d = &tlsDraft{}
+		c.tlsDrafts[t] = d
+	}
+	return d
+}
+
+// finishTLS applies the draft of t, warning about ssl_ocsp without a
+// client certificate check, which nginx needs.
+func (c *converter) finishTLS(d *Directive, t *model.ListenerTLS) {
+	dr := c.tlsDrafts[t]
+	delete(c.tlsDrafts, t)
+	if dr == nil {
+		return
+	}
+	if dr.staplingOn {
+		st := dr.stapling
+		t.Stapling = &st
+	}
+	if dr.ocspOn {
+		if t.ClientAuth == nil {
+			c.note(d, ConvertedWithNote, "ssl_ocsp is ignored without ssl_verify_client")
+			return
+		}
+		o := dr.ocsp
+		t.ClientAuth.OCSP = &o
 	}
 }
 
@@ -580,6 +656,10 @@ func mergeTLS(dst *model.ListenerTLS, src model.ListenerTLS) {
 	}
 	if len(dst.ConfCommands) == 0 {
 		dst.ConfCommands = src.ConfCommands
+	}
+	dst.CertificateCompression = dst.CertificateCompression || src.CertificateCompression
+	if dst.Stapling == nil {
+		dst.Stapling = src.Stapling
 	}
 	if dst.ClientAuth == nil && src.ClientAuth != nil {
 		ca := *src.ClientAuth

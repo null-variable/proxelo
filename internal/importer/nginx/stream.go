@@ -230,7 +230,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		case "ssl_protocols", "ssl_ciphers", "ssl_prefer_server_ciphers", "ssl_ecdh_curve", "ssl_session_tickets",
 			"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth", "ssl_conf_command",
 			"ssl_session_timeout", "ssl_session_ticket_key", "ssl_crl", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate",
-			"ssl_stapling_responder":
+			"ssl_stapling_responder", "ssl_ocsp", "ssl_ocsp_responder", "ssl_ocsp_cache", "ssl_certificate_compression":
 			c.tlsDirective(e, &tls)
 		case "ssl_alpn":
 			sp.ALPN = slices.Clone(a)
@@ -281,6 +281,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 	if len(listens) > 0 {
 		label = listens[0].addr
 	}
+	c.finishTLS(d, &tls)
 	for _, l := range listens {
 		s := &model.Stream{Meta: meta(model.StreamKind, c.name("streams", label)), Spec: sp}
 		s.Spec.Address = l.addr

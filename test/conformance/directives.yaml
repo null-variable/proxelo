@@ -2295,7 +2295,9 @@ directives:
   - name: ssl_certificate_compression
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.certificateCompression
+    note: ignored with a warning when OpenSSL has no compression algorithm, as nginx
   - name: ssl_dhparam
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2341,7 +2343,7 @@ directives:
     module: ngx_http_ssl_module
     contexts: [http, server]
     status: implemented
-    field: Listener.spec.tls.clientAuth.trusted
+    field: Listener.spec.tls.clientAuth.trusted, stapling.trusted
   - name: ssl_prefer_server_ciphers
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2376,21 +2378,23 @@ directives:
   - name: ssl_ocsp
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.clientAuth.ocsp
   - name: ssl_ocsp_responder
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.clientAuth.ocsp.responder
   - name: ssl_ocsp_cache
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.clientAuth.ocsp.cache, cacheSize
   - name: ssl_stapling
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: partial
-    field: Certificate.spec.ocspResponse
-    note: the response comes from ssl_stapling_file; none are fetched from a responder
+    status: implemented
+    field: Listener.spec.tls.stapling, Certificate.spec.ocspResponse
   - name: ssl_stapling_file
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2399,11 +2403,13 @@ directives:
   - name: ssl_stapling_responder
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.stapling.responder
   - name: ssl_stapling_verify
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.stapling.verify
   - name: ssl_early_data
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -3709,7 +3715,9 @@ directives:
   - name: ssl_certificate_compression
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.certificateCompression
+    note: ignored with a warning when OpenSSL has no compression algorithm, as nginx
   - name: ssl_dhparam
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
@@ -3750,7 +3758,7 @@ directives:
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
     status: implemented
-    field: Stream.spec.tls.clientAuth.trusted
+    field: Stream.spec.tls.clientAuth.trusted, stapling.trusted
   - name: ssl_prefer_server_ciphers
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
@@ -3785,21 +3793,23 @@ directives:
   - name: ssl_ocsp
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.clientAuth.ocsp
   - name: ssl_ocsp_responder
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.clientAuth.ocsp.responder
   - name: ssl_ocsp_cache
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.clientAuth.ocsp.cache, cacheSize
   - name: ssl_stapling
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: partial
-    field: Certificate.spec.ocspResponse
-    note: the response comes from ssl_stapling_file; none are fetched from a responder
+    status: implemented
+    field: Stream.spec.tls.stapling, Certificate.spec.ocspResponse
   - name: ssl_stapling_file
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
@@ -3808,11 +3818,13 @@ directives:
   - name: ssl_stapling_responder
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.stapling.responder
   - name: ssl_stapling_verify
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.tls.stapling.verify
   - name: ssl_conf_command
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
