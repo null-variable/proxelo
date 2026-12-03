@@ -124,6 +124,19 @@ type ListenerSpec struct {
 	// An IPv6 wildcard address also accepts IPv4 (nginx listen
 	// ipv6only=off).
 	DualStack bool `json:"dualStack,omitempty"`
+	ListenOptions
+}
+
+// ListenOptions are listening socket options of listeners and TCP streams.
+type ListenOptions struct {
+	// TCP Fast Open queue length (nginx listen fastopen=). Zero: off. macOS
+	// only turns it on.
+	FastOpen uint32 `json:"fastOpen,omitempty"`
+	// Linux: accept a connection only once data arrived (nginx listen
+	// deferred); ignored elsewhere.
+	Deferred bool `json:"deferred,omitempty"`
+	// Linux: Multipath TCP (nginx listen multipath).
+	Multipath bool `json:"multipath,omitempty"`
 }
 
 // RequestHead is how a listener reads request heads, before a site is
@@ -803,6 +816,8 @@ type GatewayAction struct {
 	// head ends fails the attempt as an invalid response
 	// (fastcgi_catch_stderr).
 	CatchStderr []string `json:"catchStderr,omitempty"`
+	// uwsgi only: bytes sent after the parameters (nginx uwsgi_string).
+	UwsgiString string `json:"uwsgiString,omitempty"`
 }
 
 type GatewayParam struct {
@@ -928,7 +943,8 @@ type ProxyAction struct {
 	LimitRate string `json:"limitRate,omitempty"`
 	// Local address of upstream connections, a template expanding to an IP
 	// address with an optional port; an empty expansion lets the system
-	// choose (nginx proxy_bind). Not for grpc.
+	// choose (nginx proxy_bind, grpc_bind). grpc keeps one connection per
+	// target, bound when it is made.
 	Bind string `json:"bind,omitempty"`
 	// Only for proxy actions.
 	Request *UpstreamRequest `json:"request,omitempty"`
@@ -1986,9 +2002,16 @@ type StreamSpec struct {
 	// SO_RCVBUF and SO_SNDBUF of accepted connections (listen rcvbuf=,
 	// sndbuf=). Nil: system defaults.
 	ListenSocket *SocketBuffers `json:"listenSocket,omitempty"`
-	// TLS termination (nginx listen ssl); defaultCertificate is required.
-	// TCP only.
+	// TLS termination (nginx listen ssl); defaultCertificate is required
+	// unless rejectHandshake is set. TCP only.
 	TLS *ListenerTLS `json:"tls,omitempty"`
+	// With tls: ALPN protocols accepted, in order of preference; a client
+	// offering none of them fails the handshake (nginx ssl_alpn). Empty:
+	// ALPN is not answered.
+	ALPN []string `json:"alpn,omitempty"`
+	// With tls: every handshake fails with an unrecognized_name alert
+	// (nginx ssl_reject_handshake).
+	RejectHandshake bool `json:"rejectHandshake,omitempty"`
 	// Read the SNI name and ALPN from the ClientHello without terminating
 	// TLS (nginx ssl_preread), for routing by serverNames. TCP only.
 	SSLPreread bool `json:"sslPreread,omitempty"`
@@ -2061,6 +2084,7 @@ type StreamSpec struct {
 	// connection to instead of proxying (nginx pass). TCP only; routes
 	// must then be empty.
 	Pass string `json:"pass,omitempty"`
+	ListenOptions
 }
 
 type StreamRoute struct {

@@ -29,6 +29,7 @@ type listen struct {
 	proxyProtocol bool
 	soKeepalive   string
 	dualStack     bool
+	opts          model.ListenOptions
 }
 
 func parseListen(a []string) (listen, string) {
@@ -90,8 +91,20 @@ func parseListen(a []string) (listen, string) {
 			}
 		case "ipv6only":
 			l.dualStack = v == "off"
-		case "deferred", "fastopen", "bind", "accept_filter", "setfib":
-			notes = append(notes, k+" ignored: the proxy uses the system default")
+		case "fastopen":
+			if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+				l.opts.FastOpen = uint32(n)
+			} else {
+				notes = append(notes, "fastopen="+v+" is not valid")
+			}
+		case "deferred":
+			l.opts.Deferred = true
+		case "multipath":
+			l.opts.Multipath = true
+		case "bind":
+			// Every listen socket is bound to its own address already.
+		case "accept_filter", "setfib":
+			notes = append(notes, k+" ignored: FreeBSD only")
 		default:
 			notes = append(notes, k+" ignored")
 		}
@@ -141,6 +154,7 @@ func (c *converter) listener(l listen) *model.Listener {
 	x.Spec.ProxyProtocol = l.proxyProtocol
 	x.Spec.SoKeepalive = l.soKeepalive
 	x.Spec.DualStack = l.dualStack && strings.HasPrefix(l.addr, "[")
+	x.Spec.ListenOptions = l.opts
 	if l.ssl {
 		x.Spec.TLS = &model.ListenerTLS{}
 		x.Spec.HTTP2 = l.http2
@@ -1235,6 +1249,9 @@ func (c *converter) gatewayPass(d *Directive, proto model.GatewayProtocol, sc sc
 	if proto == model.GatewayFastCGI {
 		g.Index, g.SplitPathInfo = sc.gatewayIndex, sc.splitPath
 		g.CatchStderr = slices.Clone(sc.up[modFastCGI].catchStderr)
+	}
+	if proto == model.GatewayUwsgi {
+		g.UwsgiString = sc.up[modUwsgi].uwsgiString
 	}
 	// The standard params are included by default; listed params that
 	// repeat a standard value are dropped so overrides stand out.

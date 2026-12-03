@@ -332,6 +332,8 @@ type upstreamSettings struct {
 	cache     model.CachePolicy
 	// fastcgi_catch_stderr.
 	catchStderr []string
+	// uwsgi_string.
+	uwsgiString string
 	// memcached_gzip_flag.
 	gzipFlag uint32
 	// *_store: on saves under the root of the request's location, a path
@@ -461,6 +463,10 @@ func (c *converter) http(h *Directive) {
 
 // common handles directives valid in http, server and location. It reports
 // the directive and returns whether it knew it.
+// unixRealIP is the note for set_real_ip_from unix:, which trusts clients
+// on UNIX-domain sockets; proxelo listens on TCP and UDP only.
+const unixRealIP = "proxelo has no UNIX-domain listeners, so no client comes from one"
+
 func (c *converter) common(d *Directive, s *scope) bool {
 	a := d.Args
 	arg := func(i int) string {
@@ -924,6 +930,10 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "fastcgi_split_path_info":
 		s.splitPath = arg(0)
 	case "set_real_ip_from":
+		if arg(0) == "unix:" {
+			c.note(d, Replaced, unixRealIP)
+			return true
+		}
 		if s.realIP == nil {
 			s.realIP = &model.RealIPPolicy{}
 		}
@@ -1945,9 +1955,6 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		}
 	case "bind":
 		switch {
-		case m == modGrpc:
-			c.note(d, Unsupported, "grpc upstream connections are shared by requests")
-			return true, true
 		case len(a) > 1:
 			c.note(d, Unsupported, "transparent binding is not supported")
 			return true, true
@@ -1991,6 +1998,11 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 			// As in nginx, a level's store turns off the inherited cache.
 			u.cacheZone = ""
 		}
+	case "string":
+		if m != modUwsgi {
+			return false, true
+		}
+		u.uwsgiString = arg(0)
 	case "catch_stderr":
 		if m != modFastCGI {
 			return false, true
@@ -1999,6 +2011,12 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 	case "cache", "cache_key", "cache_valid", "cache_methods", "cache_min_uses", "cache_bypass", "no_cache",
 		"cache_lock", "cache_lock_timeout", "cache_use_stale", "cache_background_update", "cache_revalidate",
 		"cache_convert_head", "ignore_headers":
+		if m == modGrpc && rest == "ignore_headers" {
+			// grpc has no cache, and proxelo acts on no X-Accel-* header a
+			// grpc response could carry.
+			c.note(d, Replaced, "X-Accel-Redirect, X-Accel-Limit-Rate and X-Accel-Charset are always ignored")
+			return true, true
+		}
 		if m != modProxy && !gateway || rest == "cache_convert_head" && m != modProxy {
 			return false, true
 		}

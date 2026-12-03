@@ -5,6 +5,9 @@ directives:
   - ngx_stream_proxy_module/proxy_upload_rate
   - ngx_stream_proxy_module/proxy_download_rate
   - ngx_stream_proxy_module/proxy_half_close
+  - ngx_stream_ssl_module/ssl_alpn
+  - ngx_stream_ssl_module/ssl_reject_handshake
+  - ngx_stream_core_module/listen
 requests:
   # return does not read: data sent first would reset the connection on
   # Linux when it closes.
@@ -15,3 +18,12 @@ requests:
   # The request is sent and the sending side closed: half close keeps the
   # upstream answer coming.
   - {stream: 18492, body: "GET /s HTTP/1.0\r\nHost: upstream\r\n\r\n"}
+  # ssl_alpn picks the server's first protocol the client offers; a client
+  # offering none of them fails, one offering no ALPN does not.
+  - {stream: 18494, tls: example.com, alpn: [a, b]}
+  - {stream: 18494, tls: example.com, alpn: [c, a]}
+  - {stream: 18494, tls: example.com, alpn: [c]}
+  - {stream: 18494, tls: example.com}
+  # ssl_reject_handshake, with and without SNI.
+  - {stream: 18495, tls: example.com}
+  - {stream: 18495, tls: "-"}

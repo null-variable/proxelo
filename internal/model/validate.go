@@ -196,9 +196,20 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	if s.DualStack && !isIPv6Host(s.Address) {
 		es.add("spec.dualStack", "only for an IPv6 address")
 	}
+	if s.Protocol == StreamUDP && s.ListenOptions != (ListenOptions{}) {
+		es.add("spec.protocol", "fastOpen, deferred and multipath need tcp")
+	}
+	if s.TLS == nil && (len(s.ALPN) > 0 || s.RejectHandshake) {
+		es.add("spec.tls", "required with alpn or rejectHandshake")
+	}
+	for i, p := range s.ALPN {
+		if p == "" || len(p) > 255 {
+			es.add(fmt.Sprintf("spec.alpn[%d]", i), "must have 1 to 255 bytes")
+		}
+	}
 	if t := s.TLS; t != nil {
-		if t.DefaultCertificate == "" {
-			es.add("spec.tls.defaultCertificate", "required")
+		if t.DefaultCertificate == "" && !s.RejectHandshake {
+			es.add("spec.tls.defaultCertificate", "required unless rejectHandshake is set")
 		}
 		if s.SSLPreread {
 			es.add("spec.sslPreread", "conflicts with tls")
@@ -1716,9 +1727,6 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		if a.Grpc.LimitRate != "" {
 			es.add("spec.action.grpc.limitRate", "is not supported for grpc")
 		}
-		if a.Grpc.Bind != "" {
-			es.add("spec.action.grpc.bind", "is not supported for grpc")
-		}
 		if a.Grpc.Buffering != nil {
 			es.add("spec.action.grpc.buffering", "is not supported for grpc")
 		}
@@ -1902,6 +1910,9 @@ func (g *GatewayAction) validate(es *FieldErrors, path string) {
 	g.onlyProxy(es, path)
 	if len(g.CatchStderr) > 0 && g.Protocol != GatewayFastCGI {
 		es.add(path+".catchStderr", "only for fastcgi")
+	}
+	if g.UwsgiString != "" && g.Protocol != GatewayUwsgi {
+		es.add(path+".uwsgiString", "only for uwsgi")
 	}
 	for i, s := range g.CatchStderr {
 		if s == "" {

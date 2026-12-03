@@ -35,6 +35,8 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 			Socket:              socketBuffers(sp.ListenSocket),
 			AcceptProxyProtocol: sp.AcceptProxyProtocol, ProxyProtocolTimeoutMs: millis(sp.ProxyProtocolTimeout),
 			RealIpFrom: sp.RealIPFrom, SoKeepalive: soKeepalive(sp.SoKeepalive), DualStack: sp.DualStack,
+			FastOpen: sp.FastOpen, Deferred: sp.Deferred, Multipath: sp.Multipath,
+			Alpn: sp.ALPN, RejectHandshake: sp.RejectHandshake,
 		}
 		if sp.Responses != nil {
 			out.Responses = proto.Uint32(*sp.Responses)
@@ -52,7 +54,9 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 		}
 		if t := sp.TLS; t != nil {
 			out.Tls = listenerTLS(t)
-			if i, ok := cert(base+".tls.defaultCertificate", t.DefaultCertificate); ok {
+			if t.DefaultCertificate == "" {
+				// rejectHandshake: no certificate.
+			} else if i, ok := cert(base+".tls.defaultCertificate", t.DefaultCertificate); ok {
 				out.Tls.DefaultCertificate = proto.Uint32(i)
 			}
 		}

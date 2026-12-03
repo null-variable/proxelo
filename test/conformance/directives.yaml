@@ -360,7 +360,7 @@ directives:
     contexts: [server]
     status: partial
     field: Listener.spec.address
-    note: address, reuseport, backlog, ssl, http2, quic (Listener.spec.http3), proxy_protocol, so_keepalive, ipv6only (Listener.spec.dualStack), rcvbuf and sndbuf (Listener.spec.socket); no default_server flag (Listener.spec.defaultSite instead), no fastopen, deferred, bind
+    note: address, reuseport, backlog, ssl, http2, quic (Listener.spec.http3), proxy_protocol, so_keepalive, ipv6only (Listener.spec.dualStack), rcvbuf and sndbuf (Listener.spec.socket), fastopen, deferred and multipath (Listener.spec.fastOpen, deferred, multipath); no default_server flag (Listener.spec.defaultSite instead), no accept_filter or setfib (FreeBSD)
   - name: server_name
     module: ngx_http_core_module
     contexts: [server]
@@ -615,9 +615,9 @@ directives:
   - name: server_tokens
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Route.spec.http.serverTokens
-    note: build has no build name to add, so it is on; a string value (commercial) is not supported
+    note: on, off and build, the values open source nginx accepts; build has no build name to add, so it is on
   - name: if_modified_since
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -703,7 +703,7 @@ directives:
   - name: gzip_http_version
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Policy.spec.compression.http10
     note: 1.0 or 1.1 (http10)
   - name: gzip_proxied
@@ -1058,7 +1058,9 @@ directives:
   - name: grpc_bind
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Route.spec.action.grpc.bind
+    note: no transparent; bound when the shared connection to a target is made
   - name: grpc_socket_keepalive
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1133,7 +1135,9 @@ directives:
   - name: grpc_ignore_headers
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    field: none
+    note: grpc has no cache and no X-Accel-* header is acted on
   - name: grpc_ssl_session_reuse
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1900,7 +1904,7 @@ directives:
     contexts: [http, server, location]
     status: implemented
     field: Policy.spec.realIp.from
-    note: site policies only
+    note: site policies only; unix is dropped, as no client comes from a UNIX-domain socket
   - name: real_ip_header
     module: ngx_http_realip_module
     contexts: [http, server, location]
@@ -2861,7 +2865,8 @@ directives:
   - name: uwsgi_string
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.gateway.uwsgiString
   - name: uwsgi_pass_header
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -3353,8 +3358,8 @@ directives:
     module: ngx_stream_core_module
     contexts: [stream server]
     status: partial
-    field: Stream.spec.address, protocol, reusePort, backlog, acceptProxyProtocol, soKeepalive, dualStack
-    note: rcvbuf and sndbuf (Stream.spec.listenSocket); no fastopen, deferred, bind
+    field: Stream.spec.address, protocol, reusePort, backlog, acceptProxyProtocol, soKeepalive, dualStack, fastOpen, deferred, multipath
+    note: rcvbuf and sndbuf (Stream.spec.listenSocket); no accept_filter or setfib (FreeBSD)
   - name: server_name
     module: ngx_stream_core_module
     contexts: [stream server]
@@ -3654,9 +3659,9 @@ directives:
   - name: set_real_ip_from
     module: ngx_stream_realip_module
     contexts: [stream, stream server]
-    status: partial
+    status: implemented
     field: Stream.spec.realIpFrom
-    note: addresses and CIDRs; no unix
+    note: unix is dropped, as no client comes from a UNIX-domain socket
   - name: return
     module: ngx_stream_return_module
     contexts: [stream server]
@@ -3816,11 +3821,13 @@ directives:
   - name: ssl_reject_handshake
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.rejectHandshake
   - name: ssl_alpn
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.alpn
   - name: ssl_preread
     module: ngx_stream_ssl_preread_module
     contexts: [stream, stream server]

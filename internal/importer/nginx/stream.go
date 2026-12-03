@@ -131,8 +131,8 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			sp.ProxyProtocolTimeout = duration(firstArg(a))
 			c.note(e, Converted, "")
 		case "set_real_ip_from":
-			if strings.HasPrefix(firstArg(a), "unix:") {
-				c.note(e, Unsupported, "unix sockets are not supported")
+			if firstArg(a) == "unix:" {
+				c.note(e, Replaced, unixRealIP)
 				continue
 			}
 			sp.RealIPFrom = append(sp.RealIPFrom, firstArg(a))
@@ -232,6 +232,12 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			"ssl_session_timeout", "ssl_session_ticket_key", "ssl_crl", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate",
 			"ssl_stapling_responder":
 			c.tlsDirective(e, &tls)
+		case "ssl_alpn":
+			sp.ALPN = slices.Clone(a)
+			c.note(e, Converted, "")
+		case "ssl_reject_handshake":
+			sp.RejectHandshake = firstArg(a) == "on"
+			c.note(e, Converted, "")
 		case "ssl_stapling_file":
 			if der, ok := c.lookupFile(firstArg(a)); ok {
 				ocsp = der
@@ -283,6 +289,9 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		s.Spec.AcceptProxyProtocol = l.proxyProtocol && !l.udp
 		s.Spec.SoKeepalive = l.soKeepalive
 		s.Spec.DualStack = l.dualStack && strings.HasPrefix(l.addr, "[")
+		if !l.udp {
+			s.Spec.ListenOptions = l.opts
+		}
 		if !s.Spec.AcceptProxyProtocol {
 			s.Spec.RealIPFrom = nil
 		}
@@ -297,9 +306,14 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			s.Spec.Requests = 0
 			s.Spec.Responses = nil
 		}
+		if !l.ssl {
+			s.Spec.ALPN, s.Spec.RejectHandshake = nil, false
+		}
 		if l.ssl {
 			t := tls
-			if id, note := c.certificate(cert, key); id != "" {
+			if sp.RejectHandshake && cert == "" {
+				// No certificate is needed to refuse every handshake.
+			} else if id, note := c.certificate(cert, key); id != "" {
 				t.DefaultCertificate = id
 				if len(passwords) > 0 {
 					c.certByID(id).Spec.KeyPasswords = slices.Clone(passwords)

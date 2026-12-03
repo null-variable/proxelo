@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -219,13 +220,22 @@ type Req struct {
 	ClientCert string `yaml:"clientCert,omitempty"`
 	// Connect to this stream port instead, send the body, close the
 	// sending side and read until the server closes. An HTTP answer is
-	// compared as one; anything else byte for byte.
+	// compared as one; anything else byte for byte. With TLS the
+	// certificate subject and the ALPN protocol chosen are compared too.
 	Stream int `yaml:"stream,omitempty"`
+	// ALPN protocols offered with TLS.
+	ALPN []string `yaml:"alpn,omitempty"`
+	// Send the request as HTTP/1.0 over a raw connection; the answer is
+	// read until the server closes.
+	HTTP10 bool `yaml:"http10,omitempty"`
 }
 
 func (r Req) String() string {
 	if r.Stream != 0 {
 		return fmt.Sprintf("stream %d %q", r.Stream, r.Body)
+	}
+	if r.HTTP10 {
+		return cmpOr(r.Method, "GET") + " " + r.Target + " HTTP/1.0"
 	}
 	return cmpOr(r.Method, "GET") + " " + r.Target
 }
@@ -595,6 +605,10 @@ func waitListening(ctx context.Context, port int) error {
 func sendAll(ctx context.Context, reqs []Req, up *echo, www string) []Response {
 	out := make([]Response, len(reqs))
 	for i, r := range reqs {
+		if r.HTTP10 {
+			out[i] = sendStream(ctx, http10(r), up)
+			continue
+		}
 		if r.Stream != 0 {
 			out[i] = sendStream(ctx, r, up)
 			continue
@@ -635,29 +649,76 @@ func newClient(preface string) *http.Client {
 	}
 }
 
+// http10 is r as an HTTP/1.0 request to the HTTP listener, sent raw.
+func http10(r Req) Req {
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s %s HTTP/1.0\r\n", cmpOr(r.Method, "GET"), r.Target)
+	keys := slices.Sorted(maps.Keys(r.Headers))
+	for _, k := range keys {
+		fmt.Fprintf(&b, "%s: %s\r\n", k, r.Headers[k])
+	}
+	if r.Body != "" {
+		fmt.Fprintf(&b, "Content-Length: %d\r\n", len(r.Body))
+	}
+	b.WriteString("\r\n" + r.Body)
+	return Req{Stream: listenPort, Body: b.String()}
+}
+
 // sendStream sends r's body to a stream port; see Req.Stream.
 func sendStream(ctx context.Context, r Req, up *echo) Response {
 	up.reset()
 	var d net.Dialer
-	c, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", r.Stream))
+	tcp, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", r.Stream))
 	if err != nil {
 		return Response{Err: err.Error()}
 	}
-	defer c.Close()
-	c.SetDeadline(time.Now().Add(10 * time.Second))
+	defer tcp.Close()
+	tcp.SetDeadline(time.Now().Add(10 * time.Second))
+	type halfCloser interface {
+		net.Conn
+		CloseWrite() error
+	}
+	var c halfCloser = tcp.(*net.TCPConn)
+	var cert string
+	if r.TLS != "" {
+		cfg := &tls.Config{InsecureSkipVerify: true, NextProtos: r.ALPN}
+		if r.TLS != "-" {
+			cfg.ServerName = r.TLS
+		}
+		t := tls.Client(tcp, cfg)
+		if err := t.HandshakeContext(ctx); err != nil {
+			if _, alert, ok := strings.Cut(err.Error(), "remote error: "); ok {
+				return Response{Err: "tls alert: " + alert}
+			}
+			return Response{Err: err.Error()}
+		}
+		st := t.ConnectionState()
+		cert = st.PeerCertificates[0].Subject.String() + " alpn=" + st.NegotiatedProtocol
+		c = t
+	}
 	if _, err := io.WriteString(c, strings.ReplaceAll(r.Body, `\r\n`, "\r\n")); err != nil {
 		return Response{Err: err.Error()}
 	}
-	c.(*net.TCPConn).CloseWrite()
+	c.CloseWrite()
 	raw, err := io.ReadAll(c)
 	if err != nil {
 		return Response{Err: err.Error()}
 	}
 	body := raw
-	out := Response{Headers: map[string]string{}, Upstream: up.last()}
+	out := Response{Headers: map[string]string{}, Upstream: up.last(), Cert: cert}
 	if resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(raw)), nil); err == nil {
 		if b, err := io.ReadAll(resp.Body); err == nil {
 			body = b
+			// As in send: the decoded body is what must match.
+			if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") && len(b) > 0 {
+				zr, err := gzip.NewReader(bytes.NewReader(b))
+				if err != nil {
+					return Response{Err: "bad gzip body: " + err.Error()}
+				}
+				if body, err = io.ReadAll(zr); err != nil {
+					return Response{Err: "bad gzip body: " + err.Error()}
+				}
+			}
 			out.Status = resp.StatusCode
 			for k, v := range resp.Header {
 				out.Headers[strings.ToLower(k)] = strings.Join(v, ", ")

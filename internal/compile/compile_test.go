@@ -1209,7 +1209,6 @@ func TestValidateProxyRequestEdits(t *testing.T) {
 		"spec.action.proxy.request.method":  proxy(model.ProxyAction{Request: &model.UpstreamRequest{Method: "GET /"}}),
 		"spec.action.grpc.request":          {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Request: &model.UpstreamRequest{NoBody: true}}},
 		"spec.action.grpc.limitRate":        {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", LimitRate: "1k"}},
-		"spec.action.grpc.bind":             {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Bind: "10.0.0.1"}},
 		"spec.action.memcached.passHeaders": {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", PassHeaders: []string{"Date"}}}},
 		"spec.action.memcached.limitRate":   {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", LimitRate: "1k"}}},
 		"spec.action.gateway.request":       {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Request: &model.UpstreamRequest{}}}},
@@ -2022,5 +2021,58 @@ func TestStreamExtras(t *testing.T) {
 		if got := fmt.Sprint(model.Validate(s)); !strings.Contains(got, tc.want) {
 			t.Errorf("%+v: got %q, want %q", tc.spec, got, tc.want)
 		}
+	}
+}
+
+// Listen socket options, stream ALPN and handshake rejection, and
+// uwsgi_string reach the snapshot; the spec checks where they apply.
+func TestListenOptionsStreamTLSAndUwsgiString(t *testing.T) {
+	cfg := validConfig()
+	opts := model.ListenOptions{FastOpen: 8, Deferred: true, Multipath: true}
+	cfg.Listeners[0].Spec.ListenOptions = opts
+	cfg.Streams = []*model.Stream{{Meta: meta("st_a", "a"), Spec: model.StreamSpec{
+		Address: "127.0.0.1:9000", ListenOptions: opts, TLS: &model.ListenerTLS{},
+		ALPN: []string{"b", "a"}, RejectHandshake: true, Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}},
+	}}}
+	cfg.Routes[0].Spec.Action = model.Action{Type: model.ActionGateway, Gateway: &model.GatewayAction{
+		Protocol: model.GatewayUwsgi, ProxyAction: model.ProxyAction{Upstream: cfg.Upstreams[0].ID}, UwsgiString: "x",
+	}}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l, st := snap.GetListeners()[0], snap.GetStreams()[0]
+	if l.GetFastOpen() != 8 || !l.GetDeferred() || !l.GetMultipath() {
+		t.Errorf("listener = %v", l)
+	}
+	if st.GetFastOpen() != 8 || !st.GetDeferred() || !st.GetMultipath() || !st.GetRejectHandshake() ||
+		fmt.Sprint(st.GetAlpn()) != "[b a]" || st.GetTls() == nil || st.GetTls().DefaultCertificate != nil {
+		t.Errorf("stream = %v", st)
+	}
+	if g := snap.GetSites()[0].GetRoutes()[0].GetAction().GetGateway(); g.GetUwsgiString() != "x" {
+		t.Errorf("gateway = %v", g)
+	}
+	up := cfg.Upstreams[0].ID
+	routes := []model.StreamRoute{{Upstream: up}}
+	for _, tc := range []struct {
+		spec model.StreamSpec
+		want string
+	}{
+		{model.StreamSpec{Protocol: model.StreamUDP, ListenOptions: model.ListenOptions{Deferred: true}, Routes: routes}, "spec.protocol: fastOpen, deferred and multipath need tcp"},
+		{model.StreamSpec{ALPN: []string{"a"}, Routes: routes}, "spec.tls: required with alpn or rejectHandshake"},
+		{model.StreamSpec{RejectHandshake: true, Routes: routes}, "spec.tls: required with alpn or rejectHandshake"},
+		{model.StreamSpec{TLS: &model.ListenerTLS{}, Routes: routes}, "spec.tls.defaultCertificate: required unless rejectHandshake"},
+		{model.StreamSpec{TLS: &model.ListenerTLS{}, RejectHandshake: true, ALPN: []string{""}, Routes: routes}, "spec.alpn[0]: must have 1 to 255 bytes"},
+	} {
+		tc.spec.Address = "127.0.0.1:9100"
+		s := &model.Stream{Meta: meta("st_x", "x"), Spec: tc.spec}
+		if got := fmt.Sprint(model.Validate(s)); !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", tc.spec, got, tc.want)
+		}
+	}
+	r := &model.Route{Meta: meta("rt_x", "x"), Spec: cfg.Routes[0].Spec}
+	r.Spec.Action.Gateway = &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: up}, UwsgiString: "x"}
+	if got := fmt.Sprint(model.Validate(r)); !strings.Contains(got, "spec.action.gateway.uwsgiString: only for uwsgi") {
+		t.Errorf("fastcgi uwsgiString: %q", got)
 	}
 }

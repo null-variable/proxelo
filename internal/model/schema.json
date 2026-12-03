@@ -1037,7 +1037,7 @@
       "properties": {
         "bind": {
           "type": "string",
-          "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind). Not for grpc."
+          "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind, grpc_bind). grpc keeps one connection per target, bound when it is made."
         },
         "buffering": {
           "$ref": "#/$defs/ProxyBuffering",
@@ -1156,6 +1156,10 @@
           "type": "string",
           "description": "Upstream ID.",
           "x-ref": "upstreams"
+        },
+        "uwsgiString": {
+          "type": "string",
+          "description": "uwsgi only: bytes sent after the parameters (nginx uwsgi_string)."
         }
       },
       "x-order": [
@@ -1183,7 +1187,8 @@
         "documentRoot",
         "index",
         "splitPathInfo",
-        "catchStderr"
+        "catchStderr",
+        "uwsgiString"
       ],
       "required": [
         "protocol",
@@ -1861,9 +1866,18 @@
           "description": "Site ID served when no hostname matches (nginx default_server).",
           "x-ref": "sites"
         },
+        "deferred": {
+          "type": "boolean",
+          "description": "Linux: accept a connection only once data arrived (nginx listen deferred); ignored elsewhere."
+        },
         "dualStack": {
           "type": "boolean",
           "description": "An IPv6 wildcard address also accepts IPv4 (nginx listen ipv6only=off)."
+        },
+        "fastOpen": {
+          "type": "integer",
+          "description": "TCP Fast Open queue length (nginx listen fastopen=). Zero: off. macOS only turns it on.",
+          "minimum": 0
         },
         "http2": {
           "type": "boolean",
@@ -1877,6 +1891,10 @@
         "http3": {
           "type": "boolean",
           "description": "HTTP3 also serves HTTP/3 over QUIC on the same UDP address (TLS 1.3, the same certificates) and advertises it with Alt-Svc."
+        },
+        "multipath": {
+          "type": "boolean",
+          "description": "Linux: Multipath TCP (nginx listen multipath)."
         },
         "proxyProtocol": {
           "type": "boolean",
@@ -1918,7 +1936,10 @@
         "requestHead",
         "proxyProtocol",
         "soKeepalive",
-        "dualStack"
+        "dualStack",
+        "fastOpen",
+        "deferred",
+        "multipath"
       ],
       "required": [
         "address"
@@ -2163,7 +2184,7 @@
       "properties": {
         "bind": {
           "type": "string",
-          "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind). Not for grpc."
+          "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind, grpc_bind). grpc keeps one connection per target, bound when it is made."
         },
         "buffering": {
           "$ref": "#/$defs/ProxyBuffering",
@@ -2541,7 +2562,7 @@
       "properties": {
         "bind": {
           "type": "string",
-          "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind). Not for grpc."
+          "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind, grpc_bind). grpc keeps one connection per target, bound when it is made."
         },
         "buffering": {
           "$ref": "#/$defs/ProxyBuffering",
@@ -3603,6 +3624,13 @@
           "type": "string",
           "description": "host:port. A TCP stream must not share it with a listener."
         },
+        "alpn": {
+          "type": "array",
+          "description": "With tls: ALPN protocols accepted, in order of preference; a client offering none of them fails the handshake (nginx ssl_alpn). Empty: ALPN is not answered.",
+          "items": {
+            "type": "string"
+          }
+        },
         "backlog": {
           "type": "integer",
           "minimum": 0
@@ -3615,12 +3643,21 @@
           "type": "string",
           "description": "nginx proxy_connect_timeout. Empty: \"60s\"."
         },
+        "deferred": {
+          "type": "boolean",
+          "description": "Linux: accept a connection only once data arrived (nginx listen deferred); ignored elsewhere."
+        },
         "downloadRate": {
           "type": "string"
         },
         "dualStack": {
           "type": "boolean",
           "description": "As ListenerSpec.dualStack."
+        },
+        "fastOpen": {
+          "type": "integer",
+          "description": "TCP Fast Open queue length (nginx listen fastopen=). Zero: off. macOS only turns it on.",
+          "minimum": 0
         },
         "halfClose": {
           "type": "boolean",
@@ -3630,6 +3667,10 @@
           "$ref": "#/$defs/SocketBuffers",
           "description": "SO_RCVBUF and SO_SNDBUF of accepted connections (listen rcvbuf=, sndbuf=). Nil: system defaults.",
           "x-nullable": true
+        },
+        "multipath": {
+          "type": "boolean",
+          "description": "Linux: Multipath TCP (nginx listen multipath)."
         },
         "nextUpstreamTimeout": {
           "type": "string",
@@ -3673,6 +3714,10 @@
           "items": {
             "type": "string"
           }
+        },
+        "rejectHandshake": {
+          "type": "boolean",
+          "description": "With tls: every handshake fails with an unrecognized_name alert (nginx ssl_reject_handshake)."
         },
         "requests": {
           "type": "integer",
@@ -3730,7 +3775,7 @@
         },
         "tls": {
           "$ref": "#/$defs/ListenerTLS",
-          "description": "TLS termination (nginx listen ssl); defaultCertificate is required. TCP only.",
+          "description": "TLS termination (nginx listen ssl); defaultCertificate is required unless rejectHandshake is set. TCP only.",
           "x-nullable": true
         },
         "tries": {
@@ -3750,6 +3795,8 @@
         "backlog",
         "listenSocket",
         "tls",
+        "alpn",
+        "rejectHandshake",
         "sslPreread",
         "routes",
         "policies",
@@ -3774,7 +3821,10 @@
         "halfClose",
         "sets",
         "return",
-        "pass"
+        "pass",
+        "fastOpen",
+        "deferred",
+        "multipath"
       ],
       "required": [
         "address",

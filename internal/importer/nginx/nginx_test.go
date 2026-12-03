@@ -532,7 +532,6 @@ http {
 		"proxy_method:12":               Converted,
 		"proxy_pass_request_headers:14": Converted,
 		"fastcgi_bind:20":               Converted,
-		"grpc_bind:22":                  Unsupported,
 		"proxy_bind:23":                 Unsupported,
 	} {
 		if class[d] != want {
@@ -564,7 +563,7 @@ http {
 	if m := act["/mc/"].Memcached; m.Bind != "10.0.0.2" || m.PassHeaders != nil || m.LimitRate != "" {
 		t.Errorf("mc: %+v", m.ProxyAction)
 	}
-	if g := act["/grpc/"].Grpc; !slices.Equal(g.PassHeaders, []string{"X-Accel-Buffering"}) || g.Bind != "" || g.LimitRate != "" {
+	if g := act["/grpc/"].Grpc; !slices.Equal(g.PassHeaders, []string{"X-Accel-Buffering"}) || g.Bind != "10.0.0.3" || g.LimitRate != "" {
 		t.Errorf("grpc: %+v", g)
 	}
 	if _, err := compile.Compile(cfg, 1); err != nil {
@@ -792,7 +791,7 @@ func TestListenProxyProtocolKeepalive(t *testing.T) {
 	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
 http {
     server {
-        listen 80 proxy_protocol so_keepalive=30m::10 deferred;
+        listen 80 proxy_protocol so_keepalive=30m::10 setfib=1;
         listen [::]:8080 ipv6only=off so_keepalive=off;
         set_real_ip_from 10.0.0.0/8;
         real_ip_header proxy_protocol;
@@ -842,7 +841,7 @@ stream {
 		t.Errorf("stream = %+v", sp)
 	}
 	for _, e := range rep.Entries {
-		if e.Directive == "listen" && e.Line == 4 && !strings.Contains(e.Note, "deferred ignored") {
+		if e.Directive == "listen" && e.Line == 4 && !strings.Contains(e.Note, "setfib ignored") {
 			t.Errorf("listen :80 note = %q", e.Note)
 		}
 		if (e.Directive == "set_real_ip_from" || e.Directive == "proxy_protocol_timeout") && e.Class != Converted {
@@ -2483,7 +2482,7 @@ stream {
     }
     server {
         listen 9002;
-        listen 9002 udp;
+        listen 9002 udp deferred;
         proxy_bind $remote_addr;
         proxy_upload_rate 10k;
         proxy_download_rate $rate;
@@ -2550,6 +2549,87 @@ stream {
 	}
 	if o := byAddr["0.0.0.0:9004"]; o.Bind != "" || len(o.Routes) != 1 {
 		t.Errorf("bind off stream = %+v", o)
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// listen fastopen=, deferred and multipath, grpc_bind, grpc_ignore_headers,
+// uwsgi_string and stream ssl_alpn and ssl_reject_handshake convert.
+func TestSmallDirectives(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/ca.pem": testFile(t, "ca.pem"),
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 127.0.0.1:9000; }
+    server {
+        listen 8080 fastopen=256 deferred multipath bind accept_filter=httpready;
+        location /g { grpc_bind 127.0.0.1; grpc_ignore_headers X-Accel-Redirect; grpc_pass app; }
+        location /u { uwsgi_string "extra"; uwsgi_pass app; }
+        location /f { uwsgi_string "x"; fastcgi_pass app; }
+        location /s { scgi_string "x"; scgi_pass app; }
+        set_real_ip_from unix:;
+    }
+}
+stream {
+    upstream db { server 127.0.0.1:5432; }
+    server {
+        listen 9000 ssl fastopen=5;
+        listen 9002 udp deferred;
+        ssl_alpn b a;
+        ssl_reject_handshake on;
+        proxy_pass db;
+    }
+    server {
+        listen 9001 deferred;
+        set_real_ip_from unix:;
+        ssl_alpn x;
+        proxy_pass db;
+    }
+}`})
+	notes := map[string]string{}
+	for _, e := range rep.Entries {
+		notes[e.Directive] += string(e.Class) + " " + e.Note + ";"
+	}
+	if !strings.Contains(notes["listen"], "accept_filter ignored") || strings.Contains(notes["listen"], "bind") ||
+		strings.Contains(notes["grpc_bind"], string(Unsupported)) || !strings.Contains(notes["grpc_ignore_headers"], string(Replaced)) ||
+		!strings.Contains(notes["uwsgi_string"], string(Converted)) || !strings.Contains(notes["scgi_string"], string(Unsupported)) ||
+		strings.Contains(notes["server"], "certificate") ||
+		notes["set_real_ip_from"] != strings.Repeat(string(Replaced)+" "+unixRealIP+";", 2) {
+		t.Errorf("notes = %v", notes)
+	}
+	l := cfg.Listeners[0].Spec
+	if l.ListenOptions != (model.ListenOptions{FastOpen: 256, Deferred: true, Multipath: true}) {
+		t.Errorf("listener = %+v", l.ListenOptions)
+	}
+	actions := map[string]model.Action{}
+	for _, r := range cfg.Routes {
+		actions[r.Spec.Match.Path.Value] = r.Spec.Action
+	}
+	if a := actions["/g"]; a.Grpc == nil || a.Grpc.Bind != "127.0.0.1" {
+		t.Errorf("grpc = %+v", a.Grpc)
+	}
+	if a := actions["/u"]; a.Gateway == nil || a.Gateway.UwsgiString != "extra" {
+		t.Errorf("uwsgi = %+v", a.Gateway)
+	}
+	if a := actions["/f"]; a.Gateway == nil || a.Gateway.UwsgiString != "" {
+		t.Errorf("fastcgi = %+v", a.Gateway)
+	}
+	byAddr := map[string]model.StreamSpec{}
+	for _, s := range cfg.Streams {
+		byAddr[string(s.Spec.Protocol)+s.Spec.Address] = s.Spec
+	}
+	tls, udp, plain := byAddr["0.0.0.0:9000"], byAddr["udp0.0.0.0:9002"], byAddr["0.0.0.0:9001"]
+	if tls.TLS == nil || tls.TLS.DefaultCertificate != "" || !tls.RejectHandshake ||
+		fmt.Sprint(tls.ALPN) != "[b a]" || tls.FastOpen != 5 {
+		t.Errorf("tls stream = %+v", tls)
+	}
+	if udp.TLS != nil || udp.RejectHandshake || udp.ALPN != nil || udp.ListenOptions != (model.ListenOptions{}) {
+		t.Errorf("udp stream = %+v", udp)
+	}
+	if plain.ALPN != nil || !plain.Deferred || plain.RealIPFrom != nil {
+		t.Errorf("plain stream = %+v", plain)
 	}
 	if _, err := compile.Compile(cfg, 1); err != nil {
 		t.Fatal(err)

@@ -1,12 +1,156 @@
 {
-  "listeners": [{"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}],
-  "sites": [{"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"], "hostnames": [{"type": "exact", "value": "example.com"}], "routes": ["rt_root"]}}],
-  "routes": [{"id": "rt_root", "name": "root", "spec": {"match": {"path": {"type": "prefix", "value": "/"}}, "action": {"type": "return", "return": {"status": 200, "text": "http saw $request_uri\n"}}}}],
-  "upstreams": [{"id": "up_echo", "name": "echo", "spec": {"targets": [{"address": "127.0.0.1:18481"}]}}],
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_root"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_root",
+      "name": "root",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "http saw $request_uri\n"
+          }
+        }
+      }
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "up_echo",
+      "name": "echo",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18481"
+          }
+        ]
+      }
+    }
+  ],
   "streams": [
-    {"id": "st_ret", "name": "ret", "spec": {"address": "127.0.0.1:18490", "sets": [{"variable": "who", "value": "stream"}], "return": "hello $who $remote_addr\n", "routes": []}},
-    {"id": "st_pass", "name": "pass", "spec": {"address": "127.0.0.1:18491", "pass": "127.0.0.1:18480", "routes": []}},
-    {"id": "st_proxy", "name": "proxy", "spec": {"address": "127.0.0.1:18492", "uploadRate": "64k", "downloadRate": "64k", "halfClose": true, "routes": [{"upstream": "up_echo"}]}},
-    {"id": "st_empty", "name": "empty", "spec": {"address": "127.0.0.1:18493", "return": "", "routes": []}}
+    {
+      "id": "st_ret",
+      "name": "ret",
+      "spec": {
+        "address": "127.0.0.1:18490",
+        "sets": [
+          {
+            "variable": "who",
+            "value": "stream"
+          }
+        ],
+        "return": "hello $who $remote_addr\n",
+        "routes": []
+      }
+    },
+    {
+      "id": "st_pass",
+      "name": "pass",
+      "spec": {
+        "address": "127.0.0.1:18491",
+        "pass": "127.0.0.1:18480",
+        "routes": []
+      }
+    },
+    {
+      "id": "st_proxy",
+      "name": "proxy",
+      "spec": {
+        "address": "127.0.0.1:18492",
+        "uploadRate": "64k",
+        "downloadRate": "64k",
+        "halfClose": true,
+        "routes": [
+          {
+            "upstream": "up_echo"
+          }
+        ]
+      }
+    },
+    {
+      "id": "st_empty",
+      "name": "empty",
+      "spec": {
+        "address": "127.0.0.1:18493",
+        "return": "",
+        "routes": []
+      }
+    },
+    {
+      "id": "st_alpn",
+      "name": "alpn",
+      "spec": {
+        "address": "127.0.0.1:18494",
+        "fastOpen": 16,
+        "deferred": true,
+        "tls": {
+          "defaultCertificate": "cert_a"
+        },
+        "alpn": [
+          "b",
+          "a"
+        ],
+        "return": "alpn\n",
+        "routes": []
+      }
+    },
+    {
+      "id": "st_reject",
+      "name": "reject",
+      "spec": {
+        "address": "127.0.0.1:18495",
+        "tls": {},
+        "rejectHandshake": true,
+        "return": "never\n",
+        "routes": []
+      }
+    }
+  ],
+  "certificates": [
+    {
+      "id": "cert_a",
+      "name": "a",
+      "spec": {
+        "chainPem": "-----BEGIN CERTIFICATE-----\nMIIBRzCB7qADAgECAhQ5/VVRoVJf6Tq8dsuntAVuHZRodTAKBggqhkjOPQQDAjAU\nMRIwEAYDVQQDDAlzdGFwbGUtY2EwIBcNMjYxMTMwMDQwNTI1WhgPMjEyNjExMDYw\nNDA1MjVaMBYxFDASBgNVBAMMC2V4YW1wbGUuY29tMFkwEwYHKoZIzj0CAQYIKoZI\nzj0DAQcDQgAEXau1oNH7GSUb19E5obO9cmHRWivrp4lyQYiCPkbkeuk+ggcsNhHh\nR8tZWYAT1kWHvZ+nfxc2hzQ6QGv1gs/yzaMaMBgwFgYDVR0RBA8wDYILZXhhbXBs\nZS5jb20wCgYIKoZIzj0EAwIDSAAwRQIgN4WqIuMaucxqSJan+dHUr+/HkmFAOzKg\nR8N91KWTXisCIQDx3FWgZaV2EYth4yJqkIbI+yX0HeNZ/K4haJbf60imzg==\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBXzCCAQSgAwIBAgIUQw0rZYbtOAHFC/Pn3eaEo6+gNg4wCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJc3RhcGxlLWNhMCAXDTI2MTEzMDA0MDUyNVoYDzIxMjYxMTA2\nMDQwNTI1WjAUMRIwEAYDVQQDDAlzdGFwbGUtY2EwWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAASomP152EOkJ7dB/PRE1HB9uD6XdFdv+PJCGBnJNzFghqbUU/NXL1sf\nJL3Hxm/bLH3mVieO63LWADZ6JfY4umQBozIwMDAdBgNVHQ4EFgQUD0RUgjPXA7h9\nAhuitJYxs3fDaS4wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEA\n2LbDUihYnrYbKpRvVGnH/Vmll2HZWpMQ45nxBlEaW/oCIQDnksQIMGIp8ndc8Dmv\nrkUStQXtbKXBl32uSdTDt1CBrQ==\n-----END CERTIFICATE-----\n",
+        "keyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgB9Ez2PZyGUgqbGlP\nQbZRRRXidqE4MNnLkU/cXzqPLOmhRANCAARdq7Wg0fsZJRvX0Tmhs71yYdFaK+un\niXJBiII+RuR66T6CByw2EeFHy1lZgBPWRYe9n6d/FzaHNDpAa/WCz/LN\n-----END PRIVATE KEY-----\n",
+        "ocspResponse": "MIIChQoBAKCCAn4wggJ6BgkrBgEFBQcwAQEEggJrMIICZzCBoqEWMBQxEjAQBgNVBAMMCXN0YXBsZS1jYRgPMjAyNjExMzAwNDA1MjVaMHcwdTBNMAkGBSsOAwIaBQAEFFTqMvn5sn2boSIUo8VAFIzcrwT1BBQPRFSCM9cDuH0CG6K0ljGzd8NpLgIUOf1VUaFSX+k6vHbLp7QFbh2UaHWAABgPMjAyNjExMzAwNDA1MjVaoBEYDzIxMjYxMTA2MDQwNTI1WjAKBggqhkjOPQQDAgNJADBGAiEAqBmfjueDIBrjsQ6O3AYC4ZQB+zvmkfEmlgE79iLX9xsCIQCITv7qMKAmuPn++FMZzUt0GWrGS1GLtpWbbN4vDydxhaCCAWcwggFjMIIBXzCCAQSgAwIBAgIUQw0rZYbtOAHFC/Pn3eaEo6+gNg4wCgYIKoZIzj0EAwIwFDESMBAGA1UEAwwJc3RhcGxlLWNhMCAXDTI2MTEzMDA0MDUyNVoYDzIxMjYxMTA2MDQwNTI1WjAUMRIwEAYDVQQDDAlzdGFwbGUtY2EwWTATBgcqhkjOPQIBBggqhkjOPQMBBwNCAASomP152EOkJ7dB/PRE1HB9uD6XdFdv+PJCGBnJNzFghqbUU/NXL1sfJL3Hxm/bLH3mVieO63LWADZ6JfY4umQBozIwMDAdBgNVHQ4EFgQUD0RUgjPXA7h9AhuitJYxs3fDaS4wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEA2LbDUihYnrYbKpRvVGnH/Vmll2HZWpMQ45nxBlEaW/oCIQDnksQIMGIp8ndc8DmvrkUStQXtbKXBl32uSdTDt1CBrQ=="
+      }
+    }
   ]
 }

@@ -5,7 +5,7 @@
   "sites": [
     {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"],
       "hostnames": [{"type": "exact", "value": "example.com"}],
-      "routes": ["rt_lk", "rt_up", "rt_css", "rt_root"], "policies": ["pol_gzip"]}}
+      "routes": ["rt_lk", "rt_up", "rt_css", "rt_v10", "rt_root"], "policies": ["pol_gzip"]}}
   ],
   "routes": [
     {"id": "rt_lk", "name": "lk", "spec": {"match": {"path": {"type": "prefix", "value": "/lk/"}},
@@ -15,6 +15,8 @@
     {"id": "rt_css", "name": "css", "spec": {"match": {"path": {"type": "prefix", "value": "/css/"}}, "policies": ["pol_gzip_css"],
       "rewrite": [{"regex": "^/css/(.*)$", "replacement": "/$1", "flag": "break"}],
       "action": {"type": "static", "static": {"root": "/srv/www"}}}},
+    {"id": "rt_v10", "name": "v10", "spec": {"match": {"path": {"type": "prefix", "value": "/v10/"}}, "policies": ["pol_gzip_v10"],
+      "rewrite": [{"regex": "^/v10/(.*)$", "replacement": "/$1", "flag": "break"}], "action": {"type": "static", "static": {"root": "/srv/www"}}}},
     {"id": "rt_root", "name": "root", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
       "action": {"type": "static", "static": {"root": "/srv/www"}}}}
   ],
@@ -25,7 +27,9 @@
     {"id": "pol_gzip", "name": "gzip", "spec": {"type": "compression", "compression": {
       "encodings": ["gzip"], "types": ["text/plain"], "vary": true, "static": "on", "disableMsie6": true}}},
     {"id": "pol_gzip_css", "name": "gzip-css", "spec": {"type": "compression", "compression": {
-      "encodings": ["gzip"], "types": ["text/css"], "vary": true, "static": "on", "disableMsie6": true}}}
+      "encodings": ["gzip"], "types": ["text/css"], "vary": true, "static": "on", "disableMsie6": true}}},
+    {"id": "pol_gzip_v10", "name": "gzip-v10", "spec": {"type": "compression", "compression": {
+      "encodings": ["gzip"], "types": ["text/plain"], "vary": true, "static": "on", "disableMsie6": true, "http10": true}}}
   ],
   "lookups": [
     {"id": "lk_kind", "name": "kind", "spec": {"type": "map", "source": "$http_x_kind", "map": {"default": "other", "entries": [
