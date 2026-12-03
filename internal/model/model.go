@@ -2036,6 +2036,31 @@ type StreamSpec struct {
 	// SO_RCVBUF and SO_SNDBUF of upstream connections
 	// (proxy_socket_rcvbuf, proxy_socket_sndbuf). Nil: system defaults.
 	Socket *SocketBuffers `json:"socket,omitempty"`
+	// Template of the local address of upstream connections, an IP
+	// address with an optional port (nginx proxy_bind). Empty: the system
+	// chooses.
+	Bind string `json:"bind,omitempty"`
+	// Templates of bytes per second read from the client and from the
+	// upstream, a size such as "10k" (nginx proxy_upload_rate and
+	// proxy_download_rate). Empty: unlimited.
+	UploadRate   string `json:"uploadRate,omitempty"`
+	DownloadRate string `json:"downloadRate,omitempty"`
+	// UDP: datagrams from the client per session (nginx proxy_requests).
+	// Zero: one session per client until the timeout.
+	Requests uint32 `json:"requests,omitempty"`
+	// TCP: pass each side's end of data on and end when both ended
+	// (nginx proxy_half_close).
+	HalfClose bool `json:"halfClose,omitempty"`
+	// Variables set before the routes, in order (nginx set). Templates of
+	// the whole configuration may use them.
+	Sets []RewriteSet `json:"sets,omitempty"`
+	// Sends the template's expansion and closes instead of proxying (nginx
+	// return). Routes must then be empty.
+	Return *string `json:"return,omitempty"`
+	// Template of the address of a TCP stream or listener to hand the
+	// connection to instead of proxying (nginx pass). TCP only; routes
+	// must then be empty.
+	Pass string `json:"pass,omitempty"`
 }
 
 type StreamRoute struct {

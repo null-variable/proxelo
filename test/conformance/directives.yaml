@@ -3472,7 +3472,8 @@ directives:
   - name: pass
     module: ngx_stream_pass_module
     contexts: [stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.pass
   - name: proxy_pass
     module: ngx_stream_proxy_module
     contexts: [stream server]
@@ -3481,7 +3482,9 @@ directives:
   - name: proxy_bind
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: partial
+    field: Stream.spec.bind
+    note: no transparent
   - name: proxy_socket_keepalive
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3525,15 +3528,18 @@ directives:
   - name: proxy_upload_rate
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.uploadRate
   - name: proxy_download_rate
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.downloadRate
   - name: proxy_requests
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.requests
   - name: proxy_responses
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3563,7 +3569,8 @@ directives:
   - name: proxy_half_close
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.halfClose
   - name: proxy_ssl
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3653,11 +3660,13 @@ directives:
   - name: return
     module: ngx_stream_return_module
     contexts: [stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.return
   - name: set
     module: ngx_stream_set_module
     contexts: [stream server]
-    status: missing
+    status: implemented
+    field: Stream.spec.sets
   - name: split_clients
     module: ngx_stream_split_clients_module
     contexts: [stream]

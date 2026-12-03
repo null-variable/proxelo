@@ -15,6 +15,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -24,6 +25,7 @@ import (
 	"encoding/asn1"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -215,9 +217,16 @@ type Req struct {
 	// "<name>" for www/<name>.pem and www/<name>.key. The answer records
 	// the CA names the server's request listed.
 	ClientCert string `yaml:"clientCert,omitempty"`
+	// Connect to this stream port instead, send the body, close the
+	// sending side and read until the server closes. An HTTP answer is
+	// compared as one; anything else byte for byte.
+	Stream int `yaml:"stream,omitempty"`
 }
 
 func (r Req) String() string {
+	if r.Stream != 0 {
+		return fmt.Sprintf("stream %d %q", r.Stream, r.Body)
+	}
 	return cmpOr(r.Method, "GET") + " " + r.Target
 }
 
@@ -368,7 +377,20 @@ http {
     server_tokens off;
     include /etc/nginx/case.conf;
 }
+stream {
+    include /etc/nginx/stream.conf;
+}
 `
+
+// streamConf is a case's stream-level configuration, from its optional
+// stream.conf.
+func streamConf(k *Case) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(k.Dir, "stream.conf"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	return b, err
+}
 
 func runNginx(ctx context.Context, k *Case, work, www string) (server, error) {
 	if err := os.WriteFile(filepath.Join(work, "nginx.conf"), []byte(nginxMain), 0o644); err != nil {
@@ -377,11 +399,19 @@ func runNginx(ctx context.Context, k *Case, work, www string) (server, error) {
 	if _, err := os.Stat(filepath.Join(k.Dir, "nginx.conf")); err != nil {
 		return nil, err
 	}
+	stream, err := streamConf(k)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(work, "stream.conf"), stream, 0o644); err != nil {
+		return nil, err
+	}
 	name := "proxelo-conformance-nginx"
 	exec.Command("docker", "rm", "-f", name).Run()
 	args := []string{"run", "-d", "--name", name, "--network", "host",
 		"-v", filepath.Join(work, "nginx.conf") + ":/etc/nginx/nginx.conf:ro",
-		"-v", filepath.Join(k.Dir, "nginx.conf") + ":/etc/nginx/case.conf:ro"}
+		"-v", filepath.Join(k.Dir, "nginx.conf") + ":/etc/nginx/case.conf:ro",
+		"-v", filepath.Join(work, "stream.conf") + ":/etc/nginx/stream.conf:ro"}
 	if www != "" {
 		args = append(args, "-v", www+":/srv/www:ro")
 	}
@@ -427,9 +457,17 @@ func runLocalNginx(ctx context.Context, bin string, k *Case, work, www string) (
 	main := strings.NewReplacer(
 		"/etc/nginx/mime.types", mime,
 		"/etc/nginx/case.conf", filepath.Join(prefix, "case.conf"),
+		"/etc/nginx/stream.conf", filepath.Join(prefix, "stream.conf"),
 		"pid /tmp/nginx.pid", "pid "+filepath.Join(prefix, "nginx.pid"),
 	).Replace(nginxMain)
 	if err := os.WriteFile(filepath.Join(prefix, "case.conf"), caseConf, 0o644); err != nil {
+		return nil, err
+	}
+	stream, err := streamConf(k)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(prefix, "stream.conf"), stream, 0o644); err != nil {
 		return nil, err
 	}
 	conf := filepath.Join(prefix, "nginx.conf")
@@ -557,6 +595,10 @@ func waitListening(ctx context.Context, port int) error {
 func sendAll(ctx context.Context, reqs []Req, up *echo, www string) []Response {
 	out := make([]Response, len(reqs))
 	for i, r := range reqs {
+		if r.Stream != 0 {
+			out[i] = sendStream(ctx, r, up)
+			continue
+		}
 		if r.TLS != "" {
 			out[i] = sendTLS(ctx, r, up, www)
 			continue
@@ -591,6 +633,40 @@ func newClient(preface string) *http.Client {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		Transport:     t,
 	}
+}
+
+// sendStream sends r's body to a stream port; see Req.Stream.
+func sendStream(ctx context.Context, r Req, up *echo) Response {
+	up.reset()
+	var d net.Dialer
+	c, err := d.DialContext(ctx, "tcp", fmt.Sprintf("127.0.0.1:%d", r.Stream))
+	if err != nil {
+		return Response{Err: err.Error()}
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	if _, err := io.WriteString(c, strings.ReplaceAll(r.Body, `\r\n`, "\r\n")); err != nil {
+		return Response{Err: err.Error()}
+	}
+	c.(*net.TCPConn).CloseWrite()
+	raw, err := io.ReadAll(c)
+	if err != nil {
+		return Response{Err: err.Error()}
+	}
+	body := raw
+	out := Response{Headers: map[string]string{}, Upstream: up.last()}
+	if resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(raw)), nil); err == nil {
+		if b, err := io.ReadAll(resp.Body); err == nil {
+			body = b
+			out.Status = resp.StatusCode
+			for k, v := range resp.Header {
+				out.Headers[strings.ToLower(k)] = strings.Join(v, ", ")
+			}
+		}
+	}
+	sum := sha256.Sum256(body)
+	out.BodyHash, out.BodyLen, out.Body = hex.EncodeToString(sum[:8]), len(body), preview(body)
+	return out
 }
 
 // sendTLS sends r over TLS, recording the handshake: its error (only the
@@ -858,9 +934,14 @@ func caseConfig(k *Case, www string, imported bool) (model.Config, error) {
 		if err != nil {
 			return model.Config{}, err
 		}
+		stream, err := streamConf(k)
+		if err != nil {
+			return model.Config{}, err
+		}
 		files := nginx.Files{
-			"/etc/nginx/nginx.conf": nginxMain,
-			"/etc/nginx/case.conf":  string(conf),
+			"/etc/nginx/nginx.conf":  nginxMain,
+			"/etc/nginx/case.conf":   string(conf),
+			"/etc/nginx/stream.conf": string(stream),
 		}
 		if www != "" {
 			_ = filepath.WalkDir(www, func(p string, d fs.DirEntry, err error) error {

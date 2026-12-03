@@ -1960,3 +1960,67 @@ func TestUpstreamHost(t *testing.T) {
 		t.Errorf("validate = %q", got)
 	}
 }
+
+// Stream content, the proxy extras and set steps reach the snapshot; the
+// spec rules out mixed content and wrong-protocol settings.
+func TestStreamExtras(t *testing.T) {
+	cfg := validConfig()
+	ret := "hi $who"
+	cfg.Streams = []*model.Stream{
+		{Meta: model.Meta{ID: "st_a", Name: "a"}, Spec: model.StreamSpec{
+			Address: "127.0.0.1:9000", Return: &ret,
+			Sets: []model.RewriteSet{{Variable: "who", Value: "$remote_addr"}},
+		}},
+		{Meta: model.Meta{ID: "st_b", Name: "b"}, Spec: model.StreamSpec{
+			Address: "127.0.0.1:9001", Pass: "127.0.0.1:8080",
+		}},
+		{Meta: model.Meta{ID: "st_c", Name: "c"}, Spec: model.StreamSpec{
+			Address: "127.0.0.1:9002", Protocol: model.StreamUDP, Requests: 2, Bind: "$remote_addr",
+			UploadRate: "1k", DownloadRate: "$rate",
+			Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}},
+		}},
+		{Meta: model.Meta{ID: "st_d", Name: "d"}, Spec: model.StreamSpec{
+			Address: "127.0.0.1:9003", HalfClose: true,
+			Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}},
+		}},
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := snap.GetStreams()
+	if st[0].GetReturnText() != ret || len(st[0].GetSets()) != 1 || st[0].GetSets()[0].GetName() != "who" ||
+		!slices.Contains(snap.GetVariables(), "who") {
+		t.Errorf("return = %v, variables %v", st[0], snap.GetVariables())
+	}
+	if st[1].GetPass() != "127.0.0.1:8080" || st[1].ReturnText != nil {
+		t.Errorf("pass = %v", st[1])
+	}
+	if st[2].GetRequests() != 2 || st[2].GetBind() != "$remote_addr" || st[2].GetUploadRate() != "1k" || st[2].GetDownloadRate() != "$rate" {
+		t.Errorf("udp = %v", st[2])
+	}
+	if !st[3].GetHalfClose() {
+		t.Errorf("tcp = %v", st[3])
+	}
+	up := cfg.Upstreams[0].ID
+	for _, tc := range []struct {
+		spec model.StreamSpec
+		want string
+	}{
+		{model.StreamSpec{Return: &ret, Pass: "127.0.0.1:1"}, "spec.pass: conflicts with return"},
+		{model.StreamSpec{Return: &ret, Routes: []model.StreamRoute{{Upstream: up}}}, "spec.routes: must be empty"},
+		{model.StreamSpec{}, "spec.routes: at least one route is required"},
+		{model.StreamSpec{Protocol: model.StreamUDP, Pass: "127.0.0.1:1"}, "spec.pass: only for tcp"},
+		{model.StreamSpec{Requests: 1, Routes: []model.StreamRoute{{Upstream: up}}}, "spec.requests: only for udp"},
+		{model.StreamSpec{Protocol: model.StreamUDP, HalfClose: true, Routes: []model.StreamRoute{{Upstream: up}}}, "spec.halfClose: only for tcp"},
+		{model.StreamSpec{UploadRate: "1g", Routes: []model.StreamRoute{{Upstream: up}}}, "spec.uploadRate"},
+		{model.StreamSpec{DownloadRate: "x", Routes: []model.StreamRoute{{Upstream: up}}}, "spec.downloadRate"},
+		{model.StreamSpec{Sets: []model.RewriteSet{{Variable: "A"}}, Return: &ret}, "spec.sets[0].variable"},
+	} {
+		tc.spec.Address = "127.0.0.1:9100"
+		s := &model.Stream{Meta: model.Meta{ID: "st_x", Name: "x"}, Spec: tc.spec}
+		if got := fmt.Sprint(model.Validate(s)); !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", tc.spec, got, tc.want)
+		}
+	}
+}

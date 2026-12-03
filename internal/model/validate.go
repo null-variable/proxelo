@@ -205,8 +205,44 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		}
 		(&ListenerSpec{Address: s.Address, TLS: t}).validate(es)
 	}
-	if len(s.Routes) == 0 {
-		es.add("spec.routes", "at least one route is required")
+	content := s.Return != nil || s.Pass != ""
+	switch {
+	case s.Return != nil && s.Pass != "":
+		es.add("spec.pass", "conflicts with return")
+	case content && len(s.Routes) > 0:
+		es.add("spec.routes", "must be empty with return or pass")
+	case !content && len(s.Routes) == 0:
+		es.add("spec.routes", "at least one route is required without return or pass")
+	}
+	if s.Pass != "" && s.Protocol == StreamUDP {
+		es.add("spec.pass", "only for tcp")
+	}
+	// return sends raw bytes: line breaks are allowed.
+	checkOneLine(es, "spec.pass", s.Pass)
+	checkOneLine(es, "spec.bind", s.Bind)
+	for _, r := range []struct{ path, v string }{{"spec.uploadRate", s.UploadRate}, {"spec.downloadRate", s.DownloadRate}} {
+		if r.v == "" {
+			continue
+		}
+		if strings.Contains(r.v, "$") {
+			checkOneLine(es, r.path, r.v)
+		} else if _, err := ParseSize(r.v); err != nil || strings.ContainsAny(r.v, "gG") {
+			// nginx sizes stop at m.
+			es.add(r.path, "must be a size such as \"10k\" or \"1m\"")
+		}
+	}
+	if s.Requests != 0 && s.Protocol != StreamUDP {
+		es.add("spec.requests", "only for udp")
+	}
+	if s.HalfClose && s.Protocol == StreamUDP {
+		es.add("spec.halfClose", "only for tcp")
+	}
+	for i, set := range s.Sets {
+		p := fmt.Sprintf("spec.sets[%d]", i)
+		if !variableRE.MatchString(set.Variable) {
+			es.add(p+".variable", "must be 1-63 lowercase letters, digits or '_'")
+		}
+		checkOneLine(es, p+".value", set.Value)
 	}
 	for i, r := range s.Routes {
 		if r.Upstream == "" {

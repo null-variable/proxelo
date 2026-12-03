@@ -50,7 +50,8 @@ func (c *converter) stream(st *Directive) {
 			c.note(d, Converted, "")
 		case "error_log", "open_log_file_cache":
 			c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
-		case "proxy_timeout", "proxy_connect_timeout", "preread_timeout", "tcp_nodelay", "proxy_buffer_size":
+		case "proxy_timeout", "proxy_connect_timeout", "preread_timeout", "tcp_nodelay", "proxy_buffer_size",
+			"proxy_bind", "proxy_upload_rate", "proxy_download_rate", "proxy_requests", "proxy_half_close":
 			c.note(d, ConvertedWithNote, "set it on each stream")
 		case "resolver", "resolver_timeout":
 			c.note(d, Converted, "")
@@ -161,6 +162,48 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		case "proxy_socket_rcvbuf", "proxy_socket_sndbuf":
 			sp.Socket = socketBuffer(sp.Socket, e.Name, firstArg(a))
 			c.note(e, Converted, "")
+		case "proxy_bind":
+			switch {
+			case len(a) > 1:
+				c.note(e, Unsupported, "transparent is not supported")
+			case firstArg(a) == "off":
+				sp.Bind = ""
+				c.note(e, Converted, "")
+			default:
+				sp.Bind = firstArg(a)
+				c.note(e, Converted, "")
+			}
+		case "proxy_upload_rate", "proxy_download_rate":
+			v := firstArg(a)
+			if v == "0" {
+				v = ""
+			}
+			if e.Name == "proxy_upload_rate" {
+				sp.UploadRate = v
+			} else {
+				sp.DownloadRate = v
+			}
+			c.note(e, Converted, "")
+		case "proxy_requests":
+			sp.Requests = atou(firstArg(a))
+			c.note(e, Converted, "")
+		case "proxy_half_close":
+			sp.HalfClose = firstArg(a) == "on"
+			c.note(e, Converted, "")
+		case "set":
+			if len(a) != 2 || !strings.HasPrefix(a[0], "$") {
+				c.note(e, Unsupported, "needs a $variable and a value")
+				continue
+			}
+			sp.Sets = append(sp.Sets, model.RewriteSet{Variable: a[0][1:], Value: a[1]})
+			c.note(e, Converted, "")
+		case "return":
+			v := firstArg(a)
+			sp.Return = &v
+			c.note(e, Converted, "")
+		case "pass":
+			sp.Pass = firstArg(a)
+			c.note(e, Converted, "")
 		case "allow", "deny":
 			rules = append(rules[:len(rules):len(rules)], model.IPRule{Action: e.Name, From: firstArg(a)})
 			c.note(e, Converted, "")
@@ -214,6 +257,15 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			}
 		}
 	}
+	if (sp.Return != nil || sp.Pass != "") && (pass != nil || len(sp.Routes) > 0) {
+		// nginx refuses two content handlers in one server.
+		for _, e := range d.Block {
+			if e.Name == "proxy_pass" {
+				c.note(e, Unsupported, "a server with return or pass cannot also proxy_pass")
+			}
+		}
+		pass, sp.Routes = nil, nil
+	}
 	if pass != nil {
 		if up, ok := c.passUpstream(pass, &ssl, ""); ok {
 			sp.Routes = append(sp.Routes, model.StreamRoute{Upstream: up})
@@ -236,7 +288,13 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		}
 		if l.udp {
 			s.Spec.Protocol = model.StreamUDP
-		} else if s.Spec.Responses != nil {
+			s.Spec.HalfClose = false
+			if s.Spec.Pass != "" {
+				c.note(d, ConvertedWithNote, "pass is only for TCP; the UDP listen "+l.addr+" is dropped")
+				continue
+			}
+		} else if s.Spec.Responses != nil || s.Spec.Requests != 0 {
+			s.Spec.Requests = 0
 			s.Spec.Responses = nil
 		}
 		if l.ssl {

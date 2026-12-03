@@ -3607,13 +3607,24 @@
           "type": "integer",
           "minimum": 0
         },
+        "bind": {
+          "type": "string",
+          "description": "Template of the local address of upstream connections, an IP address with an optional port (nginx proxy_bind). Empty: the system chooses."
+        },
         "connectTimeout": {
           "type": "string",
           "description": "nginx proxy_connect_timeout. Empty: \"60s\"."
         },
+        "downloadRate": {
+          "type": "string"
+        },
         "dualStack": {
           "type": "boolean",
           "description": "As ListenerSpec.dualStack."
+        },
+        "halfClose": {
+          "type": "boolean",
+          "description": "TCP: pass each side's end of data on and end when both ended (nginx proxy_half_close)."
         },
         "listenSocket": {
           "$ref": "#/$defs/SocketBuffers",
@@ -3627,6 +3638,10 @@
         "noNextUpstream": {
           "type": "boolean",
           "description": "Do not try another target when connecting fails (nginx proxy_next_upstream off)."
+        },
+        "pass": {
+          "type": "string",
+          "description": "Template of the address of a TCP stream or listener to hand the connection to instead of proxying (nginx pass). TCP only; routes must then be empty."
         },
         "policies": {
           "type": "array",
@@ -3659,10 +3674,20 @@
             "type": "string"
           }
         },
+        "requests": {
+          "type": "integer",
+          "description": "UDP: datagrams from the client per session (nginx proxy_requests). Zero: one session per client until the timeout.",
+          "minimum": 0
+        },
         "responses": {
           "type": "integer",
           "description": "UDP: responses expected per datagram; the session ends after them (nginx proxy_responses). Nil: until the timeout.",
           "minimum": 0,
+          "x-nullable": true
+        },
+        "return": {
+          "type": "string",
+          "description": "Sends the template's expansion and closes instead of proxying (nginx return). Routes must then be empty.",
           "x-nullable": true
         },
         "reusePort": {
@@ -3673,6 +3698,13 @@
           "description": "The first route whose serverNames match the session's SNI name serves it; a route without names matches every session.",
           "items": {
             "$ref": "#/$defs/StreamRoute"
+          }
+        },
+        "sets": {
+          "type": "array",
+          "description": "Variables set before the routes, in order (nginx set). Templates of the whole configuration may use them.",
+          "items": {
+            "$ref": "#/$defs/RewriteSet"
           }
         },
         "soKeepalive": {
@@ -3705,6 +3737,10 @@
           "type": "integer",
           "description": "Targets tried at most. Zero: all (nginx proxy_next_upstream_tries).",
           "minimum": 0
+        },
+        "uploadRate": {
+          "type": "string",
+          "description": "Templates of bytes per second read from the client and from the upstream, a size such as \"10k\" (nginx proxy_upload_rate and proxy_download_rate). Empty: unlimited."
         }
       },
       "x-order": [
@@ -3730,7 +3766,15 @@
         "tries",
         "nextUpstreamTimeout",
         "socketKeepalive",
-        "socket"
+        "socket",
+        "bind",
+        "uploadRate",
+        "downloadRate",
+        "requests",
+        "halfClose",
+        "sets",
+        "return",
+        "pass"
       ],
       "required": [
         "address",

@@ -2462,3 +2462,96 @@ stream {
 		}
 	}
 }
+
+// Stream return, set, pass, proxy_bind, the rates, proxy_requests and
+// proxy_half_close convert to the stream.
+func TestStreamContentAndProxyExtras(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    server { listen 127.0.0.1:8080; return 200 ok; }
+}
+stream {
+    upstream db { server 127.0.0.1:5432; }
+    server {
+        listen 9000;
+        set $who $remote_addr;
+        return "hi $who\n";
+    }
+    server {
+        listen 9001;
+        pass 127.0.0.1:8080;
+    }
+    server {
+        listen 9002;
+        listen 9002 udp;
+        proxy_bind $remote_addr;
+        proxy_upload_rate 10k;
+        proxy_download_rate $rate;
+        proxy_half_close on;
+        proxy_requests 3;
+        proxy_responses 1;
+        proxy_pass db;
+    }
+    map $ssl_preread_server_name $route { default db; }
+    server {
+        listen 9005;
+        ssl_preread on;
+        proxy_pass $route;
+        pass 127.0.0.1:8080;
+    }
+    server {
+        listen 9004;
+        proxy_bind 10.0.0.9;
+        proxy_bind off;
+        proxy_pass db;
+    }
+    server {
+        listen 9003;
+        proxy_bind 10.0.0.1 transparent;
+        proxy_upload_rate 0;
+        proxy_pass db;
+        return x;
+    }
+}`})
+	notes := map[string]string{}
+	for _, e := range rep.Entries {
+		if e.Class != Converted {
+			notes[e.Directive] = string(e.Class) + " " + e.Note
+		}
+	}
+	if !strings.Contains(notes["proxy_bind"], "transparent") || !strings.Contains(notes["proxy_pass"], "cannot also proxy_pass") {
+		t.Errorf("notes = %v", notes)
+	}
+	byAddr := map[string]model.StreamSpec{}
+	for _, s := range cfg.Streams {
+		byAddr[string(s.Spec.Protocol)+s.Spec.Address] = s.Spec
+	}
+	ret := byAddr["0.0.0.0:9000"]
+	if ret.Return == nil || *ret.Return != "hi $who\n" || len(ret.Routes) != 0 ||
+		fmt.Sprint(ret.Sets) != "[{who $remote_addr}]" {
+		t.Errorf("return stream = %+v", ret)
+	}
+	if p := byAddr["0.0.0.0:9001"]; p.Pass != "127.0.0.1:8080" || len(p.Routes) != 0 {
+		t.Errorf("pass stream = %+v", p)
+	}
+	tcp, udp := byAddr["0.0.0.0:9002"], byAddr["udp0.0.0.0:9002"]
+	if tcp.Bind != "$remote_addr" || tcp.UploadRate != "10k" || tcp.DownloadRate != "$rate" || !tcp.HalfClose ||
+		tcp.Requests != 0 || tcp.Responses != nil {
+		t.Errorf("tcp stream = %+v", tcp)
+	}
+	if udp.Requests != 3 || udp.Responses == nil || *udp.Responses != 1 || udp.HalfClose || udp.Bind != "$remote_addr" {
+		t.Errorf("udp stream = %+v", udp)
+	}
+	if o := byAddr["0.0.0.0:9003"]; o.Bind != "" || o.UploadRate != "" || o.Return == nil || len(o.Routes) != 0 {
+		t.Errorf("other stream = %+v", o)
+	}
+	if o := byAddr["0.0.0.0:9005"]; o.Pass == "" || len(o.Routes) != 0 {
+		t.Errorf("sni map with pass = %+v", o)
+	}
+	if o := byAddr["0.0.0.0:9004"]; o.Bind != "" || len(o.Routes) != 1 {
+		t.Errorf("bind off stream = %+v", o)
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}

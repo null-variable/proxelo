@@ -39,6 +39,17 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 		if sp.Responses != nil {
 			out.Responses = proto.Uint32(*sp.Responses)
 		}
+		out.Bind, out.UploadRate, out.DownloadRate = sp.Bind, sp.UploadRate, sp.DownloadRate
+		out.Requests, out.HalfClose, out.Pass = sp.Requests, sp.HalfClose, sp.Pass
+		if sp.Return != nil {
+			out.ReturnText = proto.String(*sp.Return)
+		}
+		for _, set := range sp.Sets {
+			if !slices.Contains(st.snap.Variables, set.Variable) {
+				st.snap.Variables = append(st.snap.Variables, set.Variable)
+			}
+			out.Sets = append(out.Sets, &snapshotv1.RewriteSet{Name: set.Variable, Value: set.Value})
+		}
 		if t := sp.TLS; t != nil {
 			out.Tls = listenerTLS(t)
 			if i, ok := cert(base+".tls.defaultCertificate", t.DefaultCertificate); ok {

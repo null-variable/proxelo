@@ -1,0 +1,15 @@
+directives:
+  - ngx_stream_return_module/return
+  - ngx_stream_set_module/set
+  - ngx_stream_pass_module/pass
+  - ngx_stream_proxy_module/proxy_upload_rate
+  - ngx_stream_proxy_module/proxy_download_rate
+  - ngx_stream_proxy_module/proxy_half_close
+requests:
+  - {stream: 18490, body: "ignored"}
+  - {stream: 18493}
+  # pass hands the connection to the HTTP listener.
+  - {stream: 18491, body: "GET /p?q HTTP/1.0\r\nHost: example.com\r\n\r\n"}
+  # The request is sent and the sending side closed: half close keeps the
+  # upstream answer coming.
+  - {stream: 18492, body: "GET /s HTTP/1.0\r\nHost: upstream\r\n\r\n"}
