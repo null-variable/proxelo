@@ -6,7 +6,9 @@ directives:
   - ngx_stream_proxy_module/proxy_download_rate
   - ngx_stream_proxy_module/proxy_half_close
 requests:
-  - {stream: 18490, body: "ignored"}
+  # return does not read: data sent first would reset the connection on
+  # Linux when it closes.
+  - {stream: 18490}
   - {stream: 18493}
   # pass hands the connection to the HTTP listener.
   - {stream: 18491, body: "GET /p?q HTTP/1.0\r\nHost: example.com\r\n\r\n"}
