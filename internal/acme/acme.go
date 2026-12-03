@@ -249,7 +249,7 @@ func (m *Manager) issue(ctx context.Context, c *model.Certificate) error {
 	}
 	chain := string(certs[0].ChainPEM)
 	keyPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}))
-	st, err := model.ParseCertificate(chain, keyPEM)
+	st, err := model.ParseCertificate(chain, keyPEM, nil)
 	if err != nil {
 		return err
 	}

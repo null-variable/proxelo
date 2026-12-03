@@ -1896,3 +1896,67 @@ func TestStickyLearnValidation(t *testing.T) {
 		}
 	}
 }
+
+// ALPN and OpenSSL configuration commands reach the snapshot in order;
+// their form is checked, their meaning is left to OpenSSL.
+func TestTLSConfCommandsAndALPN(t *testing.T) {
+	cmds := []model.ConfCommand{{Name: "Options", Value: "PrioritizeChaCha"}, {Name: "MaxProtocol", Value: "TLSv1.2"}}
+	cfg := validConfig()
+	cfg.Upstreams[0].Spec.TLS = &model.UpstreamTLS{ALPN: []string{"imap", "x"}, ConfCommands: cmds}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ut := snap.GetUpstreams()[0].GetTls()
+	if fmt.Sprint(ut.GetAlpn()) != "[imap x]" || len(ut.GetConfCommands()) != 2 ||
+		ut.GetConfCommands()[1].GetName() != "MaxProtocol" || ut.GetConfCommands()[1].GetValue() != "TLSv1.2" {
+		t.Errorf("upstream tls = %v", ut)
+	}
+	lt := listenerTLS(&model.ListenerTLS{ConfCommands: cmds})
+	if len(lt.GetConfCommands()) != 2 || lt.GetConfCommands()[0].GetValue() != "PrioritizeChaCha" {
+		t.Errorf("listener tls = %v", lt)
+	}
+	for _, tc := range []struct {
+		tls  model.UpstreamTLS
+		want string
+	}{
+		{model.UpstreamTLS{ALPN: []string{""}}, "spec.tls.alpn[0]"},
+		{model.UpstreamTLS{ALPN: []string{strings.Repeat("a", 256)}}, "spec.tls.alpn[0]"},
+		{model.UpstreamTLS{ConfCommands: []model.ConfCommand{{Value: "x"}}}, "spec.tls.confCommands[0].name"},
+		{model.UpstreamTLS{ConfCommands: []model.ConfCommand{{Name: "a", Value: "x\x00"}}}, "spec.tls.confCommands[0]: must not contain NUL"},
+	} {
+		cfg := validConfig()
+		cfg.Upstreams[0].Spec.TLS = &tc.tls
+		if got := fmt.Sprint(model.Validate(cfg.Upstreams[0])); !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", tc.tls, got, tc.want)
+		}
+	}
+	l := &model.Listener{Meta: model.Meta{ID: "lst_a", Name: "a"}, Spec: model.ListenerSpec{Address: ":443", TLS: &model.ListenerTLS{ConfCommands: []model.ConfCommand{{Value: "x"}}}}}
+	if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, "spec.tls.confCommands[0].name") {
+		t.Errorf("listener: %q", got)
+	}
+}
+
+// An upstream's host replaces its name as the Host requests carry, in
+// proxy_redirect's default and in health checks.
+func TestUpstreamHost(t *testing.T) {
+	cfg := validConfig()
+	u := cfg.Upstreams[0]
+	u.Spec.Host = "api.internal"
+	u.Spec.HealthCheck = &model.HealthCheck{}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up := snap.GetUpstreams()[0]
+	if up.GetHost() != "api.internal" || up.GetHealthCheck().GetHost() != "api.internal" {
+		t.Errorf("host = %q, health check host = %q", up.GetHost(), up.GetHealthCheck().GetHost())
+	}
+	if rw := redirects(nil, u); len(rw) != 1 || rw[0].GetPattern() != "http://api.internal/" {
+		t.Errorf("redirects = %v", rw)
+	}
+	u.Spec.Host = "a b"
+	if got := fmt.Sprint(model.Validate(u)); !strings.Contains(got, "spec.host") {
+		t.Errorf("validate = %q", got)
+	}
+}

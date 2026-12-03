@@ -16,9 +16,14 @@ var RetryConditions = map[string]bool{
 }
 
 // ParseCertificate checks that chainPEM holds certificates whose first one
-// matches keyPEM, and returns what the API shows about it.
-func ParseCertificate(chainPEM, keyPEM string) (CertStatus, error) {
-	pair, err := tls.X509KeyPair([]byte(chainPEM), []byte(keyPEM))
+// matches keyPEM, opened with the first of passwords that works when it is
+// encrypted, and returns what the API shows about it.
+func ParseCertificate(chainPEM, keyPEM string, passwords []string) (CertStatus, error) {
+	key, err := decryptKey([]byte(keyPEM), passwords)
+	if err != nil {
+		return CertStatus{}, fmt.Errorf("key: %w", err)
+	}
+	pair, err := tls.X509KeyPair([]byte(chainPEM), key)
 	if err != nil {
 		return CertStatus{}, fmt.Errorf("certificate and key: %w", err)
 	}
@@ -43,7 +48,7 @@ func ParseCertificate(chainPEM, keyPEM string) (CertStatus, error) {
 // stored: the status of an uploaded certificate.
 func Prepare(r Resource) {
 	if c, ok := r.(*Certificate); ok && c.Spec.Source != CertACME {
-		st, err := ParseCertificate(c.Spec.ChainPEM, c.Spec.KeyPEM)
+		st, err := ParseCertificate(c.Spec.ChainPEM, c.Spec.KeyPEM, c.Spec.KeyPasswords)
 		if err != nil {
 			st.Error = err.Error()
 		}
@@ -52,16 +57,16 @@ func Prepare(r Resource) {
 }
 
 // SecretFields are the JSON names of fields the API never returns.
-var SecretFields = []string{"keyPem", "clientSecret", "sessionTicketKeys"}
+var SecretFields = []string{"keyPem", "keyPasswords", "clientSecret", "sessionTicketKeys"}
 
 // Redacted returns r as the API shows it: private keys and client secrets
 // are never returned.
 func Redacted(r Resource) Resource {
 	switch v := r.(type) {
 	case *Certificate:
-		if v.Spec.KeyPEM != "" {
+		if v.Spec.KeyPEM != "" || len(v.Spec.KeyPasswords) > 0 {
 			out := *v
-			out.Spec.KeyPEM = ""
+			out.Spec.KeyPEM, out.Spec.KeyPasswords = "", nil
 			return &out
 		}
 	case *Policy:
@@ -99,6 +104,9 @@ func KeepSecrets(r, cur Resource) {
 	case *Certificate:
 		if c, ok := cur.(*Certificate); ok && v.Spec.KeyPEM == "" {
 			v.Spec.KeyPEM = c.Spec.KeyPEM
+			if len(v.Spec.KeyPasswords) == 0 {
+				v.Spec.KeyPasswords = c.Spec.KeyPasswords
+			}
 		}
 	case *Policy:
 		if c, ok := cur.(*Policy); ok && v.Spec.OIDC != nil && v.Spec.OIDC.ClientSecret == "" && c.Spec.OIDC != nil {

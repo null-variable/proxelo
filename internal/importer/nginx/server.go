@@ -312,6 +312,9 @@ func (c *converter) server(d *Directive, sc scope) {
 		id, note := c.certificate(s.cert, s.key)
 		if id != "" {
 			site.Spec.Certificates = []string{id}
+			if len(sc.sslPasswords) > 0 {
+				c.certByID(id).Spec.KeyPasswords = slices.Clone(sc.sslPasswords)
+			}
 			if s.ocsp != "" {
 				c.certByID(id).Spec.OCSPResponse = base64.StdEncoding.EncodeToString([]byte(s.ocsp))
 			}
@@ -425,20 +428,7 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 	a := e.Args
 	switch e.Name {
 	case "ssl_protocols":
-		lo, hi := "", ""
-		for _, p := range a {
-			v := map[string]string{"TLSv1": "1.0", "TLSv1.1": "1.1", "TLSv1.2": "1.2", "TLSv1.3": "1.3"}[p]
-			if v == "" {
-				continue
-			}
-			if lo == "" || v < lo {
-				lo = v
-			}
-			if v > hi {
-				hi = v
-			}
-		}
-		t.MinVersion, t.MaxVersion = lo, hi
+		t.MinVersion, t.MaxVersion = tlsVersionRange(a)
 		c.note(e, Converted, "")
 	case "ssl_ciphers":
 		t.Ciphers = firstArg(a)
@@ -538,12 +528,12 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 			c.note(e, Converted, "")
 		}
 	case "ssl_conf_command":
-		if len(a) == 2 && a[0] == "Ciphersuites" {
-			t.Ciphersuites = a[1]
-			c.note(e, Converted, "")
-		} else {
-			c.note(e, Unsupported, "only Ciphersuites is supported")
+		if len(a) != 2 {
+			c.note(e, Unsupported, "needs a name and a value")
+			return
 		}
+		t.ConfCommands = append(t.ConfCommands, model.ConfCommand{Name: a[0], Value: a[1]})
+		c.note(e, Converted, "")
 	default:
 		c.note(e, Unsupported, "")
 	}
@@ -573,6 +563,9 @@ func mergeTLS(dst *model.ListenerTLS, src model.ListenerTLS) {
 	set(&dst.SessionTimeout, src.SessionTimeout)
 	if len(dst.SessionTicketKeys) == 0 {
 		dst.SessionTicketKeys = src.SessionTicketKeys
+	}
+	if len(dst.ConfCommands) == 0 {
+		dst.ConfCommands = src.ConfCommands
 	}
 	if dst.ClientAuth == nil && src.ClientAuth != nil {
 		ca := *src.ClientAuth
@@ -886,10 +879,6 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 		case "memcached_key":
 			memcachedKey = firstArg(a)
 			c.note(e, Converted, "")
-		case "proxy_ssl_server_name", "proxy_ssl_name", "proxy_ssl_verify", "proxy_ssl_trusted_certificate",
-			"proxy_ssl_protocols", "proxy_ssl_ciphers", "proxy_ssl_certificate", "proxy_ssl_certificate_key", "proxy_ssl_verify_depth",
-			"proxy_ssl_crl", "proxy_ssl_session_reuse":
-			c.note(e, ConvertedWithNote, "set it on the upstream (tls) or the route's policies")
 		default:
 			if !c.common(e, &sc) {
 				c.note(e, Unsupported, "")
@@ -910,12 +899,12 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	case scgiPass != nil:
 		action = c.gatewayPass(scgiPass, model.GatewaySCGI, sc)
 	case grpcPass != nil:
-		if up, ok := c.passUpstream(grpcPass, "grpc://", "grpcs://"); ok {
+		if up, ok := c.passUpstream(grpcPass, &sc.up[modGrpc].ssl, "grpc://", "grpcs://"); ok {
 			p := c.proxyBase(up, sc, modGrpc)
 			action = &model.Action{Type: model.ActionGrpc, Grpc: &p}
 		}
 	case memcachedPass != nil:
-		if up, ok := c.passUpstream(memcachedPass, ""); ok {
+		if up, ok := c.passUpstream(memcachedPass, nil, ""); ok {
 			p := c.proxyBase(up, sc, modMemcached)
 			action = &model.Action{Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: p, Key: memcachedKey, GzipFlag: sc.up[modMemcached].gzipFlag}}
 		}
@@ -1066,9 +1055,11 @@ func regexpQuote(s string) string {
 
 // passUpstream finds the upstream of a *_pass target, making a one-target
 // upstream for a literal address.
-func (c *converter) passUpstream(d *Directive, schemes ...string) (string, bool) {
+// passUpstream finds or makes the upstream of a pass directive's target.
+// A TLS scheme gives it TLS with ssl's settings; ssl may be nil.
+func (c *converter) passUpstream(d *Directive, ssl *upstreamTLS, schemes ...string) (string, bool) {
 	target := firstArg(d.Args)
-	tls := false
+	tls := ssl != nil && ssl.on
 	for _, sch := range schemes {
 		if sch != "" && strings.HasPrefix(target, sch) {
 			tls = strings.HasSuffix(sch, "s://") || sch == "suwsgi://"
@@ -1087,35 +1078,30 @@ func (c *converter) passUpstream(d *Directive, schemes ...string) (string, bool)
 	if i := strings.Index(host, "/"); i >= 0 {
 		host = host[:i]
 	}
-	if id, ok := c.upstreams[host]; ok {
+	id, ok := c.upstreams[host]
+	named := ok
+	if !ok {
+		port := "80"
 		if tls {
-			c.upstreamTLS(id)
+			port = "443"
 		}
-		c.note(d, Converted, "")
-		return id, true
+		u := &model.Upstream{Meta: meta(model.UpstreamKind, c.name("upstreams", host))}
+		u.Spec.Targets = []model.Target{{Address: hostPort(host, port)}}
+		id = u.ID
+		c.upstreams[host] = id
+		c.cfg.Upstreams = append(c.cfg.Upstreams, u)
 	}
-	port := "80"
+	note := ""
 	if tls {
-		port = "443"
-	}
-	addr := hostPort(host, port)
-	u := &model.Upstream{Meta: meta(model.UpstreamKind, c.name("upstreams", host))}
-	u.Spec.Targets = []model.Target{{Address: addr}}
-	if tls {
-		u.Spec.TLS = &model.UpstreamTLS{ServerName: strings.Split(host, ":")[0]}
-	}
-	c.upstreams[host] = u.ID
-	c.cfg.Upstreams = append(c.cfg.Upstreams, u)
-	c.note(d, Converted, "")
-	return u.ID, true
-}
-
-func (c *converter) upstreamTLS(id string) {
-	for _, u := range c.cfg.Upstreams {
-		if u.ID == id && u.Spec.TLS == nil {
-			u.Spec.TLS = &model.UpstreamTLS{}
+		// A named upstream's TLS name defaults to the upstream's own.
+		name := host
+		if named {
+			name = ""
 		}
+		id, note = c.withUpstreamTLS(id, name, ssl)
 	}
+	c.noteOr(d, note)
+	return id, true
 }
 
 // proxyBase is the upstream settings of module m at sc.
@@ -1169,7 +1155,7 @@ func storePath(u upstreamSettings, sc scope) string {
 // which becomes a rewrite.
 func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Action {
 	target := firstArg(d.Args)
-	up, ok := c.passUpstream(d, "http://", "https://")
+	up, ok := c.passUpstream(d, &sc.up[modProxy].ssl, "http://", "https://")
 	if !ok {
 		return nil
 	}
@@ -1236,10 +1222,12 @@ var gatewayModules = map[model.GatewayProtocol]upstreamModule{
 func (c *converter) gatewayPass(d *Directive, proto model.GatewayProtocol, sc scope) *model.Action {
 	// uwsgis:// is uwsgi over TLS; the other gateways have no scheme.
 	schemes := []string{""}
+	var ssl *upstreamTLS
 	if proto == model.GatewayUwsgi {
 		schemes = []string{"uwsgi://", "suwsgi://"}
+		ssl = &sc.up[modUwsgi].ssl
 	}
-	up, ok := c.passUpstream(d, schemes...)
+	up, ok := c.passUpstream(d, ssl, schemes...)
 	if !ok {
 		return nil
 	}
@@ -1331,4 +1319,166 @@ func (c *converter) limitExcept(d *Directive, r *model.Route, parent scope) {
 	})
 	r.Spec.LimitExcept = &model.LimitExcept{Methods: methods, Policies: pols}
 	c.note(d, Converted, "")
+}
+
+// tlsVersionRange is the lowest and highest of nginx *ssl_protocols names.
+func tlsVersionRange(a []string) (lo, hi string) {
+	for _, p := range a {
+		v := map[string]string{"TLSv1": "1.0", "TLSv1.1": "1.1", "TLSv1.2": "1.2", "TLSv1.3": "1.3"}[p]
+		if v == "" {
+			continue
+		}
+		if lo == "" || v < lo {
+			lo = v
+		}
+		if v > hi {
+			hi = v
+		}
+	}
+	return lo, hi
+}
+
+// passwordFile reads an nginx ssl_password_file: one password per line, a
+// trailing CR dropped and empty lines skipped.
+func (c *converter) passwordFile(d *Directive) []string {
+	body, ok := c.lookupFile(firstArg(d.Args))
+	if !ok {
+		c.note(d, ConvertedWithNote, "the password file is not in the upload")
+		return nil
+	}
+	var out []string
+	for line := range strings.SplitSeq(body, "\n") {
+		if line = strings.TrimSuffix(line, "\r"); line != "" {
+			out = append(out, line)
+		}
+	}
+	c.note(d, Converted, "")
+	return out
+}
+
+// upstreamSSL reads one *_ssl_* directive (rest has no module prefix) into
+// t; family is the module prefix, for directives a level resets.
+func (c *converter) upstreamSSL(d *Directive, s *scope, family, rest string, t *upstreamTLS) {
+	a := d.Args
+	file := func(dst *string) {
+		if pem, ok := c.lookupFile(firstArg(a)); ok {
+			*dst = pem
+			c.note(d, Converted, "")
+		} else {
+			c.note(d, ConvertedWithNote, "the file is not in the upload")
+		}
+	}
+	switch rest {
+	case "ssl_server_name":
+		t.tls.SNI = firstArg(a) == "on"
+	case "ssl_name":
+		if strings.Contains(firstArg(a), "$") {
+			c.note(d, Unsupported, "a name with variables is not supported; the default is the upstream's name")
+			return
+		}
+		t.tls.ServerName = firstArg(a)
+	case "ssl_verify":
+		t.tls.Verify = firstArg(a) == "on"
+	case "ssl_verify_depth":
+		t.tls.Depth = atou(firstArg(a))
+	case "ssl_trusted_certificate":
+		file(&t.tls.CA)
+		return
+	case "ssl_crl":
+		file(&t.tls.CRL)
+		return
+	case "ssl_protocols":
+		t.tls.MinVersion, t.tls.MaxVersion = tlsVersionRange(a)
+	case "ssl_ciphers":
+		t.tls.Ciphers = firstArg(a)
+	case "ssl_session_reuse":
+		t.tls.NoSessionReuse = firstArg(a) == "off"
+	case "ssl_certificate":
+		t.cert = firstArg(a)
+	case "ssl_certificate_key":
+		t.key = firstArg(a)
+	case "ssl_password_file":
+		t.passwords = c.passwordFile(d)
+		return
+	case "ssl_conf_command":
+		if len(a) != 2 {
+			c.note(d, Unsupported, "needs a name and a value")
+			return
+		}
+		t.tls.ConfCommands = append(slices.Clip(fresh(s, family+"ssl_conf_command", t.tls.ConfCommands)), model.ConfCommand{Name: a[0], Value: a[1]})
+	case "ssl_alpn":
+		t.tls.ALPN = slices.Clone(a)
+	case "ssl":
+		t.on = firstArg(a) == "on"
+	case "ssl_certificate_cache":
+		c.note(d, Replaced, "certificates are read once per snapshot")
+		return
+	}
+	c.note(d, Converted, "")
+}
+
+// withUpstreamTLS returns the upstream to pass to for id with the TLS
+// settings t, host being the default name of an upstream made from a pass
+// target. nginx keeps *_ssl_* per location, not per upstream, so passes to
+// one upstream with different settings get a copy each, the first keeping
+// the upstream itself.
+func (c *converter) withUpstreamTLS(id, host string, t *upstreamTLS) (string, string) {
+	var u *model.Upstream
+	for _, x := range c.cfg.Upstreams {
+		if x.ID == id {
+			u = x
+		}
+	}
+	if u == nil {
+		return id, ""
+	}
+	tls := model.UpstreamTLS{}
+	if t != nil {
+		tls = t.tls
+		tls.ALPN = slices.Clone(tls.ALPN)
+		tls.ConfCommands = slices.Clone(tls.ConfCommands)
+	}
+	if tls.ServerName == "" && host != "" {
+		tls.ServerName = strings.Split(host, ":")[0]
+	}
+	note := ""
+	if t != nil && t.cert != "" {
+		if cid, n := c.certificate(t.cert, t.key); cid != "" {
+			tls.Certificate = cid
+			if len(t.passwords) > 0 {
+				c.certByID(cid).Spec.KeyPasswords = slices.Clone(t.passwords)
+			}
+		} else {
+			note = n
+		}
+	}
+	variants := c.upTLS[id]
+	for _, v := range variants {
+		if reflect.DeepEqual(v.tls, tls) {
+			return v.id, note
+		}
+	}
+	use := u
+	if len(variants) > 0 {
+		cp := *u
+		cp.Meta = meta(model.UpstreamKind, c.name("upstreams", u.Name+"-tls"))
+		cp.Spec.Targets = slices.Clone(u.Spec.Targets)
+		cp.Spec.Host = upstreamHostOf(u)
+		c.cfg.Upstreams = append(c.cfg.Upstreams, &cp)
+		use = &cp
+		if note == "" {
+			note = "a copy of upstream " + u.Name + " with this location's TLS settings"
+		}
+	}
+	use.Spec.TLS = &tls
+	c.upTLS[id] = append(variants, tlsVariant{use.ID, tls})
+	return use.ID, note
+}
+
+// upstreamHostOf is the Host requests to u carry.
+func upstreamHostOf(u *model.Upstream) string {
+	if u.Spec.Host != "" {
+		return u.Spec.Host
+	}
+	return u.Name
 }

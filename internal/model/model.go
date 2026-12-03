@@ -190,6 +190,16 @@ type ListenerTLS struct {
 	// with the same keys resume each other's sessions. Empty: a random key
 	// per snapshot. Never returned by the API.
 	SessionTicketKeys []string `json:"sessionTicketKeys,omitempty"`
+	// OpenSSL configuration commands applied in order after the other
+	// settings (nginx ssl_conf_command).
+	ConfCommands []ConfCommand `json:"confCommands,omitempty"`
+}
+
+// ConfCommand is one OpenSSL SSL_CONF_cmd, such as {"Options",
+// "PrioritizeChaCha"}.
+type ConfCommand struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 type ClientAuthMode string
@@ -1070,6 +1080,10 @@ type UpstreamSpec struct {
 	// Requests waiting when every target is at maxConns (nginx queue).
 	Queue     Queue     `json:"queue,omitzero"`
 	Keepalive Keepalive `json:"keepalive"`
+	// Name sent as the Host header and replaced by proxy_redirect default,
+	// as nginx does with an upstream block's name. Empty: the upstream's
+	// name.
+	Host string `json:"host,omitempty"`
 	// TLS to the targets (nginx proxy_pass https:// and proxy_ssl_*). Nil:
 	// plain TCP.
 	TLS *UpstreamTLS `json:"tls,omitempty"`
@@ -1166,6 +1180,12 @@ type UpstreamTLS struct {
 	// Full handshake on every connection (nginx proxy_ssl_session_reuse
 	// off). Otherwise each target's last session is resumed.
 	NoSessionReuse bool `json:"noSessionReuse,omitempty"`
+	// Protocols offered by ALPN, in order (nginx stream proxy_ssl_alpn).
+	// Empty: none; gRPC always offers h2 alone.
+	ALPN []string `json:"alpn,omitempty"`
+	// OpenSSL configuration commands applied in order after the other
+	// settings (nginx proxy_ssl_conf_command).
+	ConfCommands []ConfCommand `json:"confCommands,omitempty"`
 }
 
 type Target struct {
@@ -1344,6 +1364,9 @@ type CertificateSpec struct {
 	ChainPEM string `json:"chainPem,omitempty"`
 	// PEM private key. Never returned by the API.
 	KeyPEM string `json:"keyPem,omitempty"`
+	// Passphrases tried in order when keyPem is encrypted (nginx
+	// ssl_password_file). Never returned by the API.
+	KeyPasswords []string `json:"keyPasswords,omitempty"`
 	// For acme: the names to issue for.
 	Domains []string `json:"domains,omitempty"`
 	// Base64 DER OCSP response stapled when a client asks for status (nginx

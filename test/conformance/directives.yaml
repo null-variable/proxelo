@@ -1137,59 +1137,73 @@ directives:
   - name: grpc_ssl_session_reuse
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.noSessionReuse
   - name: grpc_ssl_protocols
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.minVersion and maxVersion
   - name: grpc_ssl_ciphers
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.ciphers
   - name: grpc_ssl_name
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.serverName
   - name: grpc_ssl_server_name
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.sni
   - name: grpc_ssl_verify
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.verify
   - name: grpc_ssl_verify_depth
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.depth
   - name: grpc_ssl_trusted_certificate
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.ca
   - name: grpc_ssl_crl
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.crl
   - name: grpc_ssl_certificate
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.certificate
   - name: grpc_ssl_certificate_key
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.certificate (Certificate.spec.keyPem)
   - name: grpc_ssl_certificate_cache
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: certificates are read once per snapshot
   - name: grpc_ssl_password_file
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Certificate.spec.keyPasswords
   - name: grpc_ssl_conf_command
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.confCommands
   - name: gunzip
     module: ngx_http_gunzip_filter_module
     contexts: [http, server, location]
@@ -1815,12 +1829,12 @@ directives:
     module: ngx_http_proxy_module
     contexts: [http, server, location]
     status: implemented
-    field: Upstream.spec.tls.minVersion, maxVersion
+    field: Upstream.spec.tls.minVersion and maxVersion
   - name: proxy_ssl_ciphers
     module: ngx_http_proxy_module
     contexts: [http, server, location]
     status: implemented
-    field: Upstream.spec.tls.ciphers, ciphersuites
+    field: Upstream.spec.tls.ciphers
   - name: proxy_ssl_name
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1860,21 +1874,22 @@ directives:
     module: ngx_http_proxy_module
     contexts: [http, server, location]
     status: implemented
-    field: Certificate.spec.keyPem
+    field: Upstream.spec.tls.certificate (Certificate.spec.keyPem)
   - name: proxy_ssl_certificate_cache
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: certificates are read once per snapshot
   - name: proxy_ssl_password_file
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Certificate.spec.keyPasswords
   - name: proxy_ssl_conf_command
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: partial
-    field: Upstream.spec.tls.ciphersuites
-    note: Ciphersuites only
+    status: implemented
+    field: Upstream.spec.tls.confCommands
   - name: random_index
     module: ngx_http_random_index_module
     contexts: [location]
@@ -2262,7 +2277,8 @@ directives:
   - name: ssl_certificate_cache
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: fixed
+    note: certificates are read once per snapshot
   - name: ssl_ech_file
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2270,7 +2286,8 @@ directives:
   - name: ssl_password_file
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Certificate.spec.keyPasswords
   - name: ssl_certificate_compression
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2390,9 +2407,8 @@ directives:
   - name: ssl_conf_command
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: partial
-    field: Listener.spec.tls.ciphersuites
-    note: Ciphersuites only
+    status: implemented
+    field: Listener.spec.tls.confCommands
   - name: ssl_reject_handshake
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2864,59 +2880,73 @@ directives:
   - name: uwsgi_ssl_session_reuse
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.noSessionReuse
   - name: uwsgi_ssl_protocols
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.minVersion and maxVersion
   - name: uwsgi_ssl_ciphers
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.ciphers
   - name: uwsgi_ssl_name
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.serverName
   - name: uwsgi_ssl_server_name
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.sni
   - name: uwsgi_ssl_verify
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.verify
   - name: uwsgi_ssl_verify_depth
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.depth
   - name: uwsgi_ssl_trusted_certificate
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.ca
   - name: uwsgi_ssl_crl
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.crl
   - name: uwsgi_ssl_certificate
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.certificate
   - name: uwsgi_ssl_certificate_key
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.certificate (Certificate.spec.keyPem)
   - name: uwsgi_ssl_certificate_cache
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: certificates are read once per snapshot
   - name: uwsgi_ssl_password_file
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Certificate.spec.keyPasswords
   - name: uwsgi_ssl_conf_command
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.confCommands
   - name: http2
     module: ngx_http_v2_module
     contexts: [http, server]
@@ -3548,12 +3578,12 @@ directives:
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
     status: implemented
-    field: Upstream.spec.tls.minVersion, maxVersion
+    field: Upstream.spec.tls.minVersion and maxVersion
   - name: proxy_ssl_ciphers
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
     status: implemented
-    field: Upstream.spec.tls.ciphers, ciphersuites
+    field: Upstream.spec.tls.ciphers
   - name: proxy_ssl_name
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3567,7 +3597,8 @@ directives:
   - name: proxy_ssl_alpn
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.alpn
   - name: proxy_ssl_verify
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
@@ -3597,19 +3628,22 @@ directives:
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
     status: implemented
-    field: Certificate.spec.keyPem
+    field: Upstream.spec.tls.certificate (Certificate.spec.keyPem)
   - name: proxy_ssl_certificate_cache
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: fixed
+    note: certificates are read once per snapshot
   - name: proxy_ssl_password_file
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Certificate.spec.keyPasswords
   - name: proxy_ssl_conf_command
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Upstream.spec.tls.confCommands
   - name: set_real_ip_from
     module: ngx_stream_realip_module
     contexts: [stream, stream server]
@@ -3647,7 +3681,8 @@ directives:
   - name: ssl_certificate_cache
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: fixed
+    note: certificates are read once per snapshot
   - name: ssl_ech_file
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
@@ -3655,7 +3690,8 @@ directives:
   - name: ssl_password_file
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: implemented
+    field: Certificate.spec.keyPasswords
   - name: ssl_certificate_compression
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
@@ -3766,9 +3802,8 @@ directives:
   - name: ssl_conf_command
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: partial
-    field: Stream.spec.tls.ciphersuites
-    note: Ciphersuites only
+    status: implemented
+    field: Stream.spec.tls.confCommands
   - name: ssl_reject_handshake
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]

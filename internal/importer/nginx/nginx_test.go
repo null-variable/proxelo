@@ -2204,3 +2204,261 @@ http {
 		t.Fatal(err)
 	}
 }
+
+// proxy_ssl_*, grpc_ssl_* and uwsgi_ssl_* give the upstream a TLS pass
+// goes to their settings, inherited by level as nginx's; the client
+// certificate's key opens with *_ssl_password_file.
+func TestUpstreamTLSDirectives(t *testing.T) {
+	files := Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream api { server 127.0.0.1:9001; }
+    upstream rpc { server 127.0.0.1:9002; }
+    upstream uw { server 127.0.0.1:9003; }
+    proxy_ssl_verify on;
+    proxy_ssl_trusted_certificate /etc/nginx/ca.pem;
+    proxy_ssl_conf_command Options PrioritizeChaCha;
+    server {
+        listen 80;
+        proxy_ssl_protocols TLSv1.2 TLSv1.3;
+        proxy_ssl_name api.internal;
+        location /api/ {
+            proxy_ssl_server_name on;
+            proxy_ssl_session_reuse off;
+            proxy_ssl_conf_command MaxProtocol TLSv1.2;
+            proxy_ssl_certificate /etc/nginx/client.pem;
+            proxy_ssl_certificate_key /etc/nginx/client.key;
+            proxy_ssl_password_file /etc/nginx/pw;
+            proxy_ssl_certificate_cache max=10;
+            proxy_pass https://api;
+        }
+        location /plain/ { proxy_pass http://api; }
+        location /rpc/ {
+            grpc_ssl_verify on;
+            grpc_ssl_verify_depth 3;
+            grpc_ssl_crl /etc/nginx/crl.pem;
+            grpc_ssl_ciphers HIGH;
+            grpc_ssl_name rpc.internal;
+            grpc_pass grpcs://rpc;
+        }
+        location /uw/ {
+            uwsgi_ssl_server_name on;
+            uwsgi_ssl_protocols TLSv1.3;
+            uwsgi_pass suwsgi://uw;
+        }
+        location /direct/ {
+            proxy_pass https://direct.example:8443;
+        }
+    }
+    server {
+        listen 81;
+        location / { proxy_pass https://other.example; }
+    }
+}
+stream {
+    upstream db { server 127.0.0.1:5432; }
+    server {
+        listen 15432;
+        proxy_ssl on;
+        proxy_ssl_alpn postgresql x;
+        proxy_ssl_server_name on;
+        proxy_ssl_conf_command MinProtocol TLSv1.3;
+        proxy_pass db;
+    }
+    server {
+        listen 15433;
+        proxy_ssl_alpn ignored;
+        proxy_pass db;
+    }
+}`,
+		"/etc/nginx/ca.pem":     testFile(t, "ca.pem"),
+		"/etc/nginx/crl.pem":    testFile(t, "crl.pem"),
+		"/etc/nginx/client.pem": testFile(t, "enc.crt"),
+		"/etc/nginx/client.key": testFile(t, "enc.p8.key"),
+		"/etc/nginx/pw":         "first\r\n\npw2\n",
+	}
+	cfg, rep := convert(t, files)
+	for _, e := range rep.Entries {
+		if strings.Contains(e.Directive, "ssl") && e.Class != Converted && e.Class != Replaced {
+			t.Errorf("%s: %s %q", e.Directive, e.Class, e.Note)
+		}
+	}
+	ups := map[string]*model.Upstream{}
+	for _, u := range cfg.Upstreams {
+		ups[u.Name] = u
+	}
+	api := ups["api"].Spec.TLS
+	// The location's conf command replaces the inherited one, as nginx's
+	// array merge does.
+	if api == nil || !api.Verify || api.CA != testFile(t, "ca.pem") || api.MinVersion != "1.2" || api.MaxVersion != "1.3" ||
+		api.ServerName != "api.internal" || !api.SNI || !api.NoSessionReuse || api.Certificate == "" ||
+		fmt.Sprint(api.ConfCommands) != "[{MaxProtocol TLSv1.2}]" {
+		t.Fatalf("api tls = %+v", api)
+	}
+	var cert *model.Certificate
+	for _, c := range cfg.Certificates {
+		if c.ID == api.Certificate {
+			cert = c
+		}
+	}
+	if cert == nil || cert.Spec.ChainPEM != testFile(t, "enc.crt") || fmt.Sprint(cert.Spec.KeyPasswords) != "[first pw2]" {
+		t.Errorf("client certificate = %+v", cert)
+	}
+	rpc := ups["rpc"].Spec.TLS
+	if rpc == nil || !rpc.Verify || rpc.Depth != 3 || rpc.CRL != testFile(t, "crl.pem") || rpc.Ciphers != "HIGH" || rpc.ServerName != "rpc.internal" ||
+		rpc.CA != "" || len(rpc.ConfCommands) != 0 {
+		t.Errorf("rpc tls = %+v", rpc)
+	}
+	uw := ups["uw"].Spec.TLS
+	if uw == nil || !uw.SNI || uw.MinVersion != "1.3" || uw.Verify {
+		t.Errorf("uw tls = %+v", uw)
+	}
+	var direct *model.Upstream
+	for _, u := range cfg.Upstreams {
+		if len(u.Spec.Targets) == 1 && u.Spec.Targets[0].Address == "direct.example:8443" {
+			direct = u
+		}
+	}
+	// The server's proxy_ssl_name applies here too, as in nginx.
+	if direct == nil || direct.Spec.TLS == nil || direct.Spec.TLS.ServerName != "api.internal" || !direct.Spec.TLS.Verify {
+		t.Errorf("direct = %+v", direct)
+	}
+	// Without proxy_ssl_name the target's host is the name.
+	var other *model.Upstream
+	for _, u := range cfg.Upstreams {
+		if len(u.Spec.Targets) == 1 && u.Spec.Targets[0].Address == "other.example:443" {
+			other = u
+		}
+	}
+	if other == nil || other.Spec.TLS == nil || other.Spec.TLS.ServerName != "other.example" {
+		t.Errorf("other = %+v", other)
+	}
+	db := ups["db"].Spec.TLS
+	if db == nil || fmt.Sprint(db.ALPN) != "[postgresql x]" || !db.SNI || fmt.Sprint(db.ConfCommands) != "[{MinProtocol TLSv1.3}]" {
+		t.Errorf("db tls = %+v", db)
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// ssl_password_file opens a server's encrypted certificate key; nginx's
+// ssl_conf_command keeps every command in order.
+func TestServerPasswordFileAndConfCommands(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    ssl_password_file /etc/nginx/pw;
+    server {
+        listen 443 ssl;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_conf_command Options PrioritizeChaCha;
+        ssl_conf_command Ciphersuites TLS_CHACHA20_POLY1305_SHA256;
+        ssl_certificate_cache max=1;
+    }
+}
+stream {
+    server {
+        listen 9443 ssl;
+        ssl_certificate /etc/nginx/s.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_password_file /etc/nginx/pw2;
+        proxy_pass 127.0.0.1:9000;
+    }
+}`,
+		"/etc/nginx/c.pem": testFile(t, "enc.crt"),
+		"/etc/nginx/s.pem": testFile(t, "enc.crt"),
+		"/etc/nginx/k.pem": testFile(t, "enc.p8.key"),
+		"/etc/nginx/pw":    "a\npw2\n",
+		"/etc/nginx/pw2":   "pw2",
+	})
+	for _, e := range rep.Entries {
+		if strings.HasPrefix(e.Directive, "ssl") && e.Class != Converted && e.Class != Replaced {
+			t.Errorf("%s: %s %q", e.Directive, e.Class, e.Note)
+		}
+	}
+	pws := map[string]string{}
+	for _, c := range cfg.Certificates {
+		pws[c.Name] = fmt.Sprint(c.Spec.KeyPasswords)
+	}
+	if len(pws) != 2 || pws["c"] != "[a pw2]" || pws["s"] != "[pw2]" {
+		t.Errorf("certificate passwords = %v", pws)
+	}
+	l := cfg.Listeners[0].Spec.TLS
+	if fmt.Sprint(l.ConfCommands) != "[{Options PrioritizeChaCha} {Ciphersuites TLS_CHACHA20_POLY1305_SHA256}]" || l.Ciphersuites != "" {
+		t.Errorf("listener tls = %+v", l)
+	}
+}
+
+func testFile(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// nginx keeps *_ssl_* per location: passes to one upstream with different
+// TLS settings get a copy of it each, sending the original's name as Host.
+func TestUpstreamTLSPerLocation(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream api { server 127.0.0.1:9001; keepalive 4; }
+    server {
+        listen 80;
+        location /a/ { proxy_ssl_verify off; proxy_pass https://api; }
+        location /b/ { proxy_ssl_server_name on; proxy_pass https://api; }
+        location /c/ { proxy_pass https://api; }
+        location /d/ { proxy_ssl_server_name on; proxy_pass https://api; }
+    }
+}
+stream {
+    upstream db { server 127.0.0.1:5432; }
+    server { listen 15433; proxy_ssl_alpn x; proxy_pass db; }
+}`})
+	notes := map[int]string{}
+	for _, e := range rep.Entries {
+		if e.Directive == "proxy_pass" {
+			notes[e.Line] = string(e.Class) + " " + e.Note
+		}
+	}
+	if notes[6] != "converted " || !strings.Contains(notes[7], "a copy of upstream api") || notes[8] != "converted " || notes[9] != "converted " {
+		t.Errorf("notes = %v", notes)
+	}
+	ups := map[string]*model.Upstream{}
+	for _, u := range cfg.Upstreams {
+		ups[u.Name] = u
+	}
+	api, cp := ups["api"], ups["api-tls"]
+	if len(ups) != 3 || api.Spec.TLS == nil || api.Spec.TLS.SNI || api.Spec.Host != "" {
+		t.Fatalf("upstreams = %v, api = %+v", ups, api)
+	}
+	if cp == nil || cp.Spec.TLS == nil || !cp.Spec.TLS.SNI || cp.Spec.Host != "api" ||
+		cp.Spec.Keepalive != api.Spec.Keepalive || fmt.Sprint(cp.Spec.Targets) != fmt.Sprint(api.Spec.Targets) {
+		t.Errorf("copy = %+v", cp)
+	}
+	byPath := map[string]string{}
+	for _, r := range cfg.Routes {
+		if r.Spec.Action.Proxy != nil {
+			byPath[r.Spec.Match.Path.Value] = r.Spec.Action.Proxy.Upstream
+		}
+	}
+	if byPath["/a/"] != api.ID || byPath["/b/"] != cp.ID || byPath["/c/"] != api.ID || byPath["/d/"] != cp.ID {
+		t.Errorf("routes = %v", byPath)
+	}
+	// proxy_ssl is off: no TLS, whatever else is set.
+	if ups["db"].Spec.TLS != nil {
+		t.Errorf("db tls = %+v", ups["db"].Spec.TLS)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, u := range snap.GetUpstreams() {
+		if u.GetId() == cp.ID && u.GetHost() != "api" {
+			t.Errorf("copy host = %q", u.GetHost())
+		}
+	}
+}

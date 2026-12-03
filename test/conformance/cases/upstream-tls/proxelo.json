@@ -1,0 +1,254 @@
+{
+ "listeners": [
+  {
+   "id": "lst_main",
+   "name": "main",
+   "spec": {
+    "address": "127.0.0.1:18480",
+    "defaultSite": "site_main"
+   }
+  }
+ ],
+ "sites": [
+  {
+   "id": "site_main",
+   "name": "main",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "routes": [
+     "rt_plain",
+     "rt_sni",
+     "rt_verify",
+     "rt_badname",
+     "rt_badca",
+     "rt_conf"
+    ]
+   }
+  }
+ ],
+ "routes": [
+  {
+   "id": "rt_plain",
+   "name": "plain",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/plain/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_plain"
+     }
+    }
+   }
+  },
+  {
+   "id": "rt_sni",
+   "name": "sni",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/sni/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_sni"
+     }
+    }
+   }
+  },
+  {
+   "id": "rt_verify",
+   "name": "verify",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/verify/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_verify"
+     }
+    }
+   }
+  },
+  {
+   "id": "rt_badname",
+   "name": "badname",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/badname/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_badname"
+     }
+    }
+   }
+  },
+  {
+   "id": "rt_badca",
+   "name": "badca",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/badca/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_badca"
+     }
+    }
+   }
+  },
+  {
+   "id": "rt_conf",
+   "name": "conf",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/conf/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_conf"
+     }
+    }
+   }
+  }
+ ],
+ "upstreams": [
+  {
+   "id": "up_plain",
+   "name": "plain",
+   "spec": {
+    "targets": [
+     {
+      "address": "127.0.0.1:18486"
+     }
+    ],
+    "tls": {},
+    "host": "tlsecho"
+   }
+  },
+  {
+   "id": "up_sni",
+   "name": "sni",
+   "spec": {
+    "targets": [
+     {
+      "address": "127.0.0.1:18486"
+     }
+    ],
+    "tls": {
+     "serverName": "upstream.test",
+     "sni": true
+    },
+    "host": "tlsecho"
+   }
+  },
+  {
+   "id": "up_verify",
+   "name": "verify",
+   "spec": {
+    "targets": [
+     {
+      "address": "127.0.0.1:18486"
+     }
+    ],
+    "tls": {
+     "serverName": "upstream.test",
+     "sni": true,
+     "verify": true,
+     "ca": "-----BEGIN CERTIFICATE-----\nMIIBgDCCASagAwIBAgIUOA9aJu7wTyPyI6B4QgPOYiwuFiAwCgYIKoZIzj0EAwIw\nGDEWMBQGA1UEAwwNdXBzdHJlYW0udGVzdDAgFw0yNjEyMDMwMTQzMzRaGA8yMTI2\nMTEwOTAxNDMzNFowGDEWMBQGA1UEAwwNdXBzdHJlYW0udGVzdDBZMBMGByqGSM49\nAgEGCCqGSM49AwEHA0IABFSOiqnpCD8NFPFUMPGKuyPPPTQhgda7h7DlNNAy0wzu\nbAtjkxGHl7j36+IF1/u0ughNJ3YD5gvSo56sPGuMoAajTDBKMB0GA1UdDgQWBBRR\n9nxMbNrNPZznSAL59A6D8et0nTAPBgNVHRMBAf8EBTADAQH/MBgGA1UdEQQRMA+C\nDXVwc3RyZWFtLnRlc3QwCgYIKoZIzj0EAwIDSAAwRQIgCk5Ay5cH1ubSL6I1XIwJ\nV86XOz2XesT8cktFXSag7jcCIQCwEt9lUrJ3d+C5iqsbddPK4c+LzVQamMaXefDG\nOpn3mQ==\n-----END CERTIFICATE-----\n",
+     "minVersion": "1.2",
+     "maxVersion": "1.2"
+    },
+    "host": "tlsecho"
+   }
+  },
+  {
+   "id": "up_badname",
+   "name": "badname",
+   "spec": {
+    "targets": [
+     {
+      "address": "127.0.0.1:18486"
+     }
+    ],
+    "tls": {
+     "serverName": "other.test",
+     "verify": true,
+     "ca": "-----BEGIN CERTIFICATE-----\nMIIBgDCCASagAwIBAgIUOA9aJu7wTyPyI6B4QgPOYiwuFiAwCgYIKoZIzj0EAwIw\nGDEWMBQGA1UEAwwNdXBzdHJlYW0udGVzdDAgFw0yNjEyMDMwMTQzMzRaGA8yMTI2\nMTEwOTAxNDMzNFowGDEWMBQGA1UEAwwNdXBzdHJlYW0udGVzdDBZMBMGByqGSM49\nAgEGCCqGSM49AwEHA0IABFSOiqnpCD8NFPFUMPGKuyPPPTQhgda7h7DlNNAy0wzu\nbAtjkxGHl7j36+IF1/u0ughNJ3YD5gvSo56sPGuMoAajTDBKMB0GA1UdDgQWBBRR\n9nxMbNrNPZznSAL59A6D8et0nTAPBgNVHRMBAf8EBTADAQH/MBgGA1UdEQQRMA+C\nDXVwc3RyZWFtLnRlc3QwCgYIKoZIzj0EAwIDSAAwRQIgCk5Ay5cH1ubSL6I1XIwJ\nV86XOz2XesT8cktFXSag7jcCIQCwEt9lUrJ3d+C5iqsbddPK4c+LzVQamMaXefDG\nOpn3mQ==\n-----END CERTIFICATE-----\n"
+    },
+    "host": "tlsecho"
+   }
+  },
+  {
+   "id": "up_badca",
+   "name": "badca",
+   "spec": {
+    "targets": [
+     {
+      "address": "127.0.0.1:18486"
+     }
+    ],
+    "tls": {
+     "serverName": "upstream.test",
+     "verify": true,
+     "ca": "-----BEGIN CERTIFICATE-----\nMIIC9jCCAd6gAwIBAgIUVaSSdjyOxIcxcEd4Jb3XcbOH3TQwDQYJKoZIhvcNAQEL\nBQAwGjEYMBYGA1UEAwwPTmFtZWQgQ2xpZW50IENBMCAXDTI2MTIwMTE0MDQwOVoY\nDzIxMjYxMTA3MTQwNDA5WjAaMRgwFgYDVQQDDA9OYW1lZCBDbGllbnQgQ0EwggEi\nMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCc5vkUbn9jIEhEwCwfv1c7ezSG\nxovKGh8p+y7q044DP+x9LTVrCetqTykHB5VcGnXcOZOozA5uMueBoBRcLFJNKHQe\nMKudU/ikuzugU7U72kM96qeaGEOcufsBk10+DgOOegoB6IX+Cf9MPr+HrbipnfYl\nCdWxElNxOJ9edBhjMfjOWHdkspFw/qCf6J6pGCe9Fu0niH/5Hv3DjrGo/s+Xc3Wm\nf5Ox326bWVHMgYYRkarO9JRQdcjigqdkecK4eHa2Oa7Ov2nVrz1x9egnQY/UTcg/\nGmVif6RcJDqWccLOpFUDcdAGVoXY7KuDlRhIRYGQjwcnMOmflydNSWDvO3bZAgMB\nAAGjMjAwMB0GA1UdDgQWBBS2AkVHEIyn7xwc7cz4CPVecc5M7DAPBgNVHRMBAf8E\nBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBAQAuKnrLOt0z6Na7MuKyLFo9rV22UatT\n60x/HP22FqxTFY/teEqyKMT/Zqkx9CPcYE5N6yG48W489qcv58xYtekSwTyexAMg\n62ylbyUzDjXF6X92SdG9Fy4v/vxZ825cULWejbVscLciXdX6xZO2KOzVbxCqY7bs\nMhRtwS2Q9XO/ajGD9JMET5EpHKQ6c+zaZuj7oCtyMJxL1TsM92NN/Q27Z/H4cqDg\nAb8uR9ybV0NUIDJTB7q8xblN+iteUYGLoz6OcA1myEm5quJ2AcIz94OQ1CpdMcB0\nUxLp+e4N9Rpn+A/N3KD4uw0etTbTll9dTMlphHPfokrV3D9pJkxxZCUo\n-----END CERTIFICATE-----\n"
+    },
+    "host": "tlsecho"
+   }
+  },
+  {
+   "id": "up_conf",
+   "name": "conf",
+   "spec": {
+    "targets": [
+     {
+      "address": "127.0.0.1:18486"
+     }
+    ],
+    "tls": {
+     "serverName": "conf.test",
+     "sni": true,
+     "confCommands": [
+      {
+       "name": "MaxProtocol",
+       "value": "TLSv1.2"
+      }
+     ]
+    },
+    "host": "tlsecho"
+   }
+  }
+ ]
+}

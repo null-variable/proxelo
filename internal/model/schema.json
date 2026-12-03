@@ -466,6 +466,13 @@
             "type": "string"
           }
         },
+        "keyPasswords": {
+          "type": "array",
+          "description": "Passphrases tried in order when keyPem is encrypted (nginx ssl_password_file). Never returned by the API.",
+          "items": {
+            "type": "string"
+          }
+        },
         "keyPem": {
           "type": "string",
           "description": "PEM private key. Never returned by the API."
@@ -492,6 +499,7 @@
         "source",
         "chainPem",
         "keyPem",
+        "keyPasswords",
         "domains",
         "ocspResponse",
         "status"
@@ -689,6 +697,26 @@
         "http10",
         "disable",
         "disableMsie6"
+      ]
+    },
+    "ConfCommand": {
+      "type": "object",
+      "description": "ConfCommand is one OpenSSL SSL_CONF_cmd, such as {\"Options\", \"PrioritizeChaCha\"}.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "x-order": [
+        "name",
+        "value"
+      ],
+      "required": [
+        "name",
+        "value"
       ]
     },
     "ConnLimitPolicy": {
@@ -1912,6 +1940,13 @@
           "description": "Client certificate check (nginx ssl_verify_client). Nil: none.",
           "x-nullable": true
         },
+        "confCommands": {
+          "type": "array",
+          "description": "OpenSSL configuration commands applied in order after the other settings (nginx ssl_conf_command).",
+          "items": {
+            "$ref": "#/$defs/ConfCommand"
+          }
+        },
         "defaultCertificate": {
           "type": "string",
           "description": "Certificate ID for handshakes without SNI or whose name selects a site without certificates. Empty: those handshakes fail.",
@@ -1971,7 +2006,8 @@
         "dhParams",
         "clientAuth",
         "sessionTimeout",
-        "sessionTicketKeys"
+        "sessionTicketKeys",
+        "confCommands"
       ]
     },
     "LookupSpec": {
@@ -3892,6 +3928,10 @@
           "description": "Active health checks (probes from every node). Nil: none.",
           "x-nullable": true
         },
+        "host": {
+          "type": "string",
+          "description": "Name sent as the Host header and replaced by proxy_redirect default, as nginx does with an upstream block's name. Empty: the upstream's name."
+        },
         "keepalive": {
           "$ref": "#/$defs/Keepalive"
         },
@@ -3932,6 +3972,7 @@
         "sticky",
         "queue",
         "keepalive",
+        "host",
         "tls",
         "discovery",
         "resolver"
@@ -3966,6 +4007,13 @@
       "type": "object",
       "description": "UpstreamTLS configures connections to an upstream's targets.",
       "properties": {
+        "alpn": {
+          "type": "array",
+          "description": "Protocols offered by ALPN, in order (nginx stream proxy_ssl_alpn). Empty: none; gRPC always offers h2 alone.",
+          "items": {
+            "type": "string"
+          }
+        },
         "ca": {
           "type": "string",
           "description": "PEM CA certificates to trust (nginx proxy_ssl_trusted_certificate). Empty: the system store."
@@ -3982,6 +4030,13 @@
         "ciphersuites": {
           "type": "string",
           "description": "TLS 1.3 suites. Empty: OpenSSL's."
+        },
+        "confCommands": {
+          "type": "array",
+          "description": "OpenSSL configuration commands applied in order after the other settings (nginx proxy_ssl_conf_command).",
+          "items": {
+            "$ref": "#/$defs/ConfCommand"
+          }
         },
         "crl": {
           "type": "string",
@@ -4028,7 +4083,9 @@
         "ciphers",
         "ciphersuites",
         "crl",
-        "noSessionReuse"
+        "noSessionReuse",
+        "alpn",
+        "confCommands"
       ]
     },
     "UseridFilter": {

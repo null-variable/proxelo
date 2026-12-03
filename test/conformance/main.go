@@ -64,6 +64,8 @@ const (
 	upstreamPorts = 4
 	// The FastCGI echo, for fastcgi_pass cases.
 	fastcgiPort = 18485
+	// The echo over TLS, for upstream TLS cases.
+	tlsEchoPort = 18486
 )
 
 type config struct {
@@ -150,6 +152,9 @@ func run(ctx context.Context, c config) (bool, error) {
 		return false, err
 	}
 	defer up.Close()
+	if err := up.listenTLS(fmt.Sprintf("127.0.0.1:%d", tlsEchoPort)); err != nil {
+		return false, err
+	}
 	fcgiLn, err := startFastCGI(fmt.Sprintf("127.0.0.1:%d", fastcgiPort))
 	if err != nil {
 		return false, err

@@ -2,6 +2,7 @@ package nginx
 
 import (
 	"encoding/base64"
+	"slices"
 	"strings"
 
 	"github.com/null-variable/proxelo/internal/model"
@@ -85,6 +86,17 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 	var ocsp string
 	cert, key := "", ""
 	var limits []limitConn
+	var passwords []string
+	// proxy_ssl*: TLS to the upstream, applied after every directive is
+	// read, as nginx merges the whole server block first.
+	ssl := upstreamTLS{}
+	sslScope := scope{set: map[string]bool{}}
+	var pass *Directive
+	for _, e := range d.Block {
+		if strings.HasPrefix(e.Name, "proxy_ssl") {
+			c.upstreamSSL(e, &sslScope, "proxy_", strings.TrimPrefix(e.Name, "proxy_"), &ssl)
+		}
+	}
 	for _, e := range d.Block {
 		a := e.Args
 		switch e.Name {
@@ -107,9 +119,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 				c.note(e, Unsupported, "a target with variables needs a fixed upstream")
 				continue
 			}
-			if up, ok := c.passUpstream(e, ""); ok {
-				sp.Routes = append(sp.Routes, model.StreamRoute{Upstream: up})
-			}
+			pass = e
 		case "ssl_preread":
 			sp.SSLPreread = firstArg(a) == "on"
 			c.note(e, Converted, "")
@@ -188,8 +198,10 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			}
 		case "error_log", "open_log_file_cache":
 			c.note(e, Replaced, "the proxy logs errors to stderr and keeps access log files open")
-		case "proxy_ssl":
-			c.note(e, ConvertedWithNote, "set tls on the upstream")
+		case "ssl_password_file":
+			passwords = c.passwordFile(e)
+		case "ssl_certificate_cache":
+			c.note(e, Replaced, "certificates are read once per snapshot")
 		case "resolver", "resolver_timeout":
 			c.note(e, Replaced, "stream upstreams use the stream block's resolver or their own")
 		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout",
@@ -197,7 +209,14 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			"server_names_hash_max_size", "server_names_hash_bucket_size", "map_hash_max_size", "map_hash_bucket_size":
 			c.note(e, Replaced, "fixed in the proxy")
 		default:
-			c.note(e, Unsupported, "")
+			if !strings.HasPrefix(e.Name, "proxy_ssl") {
+				c.note(e, Unsupported, "")
+			}
+		}
+	}
+	if pass != nil {
+		if up, ok := c.passUpstream(pass, &ssl, ""); ok {
+			sp.Routes = append(sp.Routes, model.StreamRoute{Upstream: up})
 		}
 	}
 	label := "stream"
@@ -224,6 +243,9 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			t := tls
 			if id, note := c.certificate(cert, key); id != "" {
 				t.DefaultCertificate = id
+				if len(passwords) > 0 {
+					c.certByID(id).Spec.KeyPasswords = slices.Clone(passwords)
+				}
 				if ocsp != "" {
 					c.certByID(id).Spec.OCSPResponse = base64.StdEncoding.EncodeToString([]byte(ocsp))
 				}

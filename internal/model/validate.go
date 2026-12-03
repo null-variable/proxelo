@@ -143,6 +143,7 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 				es.add(fmt.Sprintf("spec.tls.sessionTicketKeys[%d]", i), "must be base64 of 48 or 80 bytes")
 			}
 		}
+		checkConfCommands(es, "spec.tls.confCommands", t.ConfCommands)
 	}
 	if s.HTTP2 && s.TLS == nil {
 		es.add("spec.http2", "requires tls")
@@ -221,6 +222,20 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	checkDuration(es, "spec.connectTimeout", s.ConnectTimeout)
 	checkDuration(es, "spec.nextUpstreamTimeout", s.NextUpstreamTimeout)
 	checkDuration(es, "spec.timeout", s.Timeout)
+}
+
+// checkConfCommands checks the form of OpenSSL configuration commands;
+// OpenSSL judges the names and values when the proxy builds the context.
+func checkConfCommands(es *FieldErrors, path string, list []ConfCommand) {
+	for i, c := range list {
+		p := fmt.Sprintf("%s[%d]", path, i)
+		if c.Name == "" {
+			es.add(p+".name", "is required")
+		}
+		if strings.ContainsRune(c.Name, 0) || strings.ContainsRune(c.Value, 0) {
+			es.add(p, "must not contain NUL")
+		}
+	}
 }
 
 func checkTLSVersions(es *FieldErrors, path, lo, hi string) {
@@ -311,7 +326,7 @@ func (s *CertificateSpec) validate(es *FieldErrors) {
 			es.add("spec.domains", "only for source %q", CertACME)
 		}
 		if s.ChainPEM != "" && s.KeyPEM != "" {
-			if _, err := ParseCertificate(s.ChainPEM, s.KeyPEM); err != nil {
+			if _, err := ParseCertificate(s.ChainPEM, s.KeyPEM, s.KeyPasswords); err != nil {
 				es.add("spec.chainPem", "%v", err)
 			}
 		}
@@ -1946,6 +1961,9 @@ func (d *Discovery) validate(es *FieldErrors) {
 }
 
 func (s *UpstreamSpec) validate(es *FieldErrors) {
+	if s.Host != "" && strings.ContainsAny(s.Host, " /\t\r\n") {
+		es.add("spec.host", "must be a host, with an optional port")
+	}
 	if len(s.Targets) == 0 && s.Discovery == nil {
 		es.add("spec.targets", "at least one target is required without discovery")
 	}
@@ -1966,6 +1984,12 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 		if t.ServerName != "" && strings.ContainsAny(t.ServerName, " /:") {
 			es.add("spec.tls.serverName", "must be a host name")
 		}
+		for i, p := range t.ALPN {
+			if p == "" || len(p) > 255 {
+				es.add(fmt.Sprintf("spec.tls.alpn[%d]", i), "must have 1 to 255 bytes")
+			}
+		}
+		checkConfCommands(es, "spec.tls.confCommands", t.ConfCommands)
 	}
 	if r := s.Resolver; r != nil {
 		if len(r.Servers) == 0 {

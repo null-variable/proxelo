@@ -71,6 +71,14 @@ type converter struct {
 	formats map[string]logFormat
 	// charset_map blocks.
 	charsetMaps []*model.CharsetMap
+	// Upstream ID to the copies passes with TLS made of it, the first
+	// being the upstream itself.
+	upTLS map[string][]tlsVariant
+}
+
+type tlsVariant struct {
+	id  string
+	tls model.UpstreamTLS
 }
 
 type logFormat struct {
@@ -87,6 +95,7 @@ func Convert(tree []*Directive, files Files) (model.Config, Report) {
 		upstreams:  map[string]string{},
 		listeners:  map[string]*model.Listener{},
 		certs:      map[[2]string]string{},
+		upTLS:      map[string][]tlsVariant{},
 		names:      map[string]map[string]bool{},
 		reqZones:   map[string]*model.RateLimitPolicy{},
 		connZones:  map[string]*model.ConnLimitPolicy{},
@@ -254,6 +263,8 @@ type scope struct {
 	// The settings of each upstream module (proxy_*, fastcgi_*, ...),
 	// which nginx keeps apart.
 	up [numModules]upstreamSettings
+	// ssl_password_file lines, for the server's certificate.
+	sslPasswords []string
 	// The cache policy routes here inherit from enclosing locations.
 	cacheIn string
 	// proxy_redirect, nil when unset; proxy_cookie_*.
@@ -330,6 +341,20 @@ type upstreamSettings struct {
 	storeDir    *Directive
 	storePath   string
 	storeAccess string
+	// *_ssl_*: TLS to the upstream (proxy, grpc and uwsgi).
+	ssl upstreamTLS
+}
+
+// upstreamTLS is the *_ssl_* settings of a level, applied to an upstream
+// passed to with TLS (https://, grpcs://, suwsgi:// or stream proxy_ssl).
+type upstreamTLS struct {
+	tls model.UpstreamTLS
+	// stream proxy_ssl.
+	on bool
+	// *_ssl_certificate and *_ssl_certificate_key paths.
+	cert, key string
+	// *_ssl_password_file lines.
+	passwords []string
 }
 
 type header struct {
@@ -450,6 +475,12 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		}
 	}
 	switch d.Name {
+	case "ssl_password_file":
+		s.sslPasswords = c.passwordFile(d)
+		return true
+	case "ssl_certificate_cache":
+		c.note(d, Replaced, "certificates are read once per snapshot")
+		return true
 	case "root":
 		s.root, s.alias = arg(0), ""
 	case "alias":
@@ -1982,6 +2013,14 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 			return true, true
 		}
 		c.note(d, Replaced, "the default")
+		return true, true
+	case "ssl_server_name", "ssl_name", "ssl_verify", "ssl_verify_depth", "ssl_trusted_certificate", "ssl_crl",
+		"ssl_protocols", "ssl_ciphers", "ssl_session_reuse", "ssl_certificate", "ssl_certificate_key",
+		"ssl_password_file", "ssl_conf_command", "ssl_certificate_cache":
+		if m != modProxy && m != modGrpc && m != modUwsgi {
+			return false, true
+		}
+		c.upstreamSSL(d, s, family, rest, &u.ssl)
 		return true, true
 	case "cache_lock_age", "cache_max_range_offset":
 		if m != modProxy && !gateway {

@@ -120,6 +120,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		ocsp, _ := base64.StdEncoding.DecodeString(ct.Spec.OCSPResponse)
 		snap.Certificates = append(snap.Certificates, &snapshotv1.Certificate{
 			Id: ct.ID, ChainPem: ct.Spec.ChainPEM, KeyPem: ct.Spec.KeyPEM, OcspResponse: ocsp,
+			KeyPasswords: ct.Spec.KeyPasswords,
 		})
 	}
 	cert := func(path, id string) (uint32, bool) {
@@ -229,7 +230,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			KeepaliveTimeoutMs: millis(sp.Keepalive.Timeout),
 			KeepaliveRequests:  sp.Keepalive.MaxRequests,
 			// nginx proxy_pass http://<upstream name> sends the name as Host.
-			Host: u.Name,
+			Host: upstreamHost(u),
 			// nginx defaults: max_fails=1 fail_timeout=10s.
 			MaxFails:      1,
 			FailTimeoutMs: 10_000,
@@ -260,6 +261,8 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 				Ciphersuites:   t.Ciphersuites,
 				Crl:            t.CRL,
 				NoSessionReuse: t.NoSessionReuse,
+				Alpn:           t.ALPN,
+				ConfCommands:   confCommands(t.ConfCommands),
 			}
 			if id := t.Certificate; id != "" {
 				if i, ok := cert(fmt.Sprintf("upstreams[%s].spec.tls.certificate", u.ID), id); ok {
@@ -283,7 +286,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 				hc.Kind = snapshotv1.HealthCheck_KIND_TCP
 			}
 			if hc.Host == "" {
-				hc.Host = u.Name
+				hc.Host = upstreamHost(u)
 			}
 			for _, st := range h.Statuses {
 				from, to, _ := model.ParseStatusRange(st)
@@ -369,6 +372,14 @@ var tlsVersions = map[string]snapshotv1.ListenerTls_Version{
 	"1.3": snapshotv1.ListenerTls_VERSION_TLS1_3,
 }
 
+func confCommands(list []model.ConfCommand) []*snapshotv1.ConfCommand {
+	var out []*snapshotv1.ConfCommand
+	for _, c := range list {
+		out = append(out, &snapshotv1.ConfCommand{Name: c.Name, Value: c.Value})
+	}
+	return out
+}
+
 func listenerTLS(t *model.ListenerTLS) *snapshotv1.ListenerTls {
 	out := &snapshotv1.ListenerTls{
 		MinVersion:          tlsVersions[t.MinVersion],
@@ -381,6 +392,7 @@ func listenerTLS(t *model.ListenerTLS) *snapshotv1.ListenerTls {
 		SessionCacheSize:    t.SessionCacheSize,
 		DhParams:            t.DHParams,
 		SessionTimeoutS:     seconds(t.SessionTimeout),
+		ConfCommands:        confCommands(t.ConfCommands),
 	}
 	for _, k := range t.SessionTicketKeys {
 		// Validation checked the encoding and size.
@@ -1082,7 +1094,7 @@ func redirects(r *model.Redirects, u *model.Upstream) []*snapshotv1.HeaderRewrit
 		if u.Spec.TLS != nil {
 			scheme = "https://"
 		}
-		out = append(out, &snapshotv1.HeaderRewrite{Pattern: scheme + u.Name + "/", Replacement: "/"})
+		out = append(out, &snapshotv1.HeaderRewrite{Pattern: scheme + upstreamHost(u) + "/", Replacement: "/"})
 	}
 	if r != nil {
 		out = append(out, headerRewrites(r.Rules, snapshotv1.HeaderRewrite_KIND_UNSPECIFIED)...)
@@ -1139,4 +1151,12 @@ func valueMatches(ms []model.ValueMatch) []*snapshotv1.ValueMatch {
 		out = append(out, &snapshotv1.ValueMatch{Name: m.Name, Op: matchOps[m.Op], Value: m.Value})
 	}
 	return out
+}
+
+// upstreamHost is the name requests to u carry as Host.
+func upstreamHost(u *model.Upstream) string {
+	if u.Spec.Host != "" {
+		return u.Spec.Host
+	}
+	return u.Name
 }

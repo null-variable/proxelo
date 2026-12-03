@@ -1,0 +1,10 @@
+directives: [proxy_ssl_server_name, proxy_ssl_name, proxy_ssl_verify, proxy_ssl_trusted_certificate, proxy_ssl_protocols, proxy_ssl_conf_command]
+# TLS to the upstream: the TLS echo answers with the SNI, version and ALPN
+# it agreed on. A failed verification is a 502.
+requests:
+  - {target: /plain/a, headers: {Host: example.com}}
+  - {target: /sni/a, headers: {Host: example.com}}
+  - {target: /verify/a, headers: {Host: example.com}}
+  - {target: /badname/a, headers: {Host: example.com}}
+  - {target: /badca/a, headers: {Host: example.com}}
+  - {target: /conf/a, headers: {Host: example.com}}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
@@ -108,11 +109,61 @@ func startEcho(addrs ...string) (*echo, error) {
 			e.Close()
 			return nil, err
 		}
-		e.lns = append(e.lns, ln)
-		e.done.Add(1)
-		go e.serve(ln)
+		e.add(ln)
 	}
 	return e, nil
+}
+
+func (e *echo) add(ln net.Listener) {
+	e.lns = append(e.lns, ln)
+	e.done.Add(1)
+	go e.serve(ln)
+}
+
+// listenTLS adds a TLS listener at addr with a self-signed certificate for
+// "upstream.test" (tlsEchoCA trusts it). Its answers end with what the
+// handshake agreed on: SNI, version and ALPN.
+func (e *echo) listenTLS(addr string) error {
+	cert, err := tls.X509KeyPair([]byte(tlsEchoCert), []byte(tlsEchoKey))
+	if err != nil {
+		return err
+	}
+	ln, err := tls.Listen("tcp", addr, &tls.Config{
+		Certificates: []tls.Certificate{cert},
+		MinVersion:   tls.VersionTLS12,
+		// Whatever the client offers first, so cases see their ALPN list.
+		GetConfigForClient: func(h *tls.ClientHelloInfo) (*tls.Config, error) {
+			c := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}
+			if len(h.SupportedProtos) > 0 {
+				c.NextProtos = h.SupportedProtos[:1]
+			}
+			return c, nil
+		},
+	})
+	if err != nil {
+		return err
+	}
+	e.add(ln)
+	return nil
+}
+
+// handshake describes a TLS connection's agreed parameters, empty for a
+// plain one.
+func handshake(c net.Conn) string {
+	tc, ok := c.(*tls.Conn)
+	if !ok {
+		return ""
+	}
+	st := tc.ConnectionState()
+	sni := st.ServerName
+	if sni == "" {
+		sni = "-"
+	}
+	alpn := st.NegotiatedProtocol
+	if alpn == "" {
+		alpn = "-"
+	}
+	return fmt.Sprintf("tls sni=%s version=%s alpn=%s\n", sni, tls.VersionName(st.Version), alpn)
 }
 
 func (e *echo) Close() {
@@ -212,7 +263,7 @@ func (e *echo) conn(c net.Conn) {
 		e.mu.Unlock()
 
 		_, port, _ := net.SplitHostPort(c.LocalAddr().String())
-		resp := "upstream " + port + " saw " + rec.Method + " " + rec.URI + "\n"
+		resp := "upstream " + port + " saw " + rec.Method + " " + rec.URI + "\n" + handshake(c)
 		conn := "keep-alive"
 		if closeConn {
 			conn = "close"
@@ -318,3 +369,25 @@ func startFastCGI(addr string) (net.Listener, error) {
 	}))
 	return ln, nil
 }
+
+// The TLS echo's self-signed certificate for upstream.test, which upstream
+// TLS cases trust as their CA (www/upstream-ca.pem).
+const tlsEchoCert = `-----BEGIN CERTIFICATE-----
+MIIBgDCCASagAwIBAgIUOA9aJu7wTyPyI6B4QgPOYiwuFiAwCgYIKoZIzj0EAwIw
+GDEWMBQGA1UEAwwNdXBzdHJlYW0udGVzdDAgFw0yNjEyMDMwMTQzMzRaGA8yMTI2
+MTEwOTAxNDMzNFowGDEWMBQGA1UEAwwNdXBzdHJlYW0udGVzdDBZMBMGByqGSM49
+AgEGCCqGSM49AwEHA0IABFSOiqnpCD8NFPFUMPGKuyPPPTQhgda7h7DlNNAy0wzu
+bAtjkxGHl7j36+IF1/u0ughNJ3YD5gvSo56sPGuMoAajTDBKMB0GA1UdDgQWBBRR
+9nxMbNrNPZznSAL59A6D8et0nTAPBgNVHRMBAf8EBTADAQH/MBgGA1UdEQQRMA+C
+DXVwc3RyZWFtLnRlc3QwCgYIKoZIzj0EAwIDSAAwRQIgCk5Ay5cH1ubSL6I1XIwJ
+V86XOz2XesT8cktFXSag7jcCIQCwEt9lUrJ3d+C5iqsbddPK4c+LzVQamMaXefDG
+Opn3mQ==
+-----END CERTIFICATE-----
+`
+
+const tlsEchoKey = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgyg7ng4PQUNoNlItp
+ed6kxzGsNvnbbjlT7a+BapSON16hRANCAARUjoqp6Qg/DRTxVDDxirsjzz00IYHW
+u4ew5TTQMtMM7mwLY5MRh5e49+viBdf7tLoITSd2A+YL0qOerDxrjKAG
+-----END PRIVATE KEY-----
+`
