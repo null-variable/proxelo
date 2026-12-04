@@ -60,7 +60,7 @@ func (c *converter) stream(st *Directive) {
 		}
 	}
 	for _, d := range servers {
-		c.streamServer(d, log, rules, sniMaps)
+		c.streamServer(d, log, rules, sniMaps, blockResolver(st))
 	}
 	for _, m := range sniMaps {
 		c.note(m, Replaced, "routes of the streams that use it")
@@ -79,7 +79,7 @@ func (c *converter) streamLog(d *Directive) *model.AccessLogPolicy {
 	return l
 }
 
-func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules []model.IPRule, sniMaps map[string]*Directive) {
+func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules []model.IPRule, sniMaps map[string]*Directive, res *model.Resolver) {
 	var listens []listen
 	sp := model.StreamSpec{}
 	var tls model.ListenerTLS
@@ -114,10 +114,6 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			if m, ok := sniMaps[target]; ok {
 				c.sniRoutes(m, &sp)
 				c.note(e, Converted, "")
-				continue
-			}
-			if strings.Contains(target, "$") {
-				c.note(e, Unsupported, "a target with variables needs a fixed upstream")
 				continue
 			}
 			pass = e
@@ -253,7 +249,8 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		case "ssl_certificate_cache":
 			c.note(e, Replaced, "certificates are read once per snapshot")
 		case "resolver", "resolver_timeout":
-			c.note(e, Replaced, "stream upstreams use the stream block's resolver or their own")
+			res = levelResolver(res, e)
+			c.note(e, Replaced, "only for proxy_pass with variables; upstream resolve targets use the stream block's resolver or their own")
 		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout",
 			"proxy_downstream_buffer", "proxy_upstream_buffer", "variables_hash_max_size", "variables_hash_bucket_size",
 			"server_names_hash_max_size", "server_names_hash_bucket_size", "map_hash_max_size", "map_hash_bucket_size":
@@ -273,7 +270,28 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		}
 		pass, sp.Routes = nil, nil
 	}
-	if pass != nil {
+	switch {
+	case pass != nil && strings.Contains(firstArg(pass.Args), "$"):
+		target := firstArg(pass.Args)
+		note := ""
+		if res == nil {
+			note = "without a resolver only upstream names and IP addresses work, as in nginx"
+		}
+		if strings.HasPrefix(target, "unix:") {
+			c.note(pass, Unsupported, "unix sockets are not supported")
+			break
+		}
+		up, tlsNote := c.dynamicUpstream(res, ssl.on, &ssl)
+		if tlsNote != "" {
+			note = strings.TrimPrefix(note+"; "+tlsNote, "; ")
+		}
+		if note == "" {
+			c.note(pass, Converted, "")
+		} else {
+			c.note(pass, ConvertedWithNote, note)
+		}
+		sp.Routes = append(sp.Routes, model.StreamRoute{Upstream: up, Target: target})
+	case pass != nil:
 		if up, ok := c.passUpstream(pass, &ssl, ""); ok {
 			sp.Routes = append(sp.Routes, model.StreamRoute{Upstream: up})
 		}

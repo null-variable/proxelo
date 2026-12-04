@@ -340,6 +340,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			})
 		}
 		out.Discovered = sp.Discovery != nil
+		out.Dynamic = sp.Dynamic
 		if r := sp.Resolver; r != nil {
 			out.Resolver = &snapshotv1.Resolver{
 				Servers:   r.Servers,
@@ -1037,8 +1038,10 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 		return nil
 	}
 	leastTimeIn(st.c, path, st.upstreams.items[ui], false)
+	dynamicIn(st.c, path, st.upstreams.items[ui], p.Target)
 	pa := &snapshotv1.ProxyAction{
 		Upstream:         ui,
+		Target:           p.Target,
 		ConnectTimeoutMs: millis(p.Timeouts.Connect),
 		SendTimeoutMs:    millis(p.Timeouts.Send),
 		ReadTimeoutMs:    millis(p.Timeouts.Read),
@@ -1100,7 +1103,8 @@ func redirects(r *model.Redirects, u *model.Upstream) []*snapshotv1.HeaderRewrit
 		return nil
 	}
 	var out []*snapshotv1.HeaderRewrite
-	if r == nil || r.Default {
+	// nginx has no default rule for proxy_pass with variables.
+	if (r == nil || r.Default) && !u.Spec.Dynamic {
 		scheme := "http://"
 		if u.Spec.TLS != nil {
 			scheme = "https://"
@@ -1162,6 +1166,17 @@ func valueMatches(ms []model.ValueMatch) []*snapshotv1.ValueMatch {
 		out = append(out, &snapshotv1.ValueMatch{Name: m.Name, Op: matchOps[m.Op], Value: m.Value})
 	}
 	return out
+}
+
+// dynamicIn checks that a route has a target exactly when its upstream u is
+// dynamic.
+func dynamicIn(c *compiler, path string, u *model.Upstream, target string) {
+	switch {
+	case target != "" && !u.Spec.Dynamic:
+		c.add(path, "upstream %q is not dynamic, which a target needs", u.ID)
+	case target == "" && u.Spec.Dynamic:
+		c.add(path, "upstream %q is dynamic and needs a target", u.ID)
+	}
 }
 
 // upstreamHost is the name requests to u carry as Host.

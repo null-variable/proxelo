@@ -1,0 +1,25 @@
+directives:
+  - ngx_http_proxy_module/proxy_pass
+  - ngx_http_core_module/resolver
+  - ngx_http_core_module/resolver_timeout
+  - ngx_stream_proxy_module/proxy_pass
+  - ngx_stream_core_module/resolver
+  - ngx_stream_core_module/resolver_timeout
+requests:
+  # The name is looked up per request; the client's URI goes on, and the
+  # Host is the target with its port.
+  - {target: "/name/a?h=app.test:18481", headers: {Host: example.com}}
+  - {target: "/name/b?h=other.test:18483", headers: {Host: example.com}}
+  # The URI of the target replaces the client's.
+  - {target: "/uri/c?h=app.test:18481", headers: {Host: example.com}}
+  # An IP address needs no lookup.
+  - {target: "/name/d?h=127.0.0.1:18483", headers: {Host: example.com}}
+  # An upstream's name picks it without a lookup; Host is the name.
+  - {target: "/upstream/e?u=backend", headers: {Host: example.com}}
+  # Unknown names and an unreachable resolver are 502; a bad port is 500
+  # in proxelo too.
+  - {target: "/name/f?h=missing.example:18481", headers: {Host: example.com}}
+  - {target: "/noresolver/g?h=app.test:18481", headers: {Host: example.com}}
+  # The stream target is resolved per session; half close keeps the
+  # answer coming after the client's request is sent.
+  - {stream: 18490, body: "GET /s HTTP/1.0\r\nHost: upstream\r\n\r\n"}

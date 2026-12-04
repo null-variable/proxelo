@@ -686,15 +686,14 @@ directives:
   - name: resolver
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: partial
-    field: Upstream.spec.resolver (from http)
-    note: only for upstream resolve targets; no proxy_pass with variables
+    status: implemented
+    field: Upstream.spec.resolver (from http, server or location)
+    note: a level with proxy_pass variables gives its dynamic upstream the resolver
   - name: resolver_timeout
     module: ngx_http_core_module
     contexts: [http, server, location]
-    status: partial
-    field: Upstream.spec.resolver.timeout (from http)
-    note: only for upstream resolve targets; no proxy_pass with variables
+    status: implemented
+    field: Upstream.spec.resolver.timeout (from http, server or location)
   - name: gzip_vary
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -1530,8 +1529,8 @@ directives:
     module: ngx_http_proxy_module
     contexts: [location, location if, limit_except]
     status: partial
-    field: Route.spec.action.proxy.upstream
-    note: to a named upstream without a URI part
+    field: Route.spec.action.proxy.upstream, target
+    note: to a named upstream without a URI part; with variables the target is resolved per request through a dynamic upstream
   - name: proxy_redirect
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -3382,15 +3381,13 @@ directives:
   - name: resolver
     module: ngx_stream_core_module
     contexts: [stream, stream server]
-    status: partial
-    field: Upstream.spec.resolver (from stream)
-    note: only for upstream resolve targets; no stream proxy_pass with variables
+    status: implemented
+    field: Upstream.spec.resolver (from stream or stream server)
   - name: resolver_timeout
     module: ngx_stream_core_module
     contexts: [stream, stream server]
-    status: partial
-    field: Upstream.spec.resolver.timeout (from stream)
-    note: only for upstream resolve targets; no stream proxy_pass with variables
+    status: implemented
+    field: Upstream.spec.resolver.timeout (from stream or stream server)
   - name: proxy_protocol_timeout
     module: ngx_stream_core_module
     contexts: [stream, stream server]
@@ -3492,7 +3489,7 @@ directives:
     module: ngx_stream_proxy_module
     contexts: [stream server]
     status: implemented
-    field: Stream.spec.routes[].upstream
+    field: Stream.spec.routes[].upstream, target
   - name: proxy_bind
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]

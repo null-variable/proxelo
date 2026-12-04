@@ -971,7 +971,14 @@ type ReturnAction struct {
 
 type ProxyAction struct {
 	// Upstream ID.
-	Upstream string        `json:"upstream"`
+	Upstream string `json:"upstream"`
+	// A target chosen per request (nginx proxy_pass with variables): a
+	// template of host[:port], optionally followed by the URI to request
+	// instead of the client's. The expanded host picks the upstream whose
+	// host it is; otherwise it is resolved with the resolver of Upstream,
+	// which must be dynamic, and requested on port 80, or 443 with its TLS.
+	// Only for proxy actions. Empty: Upstream's targets.
+	Target   string        `json:"target,omitempty"`
 	Timeouts ProxyTimeouts `json:"timeouts,omitzero"`
 	Retry    *Retry        `json:"retry,omitempty"`
 	// Upstream responses of 300 or more that the route has an error page
@@ -1162,6 +1169,12 @@ type UpstreamSpec struct {
 	// DNS servers for resolve targets (nginx resolver and
 	// resolver_timeout). Nil: the system resolver.
 	Resolver *Resolver `json:"resolver,omitempty"`
+	// No targets: routes name theirs per request (ProxyAction.Target),
+	// looked up with Resolver, and get this upstream's TLS, keepalive and
+	// timeouts. Without a Resolver only IP addresses and upstream hosts
+	// work, as nginx "no resolver defined". Not with targets, discovery or
+	// sticky.
+	Dynamic bool `json:"dynamic,omitempty"`
 }
 
 // Resolver is nginx resolver: the name servers that look up resolve
@@ -2146,6 +2159,10 @@ type StreamRoute struct {
 	ServerNames []HostMatch `json:"serverNames,omitempty"`
 	// Upstream ID.
 	Upstream string `json:"upstream"`
+	// A target chosen per session (nginx stream proxy_pass with variables):
+	// a template of host:port, matched against upstream hosts and resolved
+	// like ProxyAction.Target. Empty: Upstream's targets.
+	Target string `json:"target,omitempty"`
 }
 
 // Lookup defines a variable computed from others: nginx map, geo or

@@ -80,6 +80,7 @@ function summary(kind: Kind, r: Resource, refs: Refs | undefined): ReactNode {
         <span className="mono">
           {(s.targets ?? []).map((t: { address: string }) => t.address).join(", ")}
           {s.discovery ? `${s.targets?.length ? " + " : ""}${s.discovery.provider}` : ""}
+          {s.dynamic ? "per request" : ""}
         </span>
       );
     case "certificates":

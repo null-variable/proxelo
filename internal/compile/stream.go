@@ -66,7 +66,8 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 				continue
 			}
 			leastTimeIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], true)
-			sr := &snapshotv1.StreamRoute{Upstream: ui}
+			dynamicIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], r.Target)
+			sr := &snapshotv1.StreamRoute{Upstream: ui, Target: r.Target}
 			for _, h := range r.ServerNames {
 				if kind, ok := hostKinds[h.Type]; ok {
 					sr.ServerNames = append(sr.ServerNames, &snapshotv1.HostMatch{Kind: kind, Value: h.Value})

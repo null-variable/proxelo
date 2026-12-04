@@ -1,0 +1,188 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_name",
+          "rt_uri",
+          "rt_upstream",
+          "rt_noresolver"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_name",
+      "name": "name",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/name/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_dynamic",
+            "target": "$arg_h"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_uri",
+      "name": "uri",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/uri/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_dynamic",
+            "target": "$arg_h/fixed$is_args$args"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_upstream",
+      "name": "upstream",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/upstream/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_dynamic",
+            "target": "$arg_u"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_noresolver",
+      "name": "noresolver",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/noresolver/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_dead",
+            "target": "$arg_h"
+          }
+        }
+      }
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "up_backend",
+      "name": "backend",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18482"
+          }
+        ]
+      }
+    },
+    {
+      "id": "up_dynamic",
+      "name": "dynamic",
+      "spec": {
+        "dynamic": true,
+        "resolver": {
+          "servers": [
+            "127.0.0.1:18496"
+          ],
+          "ipv6": false,
+          "timeout": "5s"
+        }
+      }
+    },
+    {
+      "id": "up_dead",
+      "name": "dead",
+      "spec": {
+        "dynamic": true,
+        "resolver": {
+          "servers": [
+            "127.0.0.1:18497"
+          ],
+          "timeout": "1s"
+        }
+      }
+    },
+    {
+      "id": "up_stream",
+      "name": "stream",
+      "spec": {
+        "dynamic": true,
+        "resolver": {
+          "servers": [
+            "127.0.0.1:18496"
+          ],
+          "ipv6": false
+        }
+      }
+    }
+  ],
+  "streams": [
+    {
+      "id": "st_var",
+      "name": "var",
+      "spec": {
+        "address": "127.0.0.1:18490",
+        "sets": [
+          {
+            "variable": "target",
+            "value": "app.test:18483"
+          }
+        ],
+        "routes": [
+          {
+            "upstream": "up_stream",
+            "target": "$target"
+          }
+        ],
+        "halfClose": true
+      }
+    }
+  ]
+}

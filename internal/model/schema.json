@@ -1184,6 +1184,10 @@
           "description": "Upstream 200 responses that arrive complete are saved to a file (nginx proxy_store, fastcgi_store and the like); the response is read to its end also after the client left. A cache policy of the route takes its place. Proxy and gateway actions.",
           "x-nullable": true
         },
+        "target": {
+          "type": "string",
+          "description": "A target chosen per request (nginx proxy_pass with variables): a template of host[:port], optionally followed by the URI to request instead of the client's. The expanded host picks the upstream whose host it is; otherwise it is resolved with the resolver of Upstream, which must be dynamic, and requested on port 80, or 443 with its TLS. Only for proxy actions. Empty: Upstream's targets."
+        },
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
@@ -1200,6 +1204,7 @@
       "x-order": [
         "protocol",
         "upstream",
+        "target",
         "timeouts",
         "retry",
         "interceptErrors",
@@ -2327,6 +2332,10 @@
           "description": "Upstream 200 responses that arrive complete are saved to a file (nginx proxy_store, fastcgi_store and the like); the response is read to its end also after the client left. A cache policy of the route takes its place. Proxy and gateway actions.",
           "x-nullable": true
         },
+        "target": {
+          "type": "string",
+          "description": "A target chosen per request (nginx proxy_pass with variables): a template of host[:port], optionally followed by the URI to request instead of the client's. The expanded host picks the upstream whose host it is; otherwise it is resolved with the resolver of Upstream, which must be dynamic, and requested on port 80, or 443 with its TLS. Only for proxy actions. Empty: Upstream's targets."
+        },
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
@@ -2338,6 +2347,7 @@
       },
       "x-order": [
         "upstream",
+        "target",
         "timeouts",
         "retry",
         "interceptErrors",
@@ -2696,6 +2706,10 @@
           "description": "Upstream 200 responses that arrive complete are saved to a file (nginx proxy_store, fastcgi_store and the like); the response is read to its end also after the client left. A cache policy of the route takes its place. Proxy and gateway actions.",
           "x-nullable": true
         },
+        "target": {
+          "type": "string",
+          "description": "A target chosen per request (nginx proxy_pass with variables): a template of host[:port], optionally followed by the URI to request instead of the client's. The expanded host picks the upstream whose host it is; otherwise it is resolved with the resolver of Upstream, which must be dynamic, and requested on port 80, or 443 with its TLS. Only for proxy actions. Empty: Upstream's targets."
+        },
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
@@ -2707,6 +2721,7 @@
       },
       "x-order": [
         "upstream",
+        "target",
         "timeouts",
         "retry",
         "interceptErrors",
@@ -3686,6 +3701,10 @@
             "$ref": "#/$defs/HostMatch"
           }
         },
+        "target": {
+          "type": "string",
+          "description": "A target chosen per session (nginx stream proxy_pass with variables): a template of host:port, matched against upstream hosts and resolved like ProxyAction.Target. Empty: Upstream's targets."
+        },
         "upstream": {
           "type": "string",
           "description": "Upstream ID.",
@@ -3694,7 +3713,8 @@
       },
       "x-order": [
         "serverNames",
-        "upstream"
+        "upstream",
+        "target"
       ],
       "required": [
         "upstream"
@@ -4104,6 +4124,10 @@
           "description": "Targets found at run time and added to Targets, which may then be empty. Nil: only Targets.",
           "x-nullable": true
         },
+        "dynamic": {
+          "type": "boolean",
+          "description": "No targets: routes name theirs per request (ProxyAction.Target), looked up with Resolver, and get this upstream's TLS, keepalive and timeouts. Without a Resolver only IP addresses and upstream hosts work, as nginx \"no resolver defined\". Not with targets, discovery or sticky."
+        },
         "healthCheck": {
           "$ref": "#/$defs/HealthCheck",
           "description": "Active health checks (probes from every node). Nil: none.",
@@ -4156,7 +4180,8 @@
         "host",
         "tls",
         "discovery",
-        "resolver"
+        "resolver",
+        "dynamic"
       ],
       "required": [
         "targets",

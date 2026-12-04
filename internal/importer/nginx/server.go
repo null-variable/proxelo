@@ -1189,7 +1189,7 @@ func (c *converter) passUpstream(d *Directive, ssl *upstreamTLS, schemes ...stri
 		}
 	}
 	if strings.Contains(target, "$") {
-		c.note(d, Unsupported, "a target with variables needs a fixed upstream")
+		c.note(d, Unsupported, "a target with variables is only for proxy_pass")
 		return "", false
 	}
 	if strings.HasPrefix(target, "unix:") {
@@ -1277,6 +1277,9 @@ func storePath(u upstreamSettings, sc scope) string {
 // which becomes a rewrite.
 func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Action {
 	target := firstArg(d.Args)
+	if strings.Contains(target, "$") {
+		return c.variablePass(d, sc)
+	}
 	up, ok := c.passUpstream(d, &sc.up[modProxy].ssl, "http://", "https://")
 	if !ok {
 		return nil
@@ -1324,6 +1327,93 @@ func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Act
 		p.Request = &rq
 	}
 	return &model.Action{Type: model.ActionProxy, Proxy: &p}
+}
+
+// variablePass converts proxy_pass with variables: the target is expanded
+// per request and resolved with the level's resolver through a dynamic
+// upstream. The scheme must be written out; it picks the upstream's TLS.
+func (c *converter) variablePass(d *Directive, sc scope) *model.Action {
+	target := firstArg(d.Args)
+	tls := false
+	switch {
+	case strings.HasPrefix(target, "https://"):
+		tls = true
+	case strings.HasPrefix(target, "http://"):
+	default:
+		// nginx checks the scheme per request and answers 500.
+		c.note(d, Unsupported, "the scheme of a target with variables must be http:// or https://")
+		return nil
+	}
+	_, rest, _ := strings.Cut(target, "://")
+	if host, _, _ := strings.Cut(rest, "/"); strings.HasPrefix(host, "unix:") {
+		c.note(d, Unsupported, "unix sockets are not supported")
+		return nil
+	}
+	notes := []string{}
+	if sc.redirects != nil && sc.redirects.Default && !sc.redirects.Off {
+		// nginx refuses the configuration.
+		notes = append(notes, "proxy_redirect default does not apply to a target with variables")
+	}
+	if sc.resolver == nil {
+		notes = append(notes, "without a resolver only upstream names and IP addresses work, as in nginx")
+	}
+	id, note := c.dynamicUpstream(sc.resolver, tls, &sc.up[modProxy].ssl)
+	if note != "" {
+		notes = append(notes, note)
+	}
+	if len(notes) == 0 {
+		c.note(d, Converted, "")
+	} else {
+		c.note(d, ConvertedWithNote, strings.Join(notes, "; "))
+	}
+	p := c.proxyBase(id, sc, modProxy)
+	p.Target = rest
+	if r := sc.redirects; r != nil && !r.Off && len(r.Rules) > 0 {
+		p.Redirects = &model.Redirects{Rules: slices.Clone(r.Rules)}
+	} else if r != nil && r.Off {
+		p.Redirects = &model.Redirects{Off: true}
+	}
+	if cs := sc.cookies; len(cs.Domains) > 0 || len(cs.Paths) > 0 || len(cs.Flags) > 0 {
+		p.Cookies = &cs
+	}
+	if rq := sc.request; rq != (model.UpstreamRequest{}) {
+		p.Request = &rq
+	}
+	return &model.Action{Type: model.ActionProxy, Proxy: &p}
+}
+
+// dynamicUpstream is the dynamic upstream of resolver r, made once per
+// distinct resolver, with TLS ssl when tls.
+func (c *converter) dynamicUpstream(r *model.Resolver, tls bool, ssl *upstreamTLS) (string, string) {
+	key := ""
+	if r != nil {
+		key = fmt.Sprintf("%q %s %s %s %s", r.Servers, r.Valid, r.Timeout, onOffText(r.IPv4), onOffText(r.IPv6))
+	}
+	id, ok := c.dynamics[key]
+	if !ok {
+		u := &model.Upstream{Meta: meta(model.UpstreamKind, c.name("upstreams", "dynamic"))}
+		u.Spec.Dynamic = true
+		if r != nil {
+			cp := *r
+			cp.Servers = slices.Clone(r.Servers)
+			u.Spec.Resolver = &cp
+		}
+		id = u.ID
+		c.dynamics[key] = id
+		c.cfg.Upstreams = append(c.cfg.Upstreams, u)
+	}
+	if !tls {
+		return id, ""
+	}
+	return c.withUpstreamTLS(id, "", ssl)
+}
+
+// onOffText is an optional switch as text.
+func onOffText(b *bool) string {
+	if b == nil {
+		return "-"
+	}
+	return strconv.FormatBool(*b)
 }
 
 // actionModule is the upstream module whose cache applies to action a.

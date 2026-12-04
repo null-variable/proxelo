@@ -71,6 +71,8 @@ const (
 	tlsEchoPort = 18486
 	// The OCSP responder, answering from the case's www/ocsp.
 	ocspPort = 18487
+	// The DNS server (UDP) answering names under .test with 127.0.0.1.
+	dnsPort = 18496
 )
 
 type config struct {
@@ -170,6 +172,11 @@ func run(ctx context.Context, c config) (bool, error) {
 		return false, err
 	}
 	defer ocspLn.Close()
+	dnsConn, err := startDNS(fmt.Sprintf("127.0.0.1:%d", dnsPort))
+	if err != nil {
+		return false, err
+	}
+	defer dnsConn.Close()
 
 	var results []CaseResult
 	for _, k := range cases {

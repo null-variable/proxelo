@@ -76,6 +76,8 @@ type converter struct {
 	// Upstream ID to the copies passes with TLS made of it, the first
 	// being the upstream itself.
 	upTLS map[string][]tlsVariant
+	// Dynamic upstreams of proxy_pass with variables by resolver and TLS.
+	dynamics map[string]string
 }
 
 type tlsVariant struct {
@@ -99,6 +101,7 @@ func Convert(tree []*Directive, files Files) (model.Config, Report) {
 		tlsDrafts:  map[*model.ListenerTLS]*tlsDraft{},
 		certs:      map[[2]string]string{},
 		upTLS:      map[string][]tlsVariant{},
+		dynamics:   map[string]string{},
 		names:      map[string]map[string]bool{},
 		reqZones:   map[string]*model.RateLimitPolicy{},
 		connZones:  map[string]*model.ConnLimitPolicy{},
@@ -270,6 +273,9 @@ type scope struct {
 	sslPasswords []string
 	// The cache policy routes here inherit from enclosing locations.
 	cacheIn string
+	// resolver and resolver_timeout, for proxy_pass with variables; nil
+	// when unset.
+	resolver *model.Resolver
 	// proxy_redirect, nil when unset; proxy_cookie_*.
 	redirects *model.Redirects
 	cookies   model.CookieEdits
@@ -449,6 +455,7 @@ func (c *converter) http(h *Directive) {
 			servers = append(servers, d)
 		case "resolver", "resolver_timeout":
 			// blockResolver hands it to the upstreams.
+			top.resolver = levelResolver(top.resolver, d)
 			c.note(d, Converted, "")
 		default:
 			c.common(d, &top)
@@ -1106,8 +1113,9 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		return true
 	case "resolver", "resolver_timeout":
 		// In server and location nginx uses it only for proxy_pass with
-		// variables, which is not converted.
-		c.note(d, Replaced, "upstream resolve targets use the http or upstream resolver")
+		// variables, whose dynamic upstream gets it.
+		s.resolver = levelResolver(s.resolver, d)
+		c.note(d, Replaced, "only for proxy_pass with variables; upstream resolve targets use the http or upstream resolver")
 		return true
 	case "error_log", "log_not_found", "open_log_file_cache":
 		c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
@@ -1602,6 +1610,23 @@ func blockResolver(b *Directive) *model.Resolver {
 		r.Timeout = timeout
 	}
 	return r
+}
+
+// levelResolver is the resolver of a level after resolver or
+// resolver_timeout d, starting from the enclosing level's r, which is not
+// changed. A level's resolver keeps the timeout set at that level.
+func levelResolver(r *model.Resolver, d *Directive) *model.Resolver {
+	out := &model.Resolver{}
+	if r != nil {
+		*out = *r
+	}
+	if d.Name == "resolver_timeout" {
+		out.Timeout = duration(firstArg(d.Args))
+		return out
+	}
+	n := resolver(d.Args)
+	n.Timeout = out.Timeout
+	return n
 }
 
 // resolverNote is what of resolver's arguments is not carried over.

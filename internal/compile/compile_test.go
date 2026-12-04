@@ -2162,3 +2162,60 @@ func TestOCSPAndCertificateCompression(t *testing.T) {
 		t.Errorf("stream: %q", got)
 	}
 }
+
+// A target needs a dynamic upstream and a dynamic upstream a target; the
+// upstream gets no default redirect, as nginx proxy_pass with variables.
+func TestDynamicUpstreams(t *testing.T) {
+	cfg := validConfig()
+	u := cfg.Upstreams[0]
+	u.Spec.Targets = nil
+	u.Spec.Dynamic = true
+	u.Spec.Resolver = &model.Resolver{Servers: []string{"10.0.0.53"}}
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), `upstream "up_api" is dynamic and needs a target`) {
+		t.Errorf("no target: %v", err)
+	}
+	p := cfg.Routes[0].Spec.Action.Proxy
+	p.Target = "$host:8080/x"
+	cfg.Streams = []*model.Stream{{Meta: meta("st", "st"), Spec: model.StreamSpec{
+		Address: "0.0.0.0:9000", Routes: []model.StreamRoute{{Upstream: u.ID, Target: "$host:9000"}},
+	}}}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, pa := snap.GetUpstreams()[0], snap.GetSites()[0].GetRoutes()[0].GetAction().GetProxy()
+	if !up.GetDynamic() || len(up.GetTargets()) != 0 || pa.GetTarget() != "$host:8080/x" || len(pa.GetRedirects()) != 0 ||
+		snap.GetStreams()[0].GetRoutes()[0].GetTarget() != "$host:9000" {
+		t.Errorf("upstream = %v, proxy = %v", up, pa)
+	}
+	u.Spec.Dynamic = false
+	u.Spec.Targets = []model.Target{{Address: "10.0.0.1:80"}}
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), `upstream "up_api" is not dynamic, which a target needs`) {
+		t.Errorf("fixed upstream: %v", err)
+	}
+	for _, c := range []struct {
+		spec model.UpstreamSpec
+		want string
+	}{
+		{model.UpstreamSpec{}, "at least one target is required without discovery or dynamic"},
+		{model.UpstreamSpec{Dynamic: true, Targets: []model.Target{{Address: "a:1"}}}, "conflicts with targets"},
+		{model.UpstreamSpec{Dynamic: true, Discovery: &model.Discovery{}}, "conflicts with targets"},
+		{model.UpstreamSpec{Dynamic: true, Sticky: &model.Sticky{}}, "conflicts with targets"},
+	} {
+		if got := fmt.Sprint(model.Validate(&model.Upstream{Meta: meta("u", "u"), Spec: c.spec})); !strings.Contains(got, c.want) {
+			t.Errorf("%+v: %s", c.spec, got)
+		}
+	}
+	if es := model.Validate(&model.Upstream{Meta: meta("u", "u"), Spec: model.UpstreamSpec{Dynamic: true}}); es != nil {
+		t.Errorf("dynamic: %v", es)
+	}
+	r := cfg.Routes[0]
+	r.Spec.Action.Proxy.Redirects = &model.Redirects{Default: true}
+	if got := fmt.Sprint(model.Validate(r)); !strings.Contains(got, "redirects.default: cannot be used with a target") {
+		t.Errorf("redirect default: %s", got)
+	}
+	r.Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: u.ID, Target: "$host"}}
+	if got := fmt.Sprint(model.Validate(r)); !strings.Contains(got, "target: only for proxy actions") {
+		t.Errorf("grpc target: %s", got)
+	}
+}

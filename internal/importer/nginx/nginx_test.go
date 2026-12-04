@@ -2784,3 +2784,122 @@ stream {
 		t.Fatal(err)
 	}
 }
+
+// proxy_pass with variables goes to a dynamic upstream per resolver and
+// TLS, with the target as written after the scheme; resolver in server and
+// location is that level's.
+func TestProxyPassWithVariables(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    resolver 10.0.0.53;
+    upstream app { server 10.0.0.1:80; }
+    server {
+        listen 80;
+        location /a { proxy_pass http://$http_x_host; }
+        location /b { proxy_pass http://$host:8080/x$request_uri; }
+        location /c { resolver 10.0.0.54 valid=5s; resolver_timeout 2s; proxy_pass https://$host; }
+        location /d { proxy_redirect default; proxy_pass ftp://$host; }
+        location /e { proxy_redirect off; proxy_pass http://$host; }
+        location /g { resolver_timeout 3s; resolver 10.0.0.53; proxy_redirect http://a/ /; proxy_pass http://$host; }
+        location /f { proxy_pass http://app; }
+    }
+}
+stream {
+    server {
+        listen 9000;
+        resolver 10.0.0.55;
+        proxy_pass $host:9000;
+    }
+    server {
+        listen 9001;
+        proxy_pass app.test:$server_port;
+    }
+}`})
+	notes := map[string]string{}
+	for _, e := range rep.Entries {
+		if strings.HasPrefix(e.Directive, "proxy_pass") || strings.HasPrefix(e.Directive, "resolver") {
+			notes[fmt.Sprint(e.Directive, e.Line)] = string(e.Class) + " " + e.Note
+		}
+	}
+	want := map[string]string{
+		"resolver3":    "converted ",
+		"proxy_pass7":  "converted ",
+		"proxy_pass8":  "converted ",
+		"resolver9":    "replaced only for proxy_pass with variables; upstream resolve targets use the http or upstream resolver",
+		"proxy_pass9":  "converted ",
+		"proxy_pass10": "unsupported the scheme of a target with variables must be http:// or https://",
+		"proxy_pass11": "converted ",
+		"resolver19":   "replaced only for proxy_pass with variables; upstream resolve targets use the stream block's resolver or their own",
+		"proxy_pass20": "converted ",
+		"proxy_pass24": "convertedWithNote without a resolver only upstream names and IP addresses work, as in nginx",
+	}
+	for k, w := range want {
+		if notes[k] != w {
+			t.Errorf("%s: %q, want %q", k, notes[k], w)
+		}
+	}
+	ups := map[string]*model.Upstream{}
+	byID := map[string]*model.Upstream{}
+	for _, u := range cfg.Upstreams {
+		ups[u.Name] = u
+		byID[u.ID] = u
+	}
+	route := map[string]*model.ProxyAction{}
+	for _, r := range cfg.Routes {
+		if p := r.Spec.Action.Proxy; p != nil {
+			route[r.Spec.Match.Path.Value] = p
+		}
+	}
+	a, b, c, e := route["/a"], route["/b"], route["/c"], route["/e"]
+	if a.Target != "$http_x_host" || b.Target != "$host:8080/x$request_uri" || c.Target != "$host" || route["/d"] != nil {
+		t.Fatalf("routes = %+v", route)
+	}
+	if a.Upstream != b.Upstream || a.Upstream != e.Upstream || a.Redirects != nil || e.Redirects == nil || !e.Redirects.Off {
+		t.Errorf("a = %+v, e = %+v", a, e)
+	}
+	g := route["/g"]
+	if g.Redirects == nil || g.Redirects.Off || g.Redirects.Default || len(g.Redirects.Rules) != 1 || g.Redirects.Rules[0].Pattern != "http://a/" ||
+		!reflect.DeepEqual(byID[g.Upstream].Spec.Resolver, &model.Resolver{Servers: []string{"10.0.0.53"}, Timeout: "3s"}) {
+		t.Errorf("g = %+v, resolver = %+v", g, byID[g.Upstream].Spec.Resolver)
+	}
+	da, dc := byID[a.Upstream], byID[c.Upstream]
+	if !da.Spec.Dynamic || !reflect.DeepEqual(da.Spec.Resolver, &model.Resolver{Servers: []string{"10.0.0.53"}}) || da.Spec.TLS != nil {
+		t.Errorf("dynamic = %+v", da.Spec)
+	}
+	if !dc.Spec.Dynamic || dc.Spec.TLS == nil ||
+		!reflect.DeepEqual(dc.Spec.Resolver, &model.Resolver{Servers: []string{"10.0.0.54"}, Valid: "5s", Timeout: "2s"}) {
+		t.Errorf("tls dynamic = %+v", dc.Spec)
+	}
+	if ups["app"].Spec.Dynamic || route["/f"].Target != "" {
+		t.Errorf("fixed = %+v %+v", ups["app"].Spec, route["/f"])
+	}
+	var targets []string
+	for _, s := range cfg.Streams {
+		r := s.Spec.Routes[0]
+		u := byID[r.Upstream]
+		targets = append(targets, fmt.Sprintf("%s %v %v", r.Target, u.Spec.Dynamic, u.Spec.Resolver))
+	}
+	streams := []string{"$host:9000 true &{[10.0.0.55]  <nil> <nil> }", "app.test:$server_port true <nil>"}
+	if !reflect.DeepEqual(targets, streams) {
+		t.Errorf("streams = %q", targets)
+	}
+}
+
+// Without a resolver, proxy_pass with variables still converts, noted.
+func TestProxyPassWithVariablesNoResolver(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    server {
+        listen 80;
+        location / { proxy_pass http://$host; }
+    }
+}`})
+	for _, e := range rep.Entries {
+		if e.Directive == "proxy_pass" && (e.Class != ConvertedWithNote || !strings.Contains(e.Note, "without a resolver")) {
+			t.Errorf("%s %s", e.Class, e.Note)
+		}
+	}
+	if u := cfg.Upstreams[0]; !u.Spec.Dynamic || u.Spec.Resolver != nil {
+		t.Errorf("upstream = %+v", u.Spec)
+	}
+}

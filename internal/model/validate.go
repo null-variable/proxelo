@@ -291,6 +291,7 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		if r.Upstream == "" {
 			es.add(fmt.Sprintf("spec.routes[%d].upstream", i), "required")
 		}
+		checkOneLine(es, fmt.Sprintf("spec.routes[%d].target", i), r.Target)
 		for j, h := range r.ServerNames {
 			h.validate(es, fmt.Sprintf("spec.routes[%d].serverNames[%d]", i, j))
 		}
@@ -1824,6 +1825,10 @@ func (p *ProxyAction) validate(es *FieldErrors, path string) {
 	if p.Upstream == "" {
 		es.add(path+".upstream", "is required")
 	}
+	checkOneLine(es, path+".target", p.Target)
+	if p.Target != "" && p.Redirects != nil && p.Redirects.Default {
+		es.add(path+".redirects.default", "cannot be used with a target")
+	}
 	p.Socket.validate(es, path+".socket")
 	p.Store.validate(es, path+".store")
 	t := p.Timeouts
@@ -1906,6 +1911,9 @@ func checkHeaderRewrites(es *FieldErrors, path string, rs []HeaderRewrite) {
 
 // onlyProxy rejects the settings that only proxy actions have.
 func (p *ProxyAction) onlyProxy(es *FieldErrors, path string) {
+	if p.Target != "" {
+		es.add(path+".target", "only for proxy actions")
+	}
 	if p.Redirects != nil {
 		es.add(path+".redirects", "only for proxy actions")
 	}
@@ -2059,8 +2067,11 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 	if s.Host != "" && strings.ContainsAny(s.Host, " /\t\r\n") {
 		es.add("spec.host", "must be a host, with an optional port")
 	}
-	if len(s.Targets) == 0 && s.Discovery == nil {
-		es.add("spec.targets", "at least one target is required without discovery")
+	switch {
+	case s.Dynamic && (len(s.Targets) > 0 || s.Discovery != nil || s.Sticky != nil):
+		es.add("spec.dynamic", "conflicts with targets, discovery and sticky")
+	case len(s.Targets) == 0 && s.Discovery == nil && !s.Dynamic:
+		es.add("spec.targets", "at least one target is required without discovery or dynamic")
 	}
 	if d := s.Discovery; d != nil {
 		d.validate(es)
