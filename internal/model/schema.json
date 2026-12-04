@@ -282,6 +282,50 @@
         "hash"
       ]
     },
+    "Browsers": {
+      "type": "object",
+      "description": "Browsers is nginx's browser module. A User-Agent naming a listed modern browser is modern from its version on, else ancient; then Netscape4 and Ancient make it ancient; what is left is modern only with ModernUnlisted. Without a User-Agent it is modern only with ModernUnlisted.",
+      "properties": {
+        "ancient": {
+          "type": "array",
+          "description": "Substrings of ancient User-Agents.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ancientValue": {
+          "type": "string",
+          "x-nullable": true
+        },
+        "modern": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ModernBrowser"
+          }
+        },
+        "modernUnlisted": {
+          "type": "boolean",
+          "description": "Browsers not listed in Modern are modern (modern_browser unlisted)."
+        },
+        "modernValue": {
+          "type": "string",
+          "description": "$modern_browser and $ancient_browser when they apply (modern_browser_value, ancient_browser_value). Nil: \"1\".",
+          "x-nullable": true
+        },
+        "netscape4": {
+          "type": "boolean",
+          "description": "Mozilla/1 to Mozilla/4 are ancient (ancient_browser netscape4)."
+        }
+      },
+      "x-order": [
+        "modern",
+        "modernUnlisted",
+        "ancient",
+        "netscape4",
+        "modernValue",
+        "ancientValue"
+      ]
+    },
     "CachePolicy": {
       "type": "object",
       "description": "CachePolicy is nginx proxy_cache_path with proxy_cache and the proxy_cache_* directives. Each policy is one cache zone shared by every proxy route it applies to; the closest policy applies. Other routes ignore it.",
@@ -1351,6 +1395,11 @@
           "type": "string",
           "description": "Between two reads of the request body. Empty: 60s (client_body_timeout)."
         },
+        "browsers": {
+          "$ref": "#/$defs/Browsers",
+          "description": "Sorts User-Agents into modern and ancient for $modern_browser and $ancient_browser (modern_browser, ancient_browser). Nil: every browser is ancient.",
+          "x-nullable": true
+        },
         "defaultType": {
           "type": "string",
           "description": "Media type of files with an unmapped extension (default_type). Empty: application/octet-stream."
@@ -1535,6 +1584,7 @@
         "secureLink",
         "bodyInFile",
         "earlyHints",
+        "browsers",
         "postAction"
       ]
     },
@@ -1789,6 +1839,27 @@
       "required": [
         "action",
         "from"
+      ]
+    },
+    "JSONPath": {
+      "type": "object",
+      "description": "JSONPath is nginx json_set: the value at Path in the source JSON. A string is unescaped, other values come as written, objects and arrays as their JSON text. Nothing is found when the source is not valid JSON.",
+      "properties": {
+        "maxDepth": {
+          "type": "integer",
+          "description": "Deepest nesting of objects and arrays, 1-256. Zero: 32 (json_max_depth)."
+        },
+        "path": {
+          "type": "string",
+          "description": "Keys separated by '.', [N] for array elements and [\"key\"] for keys with any character, such as \"user.roles[0]\"."
+        }
+      },
+      "x-order": [
+        "path",
+        "maxDepth"
+      ],
+      "required": [
+        "path"
       ]
     },
     "JWTPolicy": {
@@ -2115,6 +2186,10 @@
           "$ref": "#/$defs/GeoTable",
           "x-nullable": true
         },
+        "json": {
+          "$ref": "#/$defs/JSONPath",
+          "x-nullable": true
+        },
         "map": {
           "$ref": "#/$defs/MapTable",
           "x-nullable": true
@@ -2132,7 +2207,8 @@
           "enum": [
             "map",
             "geo",
-            "split"
+            "split",
+            "json"
           ]
         },
         "variable": {
@@ -2146,7 +2222,8 @@
         "source",
         "map",
         "geo",
-        "split"
+        "split",
+        "json"
       ],
       "required": [
         "type"
@@ -2400,6 +2477,28 @@
       ],
       "required": [
         "uris"
+      ]
+    },
+    "ModernBrowser": {
+      "type": "object",
+      "description": "ModernBrowser is one modern_browser: a browser and its lowest modern version.",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "\"opera\", \"msie\", \"gecko\", \"safari\" or \"konqueror\". An unlisted Opera is never modern by version, as its User-Agent may name MSIE."
+        },
+        "version": {
+          "type": "string",
+          "description": "Dotted numbers such as \"9.0\" or \"600.1.4\"."
+        }
+      },
+      "x-order": [
+        "name",
+        "version"
+      ],
+      "required": [
+        "name",
+        "version"
       ]
     },
     "OIDCPolicy": {

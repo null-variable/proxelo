@@ -977,14 +977,14 @@ func (s *LookupSpec) validate(es *FieldErrors, variable string) {
 		es.add("spec.variable", "must be 1-63 lowercase letters, digits or '_'")
 	}
 	checkOneLine(es, "spec.source", s.Source)
-	set := map[LookupType]bool{LookupMap: s.Map != nil, LookupGeo: s.Geo != nil, LookupSplit: s.Split != nil}
-	for _, t := range []LookupType{LookupMap, LookupGeo, LookupSplit} {
+	set := map[LookupType]bool{LookupMap: s.Map != nil, LookupGeo: s.Geo != nil, LookupSplit: s.Split != nil, LookupJSON: s.JSON != nil}
+	for _, t := range []LookupType{LookupMap, LookupGeo, LookupSplit, LookupJSON} {
 		if set[t] && t != s.Type {
 			es.add("spec."+string(t), "must be empty when type is %q", s.Type)
 		}
 	}
 	if _, known := set[s.Type]; !known {
-		es.add("spec.type", "must be %q, %q or %q", LookupMap, LookupGeo, LookupSplit)
+		es.add("spec.type", "must be %q, %q, %q or %q", LookupMap, LookupGeo, LookupSplit, LookupJSON)
 		return
 	}
 	if !set[s.Type] {
@@ -1084,7 +1084,152 @@ func (s *LookupSpec) validate(es *FieldErrors, variable string) {
 		if sum > 10000 {
 			es.add("spec.split.buckets", "percentages must not exceed 100%%")
 		}
+	case LookupJSON:
+		if _, err := ParseJSONPath(s.JSON.Path); err != nil {
+			es.add("spec.json.path", "%s", err)
+		}
+		if s.JSON.MaxDepth < 0 || s.JSON.MaxDepth > 256 {
+			es.add("spec.json.maxDepth", "must be 1-256, or 0 for 32")
+		}
 	}
+}
+
+// BrowserNames are the browsers modern_browser knows.
+var BrowserNames = []string{"opera", "msie", "gecko", "safari", "konqueror"}
+
+// JSONStep is one step of a json path: Key, or Index when IsIndex.
+type JSONStep struct {
+	Key     string
+	Index   uint32
+	IsIndex bool
+}
+
+// ParseJSONPath parses a json_set path as nginx does: keys separated by
+// '.', [N] for an array element, ["key"] for a key with JSON escapes. A
+// path must not be empty or start with '.' or '$', and '.' must be
+// followed by a key.
+func ParseJSONPath(path string) ([]JSONStep, error) {
+	if path == "" {
+		return nil, errors.New("must not be empty")
+	}
+	invalid := fmt.Errorf("%q is not a valid path", path)
+	var steps []JSONStep
+	i := 0
+	for i < len(path) {
+		switch c := path[i]; {
+		case c == '[':
+			end := strings.IndexByte(path[i:], ']')
+			if i+1 < len(path) && path[i+1] == '"' {
+				// The closing quote is the first one not escaped.
+				j := i + 2
+				for j < len(path) && path[j] != '"' {
+					if path[j] == '\\' {
+						j++
+					}
+					j++
+				}
+				if j+1 >= len(path) || path[j+1] != ']' {
+					return nil, invalid
+				}
+				key, ok := unescapeJSON(path[i+2 : j])
+				if !ok {
+					return nil, invalid
+				}
+				steps = append(steps, JSONStep{Key: key})
+				i = j + 2
+			} else {
+				if end < 0 {
+					return nil, invalid
+				}
+				digits := path[i+1 : i+end]
+				n, err := strconv.ParseUint(digits, 10, 32)
+				if err != nil {
+					return nil, invalid
+				}
+				steps = append(steps, JSONStep{Index: uint32(n), IsIndex: true})
+				i += end + 1
+			}
+			if i < len(path) && path[i] != '.' && path[i] != '[' {
+				return nil, invalid
+			}
+		case c == '.' && i > 0:
+			// After a key or a bracket: a key must follow.
+			if i+1 == len(path) || path[i+1] == '[' {
+				return nil, invalid
+			}
+			i++
+			fallthrough
+		default:
+			if path[i] == '.' || path[i] == '$' {
+				return nil, invalid
+			}
+			end := strings.IndexAny(path[i:], ".[")
+			if end < 0 {
+				end = len(path) - i
+			}
+			steps = append(steps, JSONStep{Key: path[i : i+end]})
+			i += end
+		}
+	}
+	return steps, nil
+}
+
+// unescapeJSON resolves the escapes of JSON string text s as nginx's
+// ngx_json_unescape_string: surrogates must pair, other bytes pass.
+func unescapeJSON(s string) (string, bool) {
+	var b strings.Builder
+	hex := func(h string) (rune, bool) {
+		n, err := strconv.ParseUint(h, 16, 32)
+		return rune(n), err == nil
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		if i == len(s) {
+			return "", false
+		}
+		switch s[i] {
+		case '"', '\\', '/':
+			b.WriteByte(s[i])
+		case 'b':
+			b.WriteByte('\b')
+		case 'f':
+			b.WriteByte('\f')
+		case 'n':
+			b.WriteByte('\n')
+		case 'r':
+			b.WriteByte('\r')
+		case 't':
+			b.WriteByte('\t')
+		case 'u':
+			if i+5 > len(s) {
+				return "", false
+			}
+			r, ok := hex(s[i+1 : i+5])
+			if !ok || (r >= 0xdc00 && r <= 0xdfff) {
+				return "", false
+			}
+			i += 4
+			if r >= 0xd800 && r <= 0xdbff {
+				if i+7 > len(s) || s[i+1:i+3] != `\u` {
+					return "", false
+				}
+				lo, ok := hex(s[i+3 : i+7])
+				if !ok || lo < 0xdc00 || lo > 0xdfff {
+					return "", false
+				}
+				r = 0x10000 + (r-0xd800)<<10 + (lo - 0xdc00)
+				i += 6
+			}
+			b.WriteRune(r)
+		default:
+			return "", false
+		}
+	}
+	return b.String(), true
 }
 
 // ParseNetwork parses a CIDR or a single address, masked.
@@ -1456,6 +1601,29 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	}
 	if r := h.ValidReferers; r != nil {
 		r.validate(es, path+".validReferers")
+	}
+	if b := h.Browsers; b != nil {
+		for i, m := range b.Modern {
+			p := fmt.Sprintf("%s.browsers.modern[%d]", path, i)
+			if !slices.Contains(BrowserNames, m.Name) {
+				es.add(p+".name", "must be opera, msie, gecko, safari or konqueror")
+			}
+			if v, ok := BrowserVersion(m.Version); !ok || v > math.MaxUint32 {
+				es.add(p+".version", "must be a version such as \"9.0\"")
+			}
+		}
+		for i, a := range b.Ancient {
+			if a == "" {
+				es.add(fmt.Sprintf("%s.browsers.ancient[%d]", path, i), "must not be empty")
+			}
+			checkOneLine(es, fmt.Sprintf("%s.browsers.ancient[%d]", path, i), a)
+		}
+		if b.ModernValue != nil {
+			checkOneLine(es, path+".browsers.modernValue", *b.ModernValue)
+		}
+		if b.AncientValue != nil {
+			checkOneLine(es, path+".browsers.ancientValue", *b.AncientValue)
+		}
 	}
 	if l := h.SecureLink; l != nil {
 		if l.Secret != "" && (l.Link != "" || l.MD5 != "") {

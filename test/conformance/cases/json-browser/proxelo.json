@@ -1,0 +1,180 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_json",
+          "rt_browser",
+          "rt_unlisted"
+        ],
+        "http": {
+          "browsers": {
+            "modern": [
+              {
+                "name": "gecko",
+                "version": "27.0"
+              },
+              {
+                "name": "msie",
+                "version": "9.0"
+              }
+            ],
+            "ancient": [
+              "Lynx"
+            ],
+            "netscape4": true,
+            "ancientValue": "old"
+          }
+        }
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_json",
+      "name": "json",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/json"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "user=[$user] role=[$role] odd=[$odd] deep=[$deep] inner=[$inner]\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_browser",
+      "name": "browser",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/browser"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "modern=[$modern_browser] ancient=[$ancient_browser] msie=[$msie]\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_unlisted",
+      "name": "unlisted",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/unlisted"
+          }
+        },
+        "http": {
+          "browsers": {
+            "modernUnlisted": true,
+            "modernValue": "new"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "modern=[$modern_browser] ancient=[$ancient_browser]\n"
+          }
+        }
+      }
+    }
+  ],
+  "lookups": [
+    {
+      "id": "lk_user",
+      "name": "user",
+      "spec": {
+        "type": "json",
+        "source": "$http_x_json",
+        "json": {
+          "path": "user.name",
+          "maxDepth": 4
+        }
+      }
+    },
+    {
+      "id": "lk_role",
+      "name": "role",
+      "spec": {
+        "type": "json",
+        "source": "$http_x_json",
+        "json": {
+          "path": "user.roles[1]",
+          "maxDepth": 4
+        }
+      }
+    },
+    {
+      "id": "lk_odd",
+      "name": "odd",
+      "spec": {
+        "type": "json",
+        "source": "$http_x_json",
+        "json": {
+          "path": "[\"a.b\"]",
+          "maxDepth": 4
+        }
+      }
+    },
+    {
+      "id": "lk_deep",
+      "name": "deep",
+      "spec": {
+        "type": "json",
+        "source": "$http_x_json",
+        "json": {
+          "path": "deep",
+          "maxDepth": 4
+        }
+      }
+    },
+    {
+      "id": "lk_inner",
+      "name": "inner",
+      "spec": {
+        "type": "json",
+        "source": "$deep",
+        "json": {
+          "path": "k",
+          "maxDepth": 4
+        }
+      }
+    }
+  ]
+}

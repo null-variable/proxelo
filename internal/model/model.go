@@ -589,10 +589,84 @@ type HTTPSettings struct {
 	// Hints from a proxy upstream goes on to HTTP/1.1, HTTP/2 and HTTP/3
 	// clients, less hidden headers (early_hints). Empty: 103s are dropped.
 	EarlyHints []string `json:"earlyHints,omitempty"`
+	// Sorts User-Agents into modern and ancient for $modern_browser and
+	// $ancient_browser (modern_browser, ancient_browser). Nil: every
+	// browser is ancient.
+	Browsers *Browsers `json:"browsers,omitempty"`
 	// Once the response is done, the request is made again for a path or a
 	// route used like an nginx named location, and the answer is dropped
 	// (post_action). Routes inherit it; a route's own replaces it.
 	PostAction *PostAction `json:"postAction,omitempty"`
+}
+
+// Browsers is nginx's browser module. A User-Agent naming a listed modern
+// browser is modern from its version on, else ancient; then Netscape4 and
+// Ancient make it ancient; what is left is modern only with
+// ModernUnlisted. Without a User-Agent it is modern only with
+// ModernUnlisted.
+type Browsers struct {
+	Modern []ModernBrowser `json:"modern,omitempty"`
+	// Browsers not listed in Modern are modern (modern_browser unlisted).
+	ModernUnlisted bool `json:"modernUnlisted,omitempty"`
+	// Substrings of ancient User-Agents.
+	Ancient []string `json:"ancient,omitempty"`
+	// Mozilla/1 to Mozilla/4 are ancient (ancient_browser netscape4).
+	Netscape4 bool `json:"netscape4,omitempty"`
+	// $modern_browser and $ancient_browser when they apply
+	// (modern_browser_value, ancient_browser_value). Nil: "1".
+	ModernValue  *string `json:"modernValue,omitempty"`
+	AncientValue *string `json:"ancientValue,omitempty"`
+}
+
+// merge returns parent with the groups b sets replaced, as nginx merges
+// them: Modern with ModernUnlisted, Ancient with Netscape4, and each value.
+func (b *Browsers) merge(parent *Browsers) *Browsers {
+	if parent == nil {
+		return b
+	}
+	out := *parent
+	if b.Modern != nil || b.ModernUnlisted {
+		out.Modern, out.ModernUnlisted = b.Modern, b.ModernUnlisted
+	}
+	if b.Ancient != nil || b.Netscape4 {
+		out.Ancient, out.Netscape4 = b.Ancient, b.Netscape4
+	}
+	if b.ModernValue != nil {
+		out.ModernValue = b.ModernValue
+	}
+	if b.AncientValue != nil {
+		out.AncientValue = b.AncientValue
+	}
+	return &out
+}
+
+// ModernBrowser is one modern_browser: a browser and its lowest modern
+// version.
+type ModernBrowser struct {
+	// "opera", "msie", "gecko", "safari" or "konqueror". An unlisted Opera
+	// is never modern by version, as its User-Agent may name MSIE.
+	Name string `json:"name"`
+	// Dotted numbers such as "9.0" or "600.1.4".
+	Version string `json:"version"`
+}
+
+// BrowserVersion is nginx's number for a browser version: each dotted part
+// times 1000000, 10000, 100, 1, 0... in turn.
+func BrowserVersion(v string) (uint64, bool) {
+	var sum, part uint64
+	scale := uint64(1000000)
+	for _, c := range []byte(v) {
+		switch {
+		case c >= '0' && c <= '9':
+			part = part*10 + uint64(c-'0')
+		case c == '.':
+			sum += part * scale
+			part, scale = 0, scale/100
+		default:
+			return 0, false
+		}
+	}
+	return sum + part*scale, true
 }
 
 // PostAction is an nginx post_action target: exactly one of URI or Route.
@@ -714,6 +788,9 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	str(&out.BodyInFile, h.BodyInFile)
 	if h.EarlyHints != nil {
 		out.EarlyHints = h.EarlyHints
+	}
+	if h.Browsers != nil {
+		out.Browsers = h.Browsers.merge(parent.Browsers)
 	}
 	return out
 }
@@ -2187,6 +2264,7 @@ const (
 	LookupMap   LookupType = "map"
 	LookupGeo   LookupType = "geo"
 	LookupSplit LookupType = "split"
+	LookupJSON  LookupType = "json"
 )
 
 // LookupSpec carries the table for Type and nothing else.
@@ -2201,6 +2279,19 @@ type LookupSpec struct {
 	Map    *MapTable     `json:"map,omitempty"`
 	Geo    *GeoTable     `json:"geo,omitempty"`
 	Split  *SplitClients `json:"split,omitempty"`
+	JSON   *JSONPath     `json:"json,omitempty"`
+}
+
+// JSONPath is nginx json_set: the value at Path in the source JSON. A
+// string is unescaped, other values come as written, objects and arrays as
+// their JSON text. Nothing is found when the source is not valid JSON.
+type JSONPath struct {
+	// Keys separated by '.', [N] for array elements and ["key"] for keys
+	// with any character, such as "user.roles[0]".
+	Path string `json:"path"`
+	// Deepest nesting of objects and arrays, 1-256. Zero: 32
+	// (json_max_depth).
+	MaxDepth int `json:"maxDepth,omitempty"`
 }
 
 // MapTable is nginx map. Exact keys compare case-insensitively and win;

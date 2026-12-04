@@ -3021,3 +3021,93 @@ http {
 		t.Errorf("tunnels in the snapshot = %d", tunnels)
 	}
 }
+
+func TestJSONSetAndBrowsers(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    json_set $user_name $request_body user.name;
+    json_set $first_role $http_x_json "roles[0]";
+    json_set $bad $http_x_json a.;
+    json_max_depth 8;
+    modern_browser gecko 27.0;
+    modern_browser_value yes;
+    server {
+        listen 80;
+        location / { return 200 "$user_name"; }
+        location /b {
+            modern_browser msie 9.0.1;
+            modern_browser Safari 600;
+            ancient_browser Lynx;
+            ancient_browser Links netscape4;
+            ancient_browser_value old;
+            return 200 "$modern_browser";
+        }
+        location /u { modern_browser unlisted; return 200 "$ancient_browser"; }
+        location /x { modern_browser chrome 1; modern_browser gecko 4295; modern_browser; }
+    }
+}`})
+	notes := map[string]string{}
+	for _, e := range rep.Entries {
+		notes[fmt.Sprintf("%s:%d", e.Directive, e.Line)] += string(e.Class) + " " + e.Note + "|"
+	}
+	for k, w := range map[string]string{
+		"json_set:3":               "converted |",
+		"json_set:4":               "converted |",
+		"json_set:5":               "unsupported path \"a.\" is not a valid path|",
+		"json_max_depth:6":         "converted |",
+		"modern_browser:7":         "converted |",
+		"modern_browser:13":        "converted |",
+		"modern_browser:14":        "converted |",
+		"ancient_browser:15":       "converted |",
+		"ancient_browser_value:17": "converted |",
+		"modern_browser:20":        "converted |",
+		"modern_browser:21":        "unsupported needs a known browser and a version|unsupported needs a known browser and a version|unsupported needs a browser and a version, or unlisted|",
+	} {
+		if notes[k] != w {
+			t.Errorf("%s: %q, want %q", k, notes[k], w)
+		}
+	}
+	var lookups []string
+	for _, l := range cfg.Lookups {
+		if l.Spec.Type == model.LookupJSON {
+			lookups = append(lookups, fmt.Sprintf("%s %s %s %d", l.VariableName(), l.Spec.Source, l.Spec.JSON.Path, l.Spec.JSON.MaxDepth))
+		}
+	}
+	if w := []string{"user_name $request_body user.name 8", "first_role $http_x_json roles[0] 8"}; !slices.Equal(lookups, w) {
+		t.Errorf("lookups %q, want %q", lookups, w)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPath := map[string]*snapshotv1.Browsers{}
+	for _, st := range snap.Sites {
+		for _, r := range st.Routes {
+			p := r.GetPath().GetValue()
+			if _, ok := byPath[p]; !ok {
+				byPath[p] = r.GetHttp().GetBrowsers()
+			}
+		}
+	}
+	got := func(p string) string {
+		b := byPath[p]
+		var m []string
+		for _, x := range b.GetModern() {
+			m = append(m, fmt.Sprintf("%s=%d", x.GetName(), x.GetVersion()))
+		}
+		return fmt.Sprintf("%v %v %v %v %q %q", m, b.GetModernUnlisted(), b.GetAncient(), b.GetNetscape4(), b.GetModernValue(), b.GetAncientValue())
+	}
+	for p, w := range map[string]string{
+		"/":  `[NAME_GECKO=27000000] false [] false "yes" ""`,
+		"/b": `[NAME_MSIE=9000100 NAME_SAFARI=600000000] false [Lynx Links] true "yes" "old"`,
+		"/u": `[] true [] false "yes" ""`,
+		"/x": `[NAME_GECKO=27000000] false [] false "yes" ""`,
+	} {
+		if g := got(p); g != w {
+			t.Errorf("%s: %s, want %s", p, g, w)
+		}
+	}
+	if byPath["/"].AncientValue != nil {
+		t.Error("/ has an ancient value")
+	}
+}

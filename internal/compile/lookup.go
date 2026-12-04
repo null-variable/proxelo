@@ -153,8 +153,45 @@ func lookup(l *model.Lookup) *snapshotv1.Lookup {
 			sp.Parts = append(sp.Parts, &snapshotv1.LookupSplitPart{BasisPoints: bp, Value: b.Value})
 		}
 		out.Kind = &snapshotv1.Lookup_Split{Split: sp}
+	case s.Type == model.LookupJSON && s.JSON != nil:
+		steps, _ := model.ParseJSONPath(s.JSON.Path)
+		j := &snapshotv1.LookupJson{MaxDepth: uint32(s.JSON.MaxDepth)}
+		for _, st := range steps {
+			if st.IsIndex {
+				j.Path = append(j.Path, &snapshotv1.LookupJsonStep{Step: &snapshotv1.LookupJsonStep_Index{Index: st.Index}})
+			} else {
+				j.Path = append(j.Path, &snapshotv1.LookupJsonStep{Step: &snapshotv1.LookupJsonStep_Key{Key: st.Key}})
+			}
+		}
+		out.Kind = &snapshotv1.Lookup_Json{Json: j}
 	default:
 		return nil // reported by model.Validate
+	}
+	return out
+}
+
+var browserNames = map[string]snapshotv1.ModernBrowser_Name{
+	"opera":     snapshotv1.ModernBrowser_NAME_OPERA,
+	"msie":      snapshotv1.ModernBrowser_NAME_MSIE,
+	"gecko":     snapshotv1.ModernBrowser_NAME_GECKO,
+	"safari":    snapshotv1.ModernBrowser_NAME_SAFARI,
+	"konqueror": snapshotv1.ModernBrowser_NAME_KONQUEROR,
+}
+
+func browsers(b *model.Browsers) *snapshotv1.Browsers {
+	if b == nil {
+		return nil
+	}
+	out := &snapshotv1.Browsers{
+		ModernUnlisted: b.ModernUnlisted,
+		Ancient:        b.Ancient,
+		Netscape4:      b.Netscape4,
+		ModernValue:    b.ModernValue,
+		AncientValue:   b.AncientValue,
+	}
+	for _, m := range b.Modern {
+		v, _ := model.BrowserVersion(m.Version)
+		out.Modern = append(out.Modern, &snapshotv1.ModernBrowser{Name: browserNames[m.Name], Version: uint32(v)})
 	}
 	return out
 }

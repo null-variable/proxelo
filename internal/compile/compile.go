@@ -542,6 +542,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 		SecureLink:              secureLink(h.SecureLink),
 		BodyInFile:              bodyInFile[h.BodyInFile],
 		EarlyHints:              h.EarlyHints,
+		Browsers:                browsers(h.Browsers),
 	}
 	switch h.MaxBodySize {
 	case "":

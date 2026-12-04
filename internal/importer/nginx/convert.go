@@ -2,6 +2,7 @@ package nginx
 
 import (
 	"fmt"
+	"math"
 	"net"
 	"regexp"
 	"slices"
@@ -446,12 +447,17 @@ func (c *converter) http(h *Directive) {
 			c.charsetMap(d)
 		case "map", "geo", "split_clients":
 			c.lookup(d)
+		case "json_set":
+			c.jsonSet(d, h)
+		case "json_max_depth":
+			c.note(d, Converted, "")
 		}
 	}
 	for _, d := range h.Block {
 		switch d.Name {
 		case "upstream", "log_format", "limit_req_zone", "limit_conn_zone", "proxy_cache_path", "fastcgi_cache_path",
-			"uwsgi_cache_path", "scgi_cache_path", "oidc_provider", "charset_map", "map", "geo", "split_clients":
+			"uwsgi_cache_path", "scgi_cache_path", "oidc_provider", "charset_map", "map", "geo", "split_clients",
+			"json_set", "json_max_depth":
 		case "server":
 			servers = append(servers, d)
 		case "resolver", "resolver_timeout":
@@ -1064,6 +1070,9 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "secure_link", "secure_link_md5", "secure_link_secret":
 		c.secureLink(d, s)
 		return true
+	case "modern_browser", "ancient_browser", "modern_browser_value", "ancient_browser_value":
+		c.browser(d, s)
+		return true
 	case "http2_max_concurrent_streams":
 		s.h2Streams = atou(arg(0))
 		c.note(d, Converted, "")
@@ -1480,15 +1489,18 @@ func (c *converter) limitConnZone(d *Directive) {
 
 var mapVar = regexp.MustCompile(`^\$[a-z0-9_]+$`)
 
-func (c *converter) lookup(d *Directive) {
-	add := func(spec model.LookupSpec, variable string) {
-		v := strings.TrimPrefix(variable, "$")
-		l := &model.Lookup{Meta: meta(model.LookupKind, c.name("lookups", v)), Spec: spec}
-		if strings.ReplaceAll(l.Name, "-", "_") != v {
-			l.Spec.Variable = v
-		}
-		c.cfg.Lookups = append(c.cfg.Lookups, l)
+// addLookup adds a lookup for $variable.
+func (c *converter) addLookup(spec model.LookupSpec, variable string) {
+	v := strings.TrimPrefix(variable, "$")
+	l := &model.Lookup{Meta: meta(model.LookupKind, c.name("lookups", v)), Spec: spec}
+	if strings.ReplaceAll(l.Name, "-", "_") != v {
+		l.Spec.Variable = v
 	}
+	c.cfg.Lookups = append(c.cfg.Lookups, l)
+}
+
+func (c *converter) lookup(d *Directive) {
+	add := c.addLookup
 	switch d.Name {
 	case "map":
 		if len(d.Args) != 2 || !mapVar.MatchString(d.Args[1]) {
@@ -1582,6 +1594,27 @@ func (c *converter) lookup(d *Directive) {
 		add(model.LookupSpec{Type: model.LookupSplit, Source: d.Args[0], Split: t}, d.Args[1])
 		c.note(d, Converted, "")
 	}
+}
+
+// jsonSet converts json_set into a json lookup with the http block's
+// json_max_depth.
+func (c *converter) jsonSet(d *Directive, h *Directive) {
+	if len(d.Args) != 3 || !mapVar.MatchString(d.Args[0]) || !mapVar.MatchString(d.Args[1]) {
+		c.note(d, Unsupported, "needs a $variable, a $source and a path")
+		return
+	}
+	if _, err := model.ParseJSONPath(d.Args[2]); err != nil {
+		c.note(d, Unsupported, "path "+err.Error())
+		return
+	}
+	j := &model.JSONPath{Path: d.Args[2]}
+	for _, m := range h.Block {
+		if m.Name == "json_max_depth" && len(m.Args) == 1 {
+			j.MaxDepth, _ = strconv.Atoi(m.Args[0])
+		}
+	}
+	c.addLookup(model.LookupSpec{Type: model.LookupJSON, Source: d.Args[1], JSON: j}, d.Args[0])
+	c.note(d, Converted, "")
 }
 
 func (c *converter) noteOr(d *Directive, note string) {
@@ -2101,6 +2134,49 @@ func (c *converter) secureLink(d *Directive, s *scope) {
 	}
 	s.secureLink = l
 	s.http.SecureLink = &l
+	c.note(d, Converted, "")
+}
+
+// browser converts the browser module's directives; within a level they
+// add up. Compile merges a level's groups over the enclosing ones.
+func (c *converter) browser(d *Directive, s *scope) {
+	b := &model.Browsers{}
+	if s.http.Browsers != nil {
+		cp := *s.http.Browsers
+		b = &cp
+	}
+	switch d.Name {
+	case "modern_browser":
+		switch {
+		case len(d.Args) == 1 && d.Args[0] == "unlisted":
+			b.ModernUnlisted = true
+		case len(d.Args) == 2:
+			name := strings.ToLower(d.Args[0])
+			if v, ok := model.BrowserVersion(d.Args[1]); !ok || v > math.MaxUint32 || !slices.Contains(model.BrowserNames, name) {
+				c.note(d, Unsupported, "needs a known browser and a version")
+				return
+			}
+			b.Modern = append(slices.Clip(b.Modern), model.ModernBrowser{Name: name, Version: d.Args[1]})
+		default:
+			c.note(d, Unsupported, "needs a browser and a version, or unlisted")
+			return
+		}
+	case "ancient_browser":
+		for _, a := range d.Args {
+			if a == "netscape4" {
+				b.Netscape4 = true
+			} else {
+				b.Ancient = append(slices.Clip(b.Ancient), a)
+			}
+		}
+	case "modern_browser_value":
+		v := firstArg(d.Args)
+		b.ModernValue = &v
+	case "ancient_browser_value":
+		v := firstArg(d.Args)
+		b.AncientValue = &v
+	}
+	s.http.Browsers = b
 	c.note(d, Converted, "")
 }
 

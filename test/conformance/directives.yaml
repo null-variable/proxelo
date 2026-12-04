@@ -235,19 +235,23 @@ directives:
   - name: modern_browser
     module: ngx_http_browser_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.browsers.modern
   - name: ancient_browser
     module: ngx_http_browser_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.browsers.ancient
   - name: modern_browser_value
     module: ngx_http_browser_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.browsers.modernValue
   - name: ancient_browser_value
     module: ngx_http_browser_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.http.browsers.ancientValue
   - name: charset
     module: ngx_http_charset_filter_module
     contexts: [http, server, location, location if]
@@ -1329,11 +1333,15 @@ directives:
   - name: json_set
     module: ngx_http_json_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Lookup.spec.json.path
+    note: paths with an index above 4294967295 are rejected; nginx accepts them but they never match
   - name: json_max_depth
     module: ngx_http_json_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Lookup.spec.json.maxDepth
+    note: per lookup
   - name: limit_conn_zone
     module: ngx_http_limit_conn_module
     contexts: [http]
