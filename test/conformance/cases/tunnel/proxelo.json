@@ -1,0 +1,157 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_tunnel"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_tunnel",
+      "name": "tunnel",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "tunnel.test"
+          }
+        ],
+        "routes": [
+          "rt_tunnel"
+        ]
+      }
+    },
+    {
+      "id": "site_fixed",
+      "name": "fixed",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "fixed.test"
+          }
+        ],
+        "routes": [
+          "rt_fixed"
+        ]
+      }
+    },
+    {
+      "id": "site_plain",
+      "name": "plain",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "plain.test"
+          }
+        ],
+        "routes": [
+          "rt_plain"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_tunnel",
+      "name": "tunnel",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "tunnel",
+          "tunnel": {
+            "upstream": "up_dynamic",
+            "target": "$host:$request_port",
+            "timeouts": {
+              "connect": "5s",
+              "read": "10s"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_fixed",
+      "name": "fixed",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "tunnel",
+          "tunnel": {
+            "upstream": "up_backend"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_plain",
+      "name": "plain",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "plain\n"
+          }
+        }
+      }
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "up_backend",
+      "name": "backend",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18482"
+          }
+        ]
+      }
+    },
+    {
+      "id": "up_dynamic",
+      "name": "dynamic",
+      "spec": {
+        "dynamic": true,
+        "resolver": {
+          "servers": [
+            "127.0.0.1:18496"
+          ],
+          "ipv6": false,
+          "timeout": "5s"
+        }
+      }
+    }
+  ]
+}

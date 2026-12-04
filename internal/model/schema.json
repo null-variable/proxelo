@@ -88,6 +88,11 @@
           "$ref": "#/$defs/StaticAction",
           "x-nullable": true
         },
+        "tunnel": {
+          "$ref": "#/$defs/ProxyAction",
+          "description": "Upstream or target (host:port, such as \"$host:$request_port\"), timeouts, retry on error and timeout, bind and socket settings; a site with a tunnel accepts CONNECT, others answer it 405.",
+          "x-nullable": true
+        },
         "type": {
           "type": "string",
           "enum": [
@@ -98,7 +103,8 @@
             "memcached",
             "grpc",
             "stubStatus",
-            "emptyGif"
+            "emptyGif",
+            "tunnel"
           ]
         }
       },
@@ -109,7 +115,8 @@
         "return",
         "gateway",
         "memcached",
-        "grpc"
+        "grpc",
+        "tunnel"
       ],
       "required": [
         "type"

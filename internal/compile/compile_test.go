@@ -2219,3 +2219,61 @@ func TestDynamicUpstreams(t *testing.T) {
 		t.Errorf("grpc target: %s", got)
 	}
 }
+
+func TestTunnelAction(t *testing.T) {
+	cfg := validConfig()
+	r := cfg.Routes[0]
+	up := cfg.Upstreams[0]
+	r.Spec.Action = model.Action{Type: model.ActionTunnel, Tunnel: &model.ProxyAction{
+		Upstream: up.ID, Timeouts: model.ProxyTimeouts{Connect: "5s", Read: "1m"},
+		Retry: &model.Retry{On: []string{"error"}, Tries: 2}, Bind: "127.0.0.1",
+	}}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pa := snap.GetSites()[0].GetRoutes()[0].GetAction().GetTunnel().GetProxy()
+	if pa == nil || pa.GetConnectTimeoutMs() != 5000 || pa.GetReadTimeoutMs() != 60000 || pa.GetNextUpstreamTries() != 2 ||
+		pa.GetBind() != "127.0.0.1" || pa.GetTarget() != "" {
+		t.Errorf("tunnel = %v", pa)
+	}
+	// A target needs a dynamic upstream, as for proxy.
+	r.Spec.Action.Tunnel.Target = "$host:$request_port"
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "routes[rt_api].spec.action.tunnel.upstream") ||
+		!strings.Contains(err.Error(), "is not dynamic, which a target needs") {
+		t.Errorf("fixed upstream with a target: %v", err)
+	}
+	for _, c := range []struct {
+		set  func(p *model.ProxyAction)
+		want string
+	}{
+		{func(p *model.ProxyAction) { p.Redirects = &model.Redirects{Off: true} }, "tunnel.redirects: is not supported for tunnel"},
+		{func(p *model.ProxyAction) { p.InterceptErrors = true }, "tunnel.interceptErrors: is not supported for tunnel"},
+		{func(p *model.ProxyAction) { p.HideHeaders = []string{"x"} }, "tunnel.hideHeaders: is not supported for tunnel"},
+		{func(p *model.ProxyAction) { p.Buffering = &model.ProxyBuffering{} }, "tunnel.buffering: is not supported for tunnel"},
+		{func(p *model.ProxyAction) { p.LimitRate = "1k" }, "tunnel.limitRate: is not supported for tunnel"},
+		{func(p *model.ProxyAction) { p.Store = &model.UpstreamStore{Path: "/x"} }, "tunnel.store: only for proxy and gateway"},
+		{func(p *model.ProxyAction) { p.Retry = &model.Retry{On: []string{"timeout", "http_502"}} }, "tunnel.retry.on[1]: must be error or timeout"},
+		{func(p *model.ProxyAction) { p.Upstream = "" }, "tunnel.upstream: is required"},
+	} {
+		rr := *r
+		p := model.ProxyAction{Upstream: up.ID}
+		c.set(&p)
+		rr.Spec.Action = model.Action{Type: model.ActionTunnel, Tunnel: &p}
+		if got := fmt.Sprint(model.Validate(&rr)); !strings.Contains(got, c.want) {
+			t.Errorf("want %q, got %s", c.want, got)
+		}
+	}
+	rr := *r
+	rr.Spec.Action = model.Action{Type: model.ActionTunnel}
+	if got := fmt.Sprint(model.Validate(&rr)); !strings.Contains(got, `spec.action.tunnel: is required when type is "tunnel"`) {
+		t.Errorf("missing: %s", got)
+	}
+	rr.Spec.Action = model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: up.ID}, Tunnel: &model.ProxyAction{}}
+	if got := fmt.Sprint(model.Validate(&rr)); !strings.Contains(got, `spec.action.tunnel: must be empty when type is "proxy"`) {
+		t.Errorf("both: %s", got)
+	}
+	if id, path := (&model.Action{Tunnel: &model.ProxyAction{Upstream: "u"}}).Upstream(); id != "u" || path != "spec.action.tunnel.upstream" {
+		t.Errorf("Upstream() = %q %q", id, path)
+	}
+}

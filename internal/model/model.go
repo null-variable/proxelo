@@ -805,6 +805,8 @@ const (
 	ActionStubStatus ActionType = "stubStatus"
 	// nginx empty_gif: a 1x1 transparent GIF for GET and HEAD.
 	ActionEmptyGif ActionType = "emptyGif"
+	// nginx tunnel_pass: an HTTP/1.1 CONNECT relayed to the upstream.
+	ActionTunnel ActionType = "tunnel"
 )
 
 // Action carries the settings for Type and nothing else.
@@ -817,6 +819,10 @@ type Action struct {
 	Gateway   *GatewayAction   `json:"gateway,omitempty"`
 	Memcached *MemcachedAction `json:"memcached,omitempty"`
 	Grpc      *ProxyAction     `json:"grpc,omitempty"`
+	// Upstream or target (host:port, such as "$host:$request_port"),
+	// timeouts, retry on error and timeout, bind and socket settings; a
+	// site with a tunnel accepts CONNECT, others answer it 405.
+	Tunnel *ProxyAction `json:"tunnel,omitempty"`
 }
 
 // Upstream returns the upstream ID the action sends requests to, if any.
@@ -830,6 +836,8 @@ func (a *Action) Upstream() (string, string) {
 		return a.Memcached.Upstream, "spec.action.memcached.upstream"
 	case a.Grpc != nil:
 		return a.Grpc.Upstream, "spec.action.grpc.upstream"
+	case a.Tunnel != nil:
+		return a.Tunnel.Upstream, "spec.action.tunnel.upstream"
 	}
 	return "", ""
 }

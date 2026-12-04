@@ -1712,6 +1712,7 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 	}{
 		{ActionStatic, a.Static != nil}, {ActionProxy, a.Proxy != nil}, {ActionReturn, a.Return != nil},
 		{ActionGateway, a.Gateway != nil}, {ActionMemcached, a.Memcached != nil}, {ActionGrpc, a.Grpc != nil},
+		{ActionTunnel, a.Tunnel != nil},
 	} {
 		if o.set && o.t != a.Type {
 			es.add("spec.action."+string(o.t), "must be empty when type is %q", a.Type)
@@ -1779,6 +1780,34 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		if a.Grpc.Buffering != nil {
 			es.add("spec.action.grpc.buffering", "is not supported for grpc")
 		}
+	case ActionTunnel:
+		if a.Tunnel == nil {
+			es.add("spec.action.tunnel", "is required when type is %q", a.Type)
+			return
+		}
+		t := a.Tunnel
+		t.validate(es, "spec.action.tunnel")
+		t.onlyProxyOrGateway(es, "spec.action.tunnel")
+		for _, f := range []struct {
+			name string
+			set  bool
+		}{
+			{"redirects", t.Redirects != nil}, {"cookies", t.Cookies != nil}, {"request", t.Request != nil},
+			{"passTrailers", t.PassTrailers}, {"interceptErrors", t.InterceptErrors},
+			{"passHeaders", len(t.PassHeaders) > 0}, {"hideHeaders", len(t.HideHeaders) > 0},
+			{"limitRate", t.LimitRate != ""}, {"buffering", t.Buffering != nil},
+		} {
+			if f.set {
+				es.add("spec.action.tunnel."+f.name, "is not supported for tunnel")
+			}
+		}
+		if r := t.Retry; r != nil {
+			for i, on := range r.On {
+				if on != "error" && on != "timeout" {
+					es.add(fmt.Sprintf("spec.action.tunnel.retry.on[%d]", i), "must be error or timeout for tunnel")
+				}
+			}
+		}
 	case ActionMemcached:
 		if a.Memcached == nil {
 			es.add("spec.action.memcached", "is required when type is %q", a.Type)
@@ -1816,8 +1845,8 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		}
 		a.Return.validate(es, "spec.action.return")
 	default:
-		es.add("spec.action.type", "must be one of %q, %q, %q, %q, %q, %q, %q, %q",
-			ActionStatic, ActionProxy, ActionReturn, ActionGateway, ActionMemcached, ActionGrpc, ActionStubStatus, ActionEmptyGif)
+		es.add("spec.action.type", "must be one of %q, %q, %q, %q, %q, %q, %q, %q, %q",
+			ActionStatic, ActionProxy, ActionReturn, ActionGateway, ActionMemcached, ActionGrpc, ActionStubStatus, ActionEmptyGif, ActionTunnel)
 	}
 }
 

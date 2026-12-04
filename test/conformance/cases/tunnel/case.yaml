@@ -1,0 +1,24 @@
+directives:
+  - ngx_http_tunnel_module/tunnel_pass
+  - ngx_http_tunnel_module/tunnel_connect_timeout
+  - ngx_http_tunnel_module/tunnel_read_timeout
+# nginx tunnel_pass: HTTP/1.1 CONNECT relayed to the upstream once it is
+# connected, the bytes after the head going first.
+requests:
+  # $host:$request_port of the request line, resolved per request; an
+  # HTTP request goes through the tunnel to the echo.
+  - {stream: 18480, keepOpen: true, body: "CONNECT app.test:18481 HTTP/1.1\r\nHost: tunnel.test\r\n\r\nGET /through HTTP/1.1\r\nHost: inner\r\nConnection: close\r\n\r\n"}
+  # An address needs no lookup; the Host header does not pick the target.
+  - {stream: 18480, keepOpen: true, body: "CONNECT 127.0.0.1:18483 HTTP/1.1\r\nHost: tunnel.test\r\n\r\nGET /ip HTTP/1.1\r\nHost: inner\r\nConnection: close\r\n\r\n"}
+  # A named upstream: the request line's target does not matter.
+  - {stream: 18480, keepOpen: true, body: "CONNECT fixed.test:1 HTTP/1.1\r\nHost: fixed.test\r\n\r\nGET /fixed HTTP/1.1\r\nHost: inner\r\nConnection: close\r\n\r\n"}
+  # An unknown name and a closed port are 502.
+  - {stream: 18480, keepOpen: true, body: "CONNECT missing.example:80 HTTP/1.1\r\nHost: tunnel.test\r\n\r\n"}
+  - {stream: 18480, keepOpen: true, body: "CONNECT 127.0.0.1:18499 HTTP/1.1\r\nHost: tunnel.test\r\n\r\n"}
+  # Other methods to a tunnel, CONNECT to a server without one or over
+  # HTTP/1.0: 405. A body or a target without a port: 400.
+  - {target: "/", headers: {Host: tunnel.test}}
+  - {stream: 18480, keepOpen: true, body: "CONNECT a.test:80 HTTP/1.1\r\nHost: plain.test\r\n\r\n"}
+  - {stream: 18480, keepOpen: true, body: "CONNECT app.test:18481 HTTP/1.0\r\nHost: tunnel.test\r\n\r\n"}
+  - {stream: 18480, keepOpen: true, body: "CONNECT app.test:18481 HTTP/1.1\r\nHost: tunnel.test\r\nContent-Length: 2\r\n\r\nab"}
+  - {stream: 18480, keepOpen: true, body: "CONNECT app.test HTTP/1.1\r\nHost: tunnel.test\r\n\r\n"}

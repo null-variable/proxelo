@@ -302,10 +302,11 @@ const (
 	modSCGI
 	modGrpc
 	modMemcached
+	modTunnel
 	numModules
 )
 
-var modulePrefixes = [numModules]string{"proxy_", "fastcgi_", "uwsgi_", "scgi_", "grpc_", "memcached_"}
+var modulePrefixes = [numModules]string{"proxy_", "fastcgi_", "uwsgi_", "scgi_", "grpc_", "memcached_", "tunnel_"}
 
 // moduleOf splits an upstream module directive into its module and the
 // name without the prefix.
@@ -1104,7 +1105,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		"fastcgi_busy_buffers_size", "fastcgi_max_temp_file_size", "fastcgi_temp_file_write_size",
 		"uwsgi_buffers", "uwsgi_buffer_size", "uwsgi_busy_buffers_size", "uwsgi_max_temp_file_size", "uwsgi_temp_file_write_size",
 		"scgi_buffers", "scgi_buffer_size", "scgi_busy_buffers_size", "scgi_max_temp_file_size", "scgi_temp_file_write_size",
-		"grpc_buffer_size", "memcached_buffer_size", "http2_recv_buffer_size", "http2_pool_size", "http2_chunk_size",
+		"grpc_buffer_size", "memcached_buffer_size", "tunnel_buffer_size", "http2_recv_buffer_size", "http2_pool_size", "http2_chunk_size",
 		"http2_body_preread_size", "http2_streams_index_size", "http2_max_field_size", "http2_max_header_size":
 		c.note(d, Replaced, "the proxy uses fixed buffers, timeouts and HTTP/1.1 upstream connections")
 		return true
@@ -1112,10 +1113,10 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		c.note(d, Replaced, lowatNote)
 		return true
 	case "resolver", "resolver_timeout":
-		// In server and location nginx uses it only for proxy_pass with
-		// variables, whose dynamic upstream gets it.
+		// In server and location nginx uses it only for proxy_pass and
+		// tunnel_pass with variables, whose dynamic upstream gets it.
 		s.resolver = levelResolver(s.resolver, d)
-		c.note(d, Replaced, "only for proxy_pass with variables; upstream resolve targets use the http or upstream resolver")
+		c.note(d, Replaced, "only for proxy_pass and tunnel_pass with variables; upstream resolve targets use the http or upstream resolver")
 		return true
 	case "error_log", "log_not_found", "open_log_file_cache":
 		c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
@@ -1938,7 +1939,7 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 	case "next_upstream_timeout":
 		u.nextTimeout = zeroOff(duration(arg(0)))
 	case "send_lowat":
-		if m != modProxy && m != modFastCGI {
+		if m != modProxy && m != modFastCGI && m != modTunnel {
 			return false, true
 		}
 		c.note(d, Replaced, lowatNote)

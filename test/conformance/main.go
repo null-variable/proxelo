@@ -253,6 +253,10 @@ type Req struct {
 	EarlyData bool `yaml:"earlyData,omitempty"`
 	// Resume a TLS 1.2 session by ID, without tickets.
 	TLS12 bool `yaml:"tls12,omitempty"`
+	// With stream: keep the write side open and read until the server
+	// closes or is quiet for a second (a CONNECT tunnel ends when the
+	// client's side does, as nginx tunnel_pass).
+	KeepOpen bool `yaml:"keepOpen,omitempty"`
 }
 
 func (r Req) String() string {
@@ -730,16 +734,33 @@ func sendStream(ctx context.Context, r Req, up *echo) Response {
 	if _, err := io.WriteString(c, strings.ReplaceAll(r.Body, `\r\n`, "\r\n")); err != nil {
 		return Response{Err: err.Error()}
 	}
-	c.CloseWrite()
-	raw, err := io.ReadAll(c)
-	if err != nil {
-		return Response{Err: err.Error()}
+	var raw []byte
+	if r.KeepOpen {
+		buf := make([]byte, 4096)
+		for {
+			c.SetReadDeadline(time.Now().Add(time.Second))
+			n, err := c.Read(buf)
+			raw = append(raw, buf[:n]...)
+			if err != nil {
+				break
+			}
+		}
+	} else {
+		c.CloseWrite()
+		if raw, err = io.ReadAll(c); err != nil {
+			return Response{Err: err.Error()}
+		}
 	}
 	body := raw
 	out := Response{Headers: map[string]string{}, Upstream: up.last(), Cert: cert}
 	if resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(raw)), nil); err == nil {
 		if b, err := io.ReadAll(resp.Body); err == nil {
-			body = b
+			body = signed(b)
+			if grew := len(body) - len(b); grew != 0 {
+				if n, err := strconv.Atoi(resp.Header.Get("Content-Length")); err == nil {
+					resp.Header.Set("Content-Length", strconv.Itoa(n+grew))
+				}
+			}
 			// As in send: the decoded body is what must match.
 			if strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") && len(b) > 0 {
 				zr, err := gzip.NewReader(bytes.NewReader(b))
@@ -759,6 +780,12 @@ func sendStream(ctx context.Context, r Req, up *echo) Response {
 	sum := sha256.Sum256(body)
 	out.BodyHash, out.BodyLen, out.Body = hex.EncodeToString(sum[:8]), len(body), preview(body)
 	return out
+}
+
+// signed is body with nginx's name in a generated error page replaced by
+// proxelo's, the only expected difference in them.
+func signed(body []byte) []byte {
+	return bytes.Replace(body, []byte("<hr><center>nginx</center>"), []byte("<hr><center>proxelo</center>"), 1)
 }
 
 // sendTLS sends r over TLS, recording the handshake: its error (only the
@@ -865,9 +892,7 @@ func send(ctx context.Context, client *http.Client, r Req, up *echo, scheme ...s
 			return Response{Err: "bad gzip body: " + err.Error()}
 		}
 	}
-	// Generated error pages name the server; that is the only expected
-	// difference in them.
-	normalized := bytes.Replace(body, []byte("<hr><center>nginx</center>"), []byte("<hr><center>proxelo</center>"), 1)
+	normalized := signed(body)
 	// Multipart boundaries are counters local to each server.
 	if b, ok := strings.CutPrefix(resp.Header.Get("Content-Type"), "multipart/byteranges; boundary="); ok {
 		normalized = bytes.ReplaceAll(normalized, []byte(b), []byte("BOUNDARY"))

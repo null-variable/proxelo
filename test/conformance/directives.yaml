@@ -2460,55 +2460,73 @@ directives:
   - name: tunnel_pass
     module: ngx_http_tunnel_module
     contexts: [server, location, location if]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.upstream, target
+    note: without an argument $host:$request_port, resolved per request through a dynamic upstream; CONNECT over HTTP/1.1 only, as nginx
   - name: tunnel_bind
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Route.spec.action.tunnel.bind
+    note: no transparent
   - name: tunnel_socket_keepalive
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.socketKeepalive
   - name: tunnel_socket_rcvbuf
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.socket.rcvbuf
   - name: tunnel_socket_sndbuf
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.socket.sndbuf
   - name: tunnel_connect_timeout
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.timeouts.connect
   - name: tunnel_send_timeout
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: partial
+    field: Route.spec.action.tunnel.timeouts.send
+    note: for what the client sent with the head; once the tunnel is open writes are bounded by tunnel_read_timeout
   - name: tunnel_send_lowat
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: fixed
+    note: SO_SNDLOWAT is not set; Linux nginx ignores it too
   - name: tunnel_buffer_size
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: fixed 16k
   - name: tunnel_read_timeout
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.timeouts.read
+    note: idle time in either direction once the tunnel is open, which also bounds writes
   - name: tunnel_next_upstream
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.retry.on
+    note: error and timeout
   - name: tunnel_next_upstream_tries
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.retry.tries
   - name: tunnel_next_upstream_timeout
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.tunnel.nextUpstreamTimeout
   - name: hash
     module: ngx_http_upstream_hash_module
     contexts: [upstream]

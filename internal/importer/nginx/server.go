@@ -928,7 +928,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	var children []*Directive
 	var action *model.Action
 	var tryFiles []string
-	var proxyPass, fastcgiPass, uwsgiPass, scgiPass, grpcPass, memcachedPass *Directive
+	var proxyPass, fastcgiPass, uwsgiPass, scgiPass, grpcPass, memcachedPass, tunnelPass *Directive
 	var memcachedKey string
 	stubStatus, emptyGif := false, false
 	// if blocks converted so far, to name their routes.
@@ -948,6 +948,8 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			scgiPass = e
 		case "grpc_pass":
 			grpcPass = e
+		case "tunnel_pass":
+			tunnelPass = e
 		case "memcached_pass":
 			memcachedPass = e
 		case "stub_status":
@@ -1025,6 +1027,8 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			p := c.proxyBase(up, sc, modGrpc)
 			action = &model.Action{Type: model.ActionGrpc, Grpc: &p}
 		}
+	case tunnelPass != nil:
+		action = c.tunnelPass(tunnelPass, sc)
 	case memcachedPass != nil:
 		if up, ok := c.passUpstream(memcachedPass, nil, ""); ok {
 			p := c.proxyBase(up, sc, modMemcached)
@@ -1380,6 +1384,39 @@ func (c *converter) variablePass(d *Directive, sc scope) *model.Action {
 		p.Request = &rq
 	}
 	return &model.Action{Type: model.ActionProxy, Proxy: &p}
+}
+
+// tunnelPass converts tunnel_pass: without an argument the target is
+// $host:$request_port, the host the CONNECT names; one with variables goes
+// through the resolver's dynamic upstream, as proxy_pass with variables.
+func (c *converter) tunnelPass(d *Directive, sc scope) *model.Action {
+	target := "$host:$request_port"
+	if len(d.Args) > 0 {
+		target = d.Args[0]
+	}
+	var p model.ProxyAction
+	if strings.Contains(target, "$") {
+		id, _ := c.dynamicUpstream(sc.resolver, false, nil)
+		p = c.proxyBase(id, sc, modTunnel)
+		p.Target = target
+		if sc.resolver == nil {
+			c.note(d, ConvertedWithNote, "without a resolver only upstream names and IP addresses work, as in nginx")
+		} else {
+			c.note(d, Converted, "")
+		}
+	} else {
+		// passUpstream refuses unix: sockets.
+		up, ok := c.passUpstream(d, nil, "")
+		if !ok {
+			return nil
+		}
+		p = c.proxyBase(up, sc, modTunnel)
+	}
+	if p.Retry != nil {
+		// tunnel_next_upstream takes error, timeout and off only.
+		p.Retry.On = slices.DeleteFunc(p.Retry.On, func(on string) bool { return on != "error" && on != "timeout" })
+	}
+	return &model.Action{Type: model.ActionTunnel, Tunnel: &p}
 }
 
 // dynamicUpstream is the dynamic upstream of resolver r, made once per

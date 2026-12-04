@@ -2825,7 +2825,7 @@ stream {
 		"resolver3":    "converted ",
 		"proxy_pass7":  "converted ",
 		"proxy_pass8":  "converted ",
-		"resolver9":    "replaced only for proxy_pass with variables; upstream resolve targets use the http or upstream resolver",
+		"resolver9":    "replaced only for proxy_pass and tunnel_pass with variables; upstream resolve targets use the http or upstream resolver",
 		"proxy_pass9":  "converted ",
 		"proxy_pass10": "unsupported the scheme of a target with variables must be http:// or https://",
 		"proxy_pass11": "converted ",
@@ -2901,5 +2901,123 @@ http {
 	}
 	if u := cfg.Upstreams[0]; !u.Spec.Dynamic || u.Spec.Resolver != nil {
 		t.Errorf("upstream = %+v", u.Spec)
+	}
+}
+
+func TestTunnelPass(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream backend { server 127.0.0.1:9000; }
+    server {
+        listen 80;
+        resolver 127.0.0.53 valid=30s;
+        tunnel_connect_timeout 5s;
+        tunnel_next_upstream error timeout off;
+        location / {
+            tunnel_pass;
+            tunnel_read_timeout 1m;
+            tunnel_send_lowat 4k;
+            tunnel_buffer_size 8k;
+            tunnel_bind 127.0.0.1;
+            tunnel_socket_keepalive on;
+            tunnel_socket_rcvbuf 64k;
+            tunnel_next_upstream error timeout;
+            tunnel_next_upstream_tries 2;
+            tunnel_next_upstream_timeout 10s;
+        }
+        location /fixed { tunnel_pass backend; tunnel_bind 127.0.0.1 transparent; }
+        location /unix { tunnel_pass unix:/tmp/s; }
+    }
+    server {
+        listen 81;
+        location /x { tunnel_pass $http_x_target; tunnel_next_upstream error http_502; }
+    }
+}`})
+	byPath := map[string]*model.Route{}
+	for _, r := range cfg.Routes {
+		if _, ok := byPath[r.Spec.Match.Path.Value]; !ok {
+			byPath[r.Spec.Match.Path.Value] = r
+		}
+	}
+	a := byPath["/"].Spec.Action
+	if a.Type != model.ActionTunnel || a.Tunnel == nil {
+		t.Fatalf("/ action = %+v", a)
+	}
+	p := a.Tunnel
+	if p.Target != "$host:$request_port" {
+		t.Errorf("target = %q", p.Target)
+	}
+	var up *model.Upstream
+	for _, u := range cfg.Upstreams {
+		if u.ID == p.Upstream {
+			up = u
+		}
+	}
+	if up == nil || !up.Spec.Dynamic || up.Spec.Resolver == nil || up.Spec.Resolver.Valid != "30s" {
+		t.Errorf("upstream = %+v", up)
+	}
+	if p.Timeouts.Connect != "5s" || p.Timeouts.Read != "1m" || p.Bind != "127.0.0.1" || !p.SocketKeepalive ||
+		p.Socket == nil || p.Socket.Rcvbuf != "64k" || p.NextUpstreamTimeout != "10s" {
+		t.Errorf("tunnel = %+v", p)
+	}
+	if p.Retry == nil || !slices.Equal(p.Retry.On, []string{"error", "timeout"}) || p.Retry.Tries != 2 {
+		t.Errorf("retry = %+v", p.Retry)
+	}
+	var other *model.ProxyAction
+	for _, r := range cfg.Routes {
+		if r.Spec.Action.Type == model.ActionTunnel && r.Spec.Action.Tunnel.Target == "$http_x_target" {
+			other = r.Spec.Action.Tunnel
+		}
+	}
+	// No resolver there, so another dynamic upstream; http_502 is not a
+	// tunnel condition.
+	if other == nil || other.Upstream == p.Upstream || other.Retry == nil || !slices.Equal(other.Retry.On, []string{"error"}) {
+		t.Errorf("listen 81 tunnel = %+v", other)
+	}
+	f := byPath["/fixed"].Spec.Action
+	if f.Type != model.ActionTunnel || f.Tunnel.Target != "" || f.Tunnel.Upstream == p.Upstream {
+		t.Errorf("/fixed = %+v", f.Tunnel)
+	}
+	if u := byPath["/unix"]; u != nil && u.Spec.Action.Type == model.ActionTunnel {
+		t.Errorf("/unix = %+v", u.Spec.Action)
+	}
+	want := map[string]string{
+		"tunnel_pass:10":             "converted ",
+		"tunnel_send_lowat:12":       "replaced SO_SNDLOWAT",
+		"tunnel_buffer_size:13":      "replaced the proxy uses fixed buffers",
+		"tunnel_bind:21":             "unsupported transparent binding",
+		"tunnel_pass:21":             "converted ",
+		"tunnel_pass:22":             "unsupported unix sockets",
+		"tunnel_next_upstream:8":     "converted ",
+		"tunnel_connect_timeout:7":   "converted ",
+		"tunnel_socket_keepalive:15": "converted ",
+		"tunnel_pass:26":             "convertedWithNote without a resolver",
+	}
+	for _, e := range rep.Entries {
+		k := fmt.Sprintf("%s:%d", e.Directive, e.Line)
+		if w, ok := want[k]; ok {
+			if got := string(e.Class) + " " + e.Note; !strings.HasPrefix(got, w) {
+				t.Errorf("%s: %q, want prefix %q", k, got, w)
+			}
+			delete(want, k)
+		}
+	}
+	for k := range want {
+		t.Errorf("no report entry for %s", k)
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tunnels := 0
+	for _, st := range snap.Sites {
+		for _, r := range st.Routes {
+			if r.GetAction().GetTunnel() != nil {
+				tunnels++
+			}
+		}
+	}
+	if tunnels != 3 {
+		t.Errorf("tunnels in the snapshot = %d", tunnels)
 	}
 }
