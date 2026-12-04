@@ -3111,3 +3111,44 @@ http {
 		t.Error("/ has an ancient value")
 	}
 }
+
+func TestMP4(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    mp4_buffer_size 1m;
+    server {
+        listen 80;
+        root /srv;
+        mp4_start_key_frame on;
+        location /v/ {
+            mp4;
+            flv;
+            mp4_max_buffer_size 20m;
+            location /v/inner/ { }
+        }
+        location /plain/ { }
+        location /off/ { mp4; mp4_start_key_frame off; }
+    }
+}`})
+	for _, e := range rep.Entries {
+		if strings.HasPrefix(e.Directive, "mp4") && e.Class != Converted {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	got := map[string]string{}
+	for _, r := range cfg.Routes {
+		if st := r.Spec.Action.Static; st != nil {
+			got[r.Spec.Match.Path.Value] = fmt.Sprintf("%+v %v", st.MP4, st.FLV)
+		}
+	}
+	for p, w := range map[string]string{
+		"/v/":       "&{BufferSize:1m MaxBufferSize:20m StartKeyFrame:true} true",
+		"/v/inner/": "<nil> false",
+		"/plain/":   "<nil> false",
+		"/off/":     "&{BufferSize:1m MaxBufferSize: StartKeyFrame:false} false",
+	} {
+		if got[p] != w {
+			t.Errorf("%s: %s, want %s", p, got[p], w)
+		}
+	}
+}

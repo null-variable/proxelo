@@ -1504,19 +1504,23 @@ directives:
   - name: mp4
     module: ngx_http_mp4_module
     contexts: [location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.static.mp4
   - name: mp4_buffer_size
     module: ngx_http_mp4_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.static.mp4.bufferSize
   - name: mp4_max_buffer_size
     module: ngx_http_mp4_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.static.mp4.maxBufferSize
   - name: mp4_start_key_frame
     module: ngx_http_mp4_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Route.spec.action.static.mp4.startKeyFrame
   - name: perl_modules
     module: ngx_http_perl_module
     contexts: [http]

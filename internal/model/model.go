@@ -995,6 +995,23 @@ type StaticAction struct {
 	DAV *DAV `json:"dav,omitempty"`
 	// Serve .flv files from ?start=N (nginx flv).
 	FLV bool `json:"flv,omitempty"`
+	// Cut MP4 files at ?start= and ?end= seconds (nginx mp4). Nil: off.
+	MP4 *MP4 `json:"mp4,omitempty"`
+}
+
+// MP4 is nginx mp4: a request with ?start= or ?end= gets the file from the
+// sample at that time to the one at the end time, with its moov atom
+// rewritten to match.
+type MP4 struct {
+	// Bytes read at a time while looking for the moov atom
+	// (mp4_buffer_size). Empty: 512k.
+	BufferSize string `json:"bufferSize,omitempty"`
+	// Largest moov atom read; a larger one is a 500
+	// (mp4_max_buffer_size). Empty: 10m.
+	MaxBufferSize string `json:"maxBufferSize,omitempty"`
+	// Start at the key frame before ?start= and hide the frames before the
+	// requested time (mp4_start_key_frame).
+	StartKeyFrame bool `json:"startKeyFrame,omitempty"`
 }
 
 type AutoindexFormat string

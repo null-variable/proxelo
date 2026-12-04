@@ -1,0 +1,125 @@
+{
+  "listeners": [
+    {
+      "id": "lst_main",
+      "name": "main",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_main"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_main",
+      "name": "main",
+      "spec": {
+        "listeners": [
+          "lst_main"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_v",
+          "rt_key",
+          "rt_small"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_v",
+      "name": "v",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/v/"
+          }
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www",
+            "mp4": {
+              "bufferSize": "16k"
+            }
+          }
+        },
+        "children": [
+          "rt_nested"
+        ]
+      }
+    },
+    {
+      "id": "rt_nested",
+      "name": "nested",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/v/nested/"
+          }
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www/v/",
+            "alias": true
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_key",
+      "name": "key",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/key/"
+          }
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www/v/",
+            "alias": true,
+            "mp4": {
+              "bufferSize": "16k",
+              "startKeyFrame": true
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_small",
+      "name": "small",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/small/"
+          }
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/srv/www/v/",
+            "alias": true,
+            "mp4": {
+              "bufferSize": "1k",
+              "maxBufferSize": "2k"
+            }
+          }
+        }
+      }
+    }
+  ]
+}

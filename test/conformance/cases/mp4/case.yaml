@@ -1,0 +1,29 @@
+directives: [mp4, mp4_buffer_size, mp4_max_buffer_size, mp4_start_key_frame]
+# mp4 cuts at ?start= and ?end= seconds (the answer is the cut file, byte
+# for byte); without a start or an end above zero the file is sent whole; a
+# start past the end and a moov above mp4_max_buffer_size are 500; a cut
+# takes one range at most and its own validators. Nested locations do not
+# inherit mp4. mp4_start_key_frame starts at the key frame before.
+ignore: [last-modified, etag]
+requests:
+  - {target: "/v/small.mp4?start=1.5", headers: {Host: example.com}}
+  - {target: "/v/small.mp4?start=1.5&end=2.5", headers: {Host: example.com}}
+  - {target: "/v/small.mp4?end=1", headers: {Host: example.com}}
+  - {target: "/v/small.mp4?x=1&START=.75", headers: {Host: example.com}}
+  - {target: "/v/small.mp4?start=3&end=2", headers: {Host: example.com}}
+  - {target: "/v/small.mp4?start=abc", headers: {Host: example.com}}
+  - {target: "/v/small.mp4?end=0", headers: {Host: example.com}}
+  - {target: "/v/small.mp4?start=5", headers: {Host: example.com}}
+  - {target: "/v/vfast.mp4?start=1.5", headers: {Host: example.com}}
+  - {target: "/v/vfast.mp4?start=0", headers: {Host: example.com}}
+  - {target: "/v/nested/small.mp4?start=1.5", headers: {Host: example.com}}
+  - {target: "/key/small.mp4?start=1.55", headers: {Host: example.com}}
+  - {target: "/key/vfast.mp4?start=1.55&end=3", headers: {Host: example.com}}
+  - {target: "/small/small.mp4?start=1.5", headers: {Host: example.com}}
+  - {target: "/small/vfast.mp4?start=1.5", headers: {Host: example.com}}
+  - {target: "/v/small.mp4?start=1.5", headers: {Host: example.com, Range: "bytes=10-19"}}
+  - {target: "/v/small.mp4?start=1.5", headers: {Host: example.com, Range: "bytes=-6000"}}
+  - {target: "/v/small.mp4?start=1.5", headers: {Host: example.com, Range: "bytes=0-9,20-29"}}
+  - {target: "/v/small.mp4?start=1.5", headers: {Host: example.com, Range: "bytes=0-9, 900000-"}}
+  - {target: "/v/small.mp4?start=1.5", headers: {Host: example.com, Range: "bytes=900000-"}}
+  - {method: HEAD, target: "/v/small.mp4?start=1.5", headers: {Host: example.com}}

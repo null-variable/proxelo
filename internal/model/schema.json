@@ -2229,6 +2229,29 @@
         "type"
       ]
     },
+    "MP4": {
+      "type": "object",
+      "description": "MP4 is nginx mp4: a request with ?start= or ?end= gets the file from the sample at that time to the one at the end time, with its moov atom rewritten to match.",
+      "properties": {
+        "bufferSize": {
+          "type": "string",
+          "description": "Bytes read at a time while looking for the moov atom (mp4_buffer_size). Empty: 512k."
+        },
+        "maxBufferSize": {
+          "type": "string",
+          "description": "Largest moov atom read; a larger one is a 500 (mp4_max_buffer_size). Empty: 10m."
+        },
+        "startKeyFrame": {
+          "type": "boolean",
+          "description": "Start at the key frame before ?start= and hide the frames before the requested time (mp4_start_key_frame)."
+        }
+      },
+      "x-order": [
+        "bufferSize",
+        "maxBufferSize",
+        "startKeyFrame"
+      ]
+    },
     "MapEntry": {
       "type": "object",
       "properties": {
@@ -3678,6 +3701,11 @@
             "type": "string"
           }
         },
+        "mp4": {
+          "$ref": "#/$defs/MP4",
+          "description": "Cut MP4 files at ?start= and ?end= seconds (nginx mp4). Nil: off.",
+          "x-nullable": true
+        },
         "randomIndex": {
           "type": "boolean",
           "description": "Send a request for a directory to a random file in it (nginx random_index)."
@@ -3699,7 +3727,8 @@
         "autoindex",
         "randomIndex",
         "dav",
-        "flv"
+        "flv",
+        "mp4"
       ],
       "required": [
         "root"

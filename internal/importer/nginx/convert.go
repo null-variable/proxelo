@@ -217,6 +217,9 @@ type scope struct {
 	randomIndex bool
 	dav         *model.DAV
 	flv         bool
+	// mp4 in this location, and the mp4_* settings that apply.
+	mp4On bool
+	mp4   model.MP4
 	// ssi on|off and the ssi_* settings; add_before_body, add_after_body
 	// and addition_types; mirror (nil: off) and mirror_request_body off.
 	ssiOn  bool
@@ -623,6 +626,14 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.randomIndex = arg(0) == "on"
 	case "flv":
 		s.flv = true
+	case "mp4":
+		s.mp4On = true
+	case "mp4_buffer_size":
+		s.mp4.BufferSize = arg(0)
+	case "mp4_max_buffer_size":
+		s.mp4.MaxBufferSize = arg(0)
+	case "mp4_start_key_frame":
+		s.mp4.StartKeyFrame = arg(0) == "on"
 	case "dav_methods", "create_full_put_path", "min_delete_depth", "dav_access":
 		if s.dav == nil {
 			s.dav = &model.DAV{}

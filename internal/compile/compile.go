@@ -960,6 +960,11 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 				ApproximateSize: ai.ApproximateSize,
 			}
 		}
+		if m := a.Static.MP4; m != nil {
+			buffer, _ := model.ParseSize(m.BufferSize)
+			maxBuffer, _ := model.ParseSize(m.MaxBufferSize)
+			sa.Mp4 = &snapshotv1.Mp4{BufferSize: uint32(buffer), MaxBufferSize: uint32(maxBuffer), StartKeyFrame: m.StartKeyFrame}
+		}
 		if d := a.Static.DAV; d != nil {
 			access, _ := strconv.ParseUint(d.Access, 8, 32)
 			sa.Dav = &snapshotv1.Dav{

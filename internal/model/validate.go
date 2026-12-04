@@ -1913,6 +1913,16 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 				es.add("spec.action.static.autoindex.format", "must be html, json, jsonp or xml")
 			}
 		}
+		if m := a.Static.MP4; m != nil {
+			for _, f := range []struct{ field, v string }{{"bufferSize", m.BufferSize}, {"maxBufferSize", m.MaxBufferSize}} {
+				if f.v == "" {
+					continue
+				}
+				if n, err := ParseSize(f.v); err != nil || n == 0 || n > math.MaxUint32 {
+					es.add("spec.action.static.mp4."+f.field, "must be a size from 1 to 4g-1, such as 512k")
+				}
+			}
+		}
 		if d := a.Static.DAV; d != nil {
 			if len(d.Methods) == 0 {
 				es.add("spec.action.static.dav.methods", "at least one method is required")

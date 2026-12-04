@@ -2277,3 +2277,45 @@ func TestTunnelAction(t *testing.T) {
 		t.Errorf("Upstream() = %q %q", id, path)
 	}
 }
+
+func TestMP4Static(t *testing.T) {
+	cfg := validConfig()
+	r := cfg.Routes[0]
+	r.Spec.Action = model.Action{Type: model.ActionStatic, Static: &model.StaticAction{Root: "/srv",
+		MP4: &model.MP4{BufferSize: "1m", MaxBufferSize: "20m", StartKeyFrame: true}}}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := snap.GetSites()[0].GetRoutes()[0].GetAction().GetStatic().GetMp4()
+	if m.GetBufferSize() != 1<<20 || m.GetMaxBufferSize() != 20<<20 || !m.GetStartKeyFrame() {
+		t.Errorf("mp4 = %v", m)
+	}
+	r.Spec.Action.Static.MP4 = &model.MP4{}
+	snap, err = Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m = snap.GetSites()[0].GetRoutes()[0].GetAction().GetStatic().GetMp4()
+	if m == nil || m.GetBufferSize() != 0 || m.GetMaxBufferSize() != 0 || m.GetStartKeyFrame() {
+		t.Errorf("default mp4 = %v", m)
+	}
+	for _, c := range []struct{ buffer, max, field string }{
+		{"0", "", "bufferSize"}, {"x", "", "bufferSize"}, {"", "4g", "maxBufferSize"}, {"", "4294967295", ""},
+	} {
+		r.Spec.Action.Static.MP4 = &model.MP4{BufferSize: c.buffer, MaxBufferSize: c.max}
+		_, err := Compile(cfg, 1)
+		if c.field == "" {
+			if err != nil {
+				t.Errorf("%+v: %v", c, err)
+			}
+		} else if err == nil || !strings.Contains(err.Error(), "spec.action.static.mp4."+c.field) {
+			t.Errorf("%+v: %v", c, err)
+		}
+	}
+	r.Spec.Action.Static.MP4 = nil
+	snap, _ = Compile(cfg, 1)
+	if snap.GetSites()[0].GetRoutes()[0].GetAction().GetStatic().GetMp4() != nil {
+		t.Error("mp4 without MP4")
+	}
+}

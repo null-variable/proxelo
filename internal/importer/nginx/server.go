@@ -870,6 +870,10 @@ func (c *converter) staticAction(sc scope) model.Action {
 		index = []string{"index.html"}
 	}
 	st := &model.StaticAction{Root: root, Index: index, RandomIndex: sc.randomIndex, FLV: sc.flv}
+	if sc.mp4On {
+		m := sc.mp4
+		st.MP4 = &m
+	}
 	if sc.autoindexOn {
 		ai := sc.autoindex
 		st.Autoindex = &ai
@@ -916,6 +920,9 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	// A route carries the core settings its location sets; compile
 	// inherits the rest from the enclosing route and the site.
 	sc.http = model.HTTPSettings{}
+	// flv and mp4 set the location's handler, which nested locations do
+	// not inherit; the mp4_* settings they do.
+	sc.flv, sc.mp4On = false, false
 	label := m.Value
 	if named != "" {
 		label = named[1:]
