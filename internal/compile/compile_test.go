@@ -2130,6 +2130,31 @@ func TestOCSPAndCertificateCompression(t *testing.T) {
 			t.Errorf("%+v: got %q, want %q", tc.tls, got, tc.want)
 		}
 	}
+	for _, tc := range []struct {
+		tls  model.ListenerTLS
+		want string
+	}{
+		{model.ListenerTLS{SessionCacheName: "s"}, "spec.tls.sessionCacheSize: required with sessionCacheName"},
+		{model.ListenerTLS{ECHKeys: []string{ca}}, "spec.tls.echKeys[0]: must be PEM with a PRIVATE KEY and an ECHCONFIG"},
+	} {
+		l := &model.Listener{Meta: cfg.Listeners[0].Meta, Spec: model.ListenerSpec{Address: "127.0.0.1:9443", TLS: &tc.tls}}
+		if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", tc.tls, got, tc.want)
+		}
+	}
+	ech := "-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n-----BEGIN ECHCONFIG-----\ny\n-----END ECHCONFIG-----\n"
+	cfg.Listeners[0].Spec.TLS = &model.ListenerTLS{EarlyData: true, ECHKeys: []string{ech}, SessionCacheName: "s", SessionCacheSize: 5}
+	if snap, err = Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+	if lt := snap.Listeners[0].Tls; !lt.EarlyData || len(lt.EchKeys) != 1 || lt.EchKeys[0] != ech || lt.SessionCacheName != "s" || lt.SessionCacheSize != 5 {
+		t.Errorf("batch 2 fields: %v", lt)
+	}
+	st := &model.Stream{Meta: meta("st_y", "y"), Spec: model.StreamSpec{Address: "127.0.0.1:9101", RejectHandshake: true,
+		TLS: &model.ListenerTLS{EarlyData: true}, Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}}}}
+	if got := fmt.Sprint(model.Validate(st)); !strings.Contains(got, "spec.tls.earlyData: only for listeners") {
+		t.Errorf("stream early data: %q", got)
+	}
 	// A stream's TLS is checked the same way.
 	s := &model.Stream{Meta: meta("st_x", "x"), Spec: model.StreamSpec{Address: "127.0.0.1:9100", RejectHandshake: true,
 		TLS: &model.ListenerTLS{Stapling: &model.Stapling{Responder: "x"}}, Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}}}}

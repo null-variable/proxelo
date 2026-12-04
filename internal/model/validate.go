@@ -146,6 +146,14 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 				}
 			}
 		}
+		if t.SessionCacheName != "" && t.SessionCacheSize == 0 {
+			es.add("spec.tls.sessionCacheSize", "required with sessionCacheName")
+		}
+		for i, k := range t.ECHKeys {
+			if !strings.Contains(k, "-----BEGIN ECHCONFIG-----") || !strings.Contains(k, "-----BEGIN PRIVATE KEY-----") {
+				es.add(fmt.Sprintf("spec.tls.echKeys[%d]", i), "must be PEM with a PRIVATE KEY and an ECHCONFIG")
+			}
+		}
 		if st := t.Stapling; st != nil {
 			if t.CertificateCompression {
 				es.add("spec.tls.stapling", "conflicts with certificateCompression")
@@ -229,6 +237,9 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		}
 	}
 	if t := s.TLS; t != nil {
+		if t.EarlyData {
+			es.add("spec.tls.earlyData", "only for listeners")
+		}
 		if t.DefaultCertificate == "" && !s.RejectHandshake {
 			es.add("spec.tls.defaultCertificate", "required unless rejectHandshake is set")
 		}

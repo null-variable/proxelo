@@ -26,8 +26,9 @@ func TestSecretsRedactedAndKept(t *testing.T) {
 		t.Errorf("kept %+v", back.Spec)
 	}
 	for _, r := range []Resource{
-		&Listener{Spec: ListenerSpec{TLS: &ListenerTLS{SessionTicketKeys: []string{"t"}}}},
-		&Stream{Spec: StreamSpec{TLS: &ListenerTLS{SessionTicketKeys: []string{"t"}}}},
+		&Listener{Spec: ListenerSpec{TLS: &ListenerTLS{SessionTicketKeys: []string{"t"}, ECHKeys: []string{"e"}}}},
+		&Stream{Spec: StreamSpec{TLS: &ListenerTLS{SessionTicketKeys: []string{"t"}, ECHKeys: []string{"e"}}}},
+		&Listener{Spec: ListenerSpec{TLS: &ListenerTLS{ECHKeys: []string{"e"}}}},
 	} {
 		shown := Redacted(r)
 		tls := func(r Resource) *ListenerTLS {
@@ -36,12 +37,13 @@ func TestSecretsRedactedAndKept(t *testing.T) {
 			}
 			return r.(*Stream).Spec.TLS
 		}
-		if len(tls(shown).SessionTicketKeys) != 0 || len(tls(r).SessionTicketKeys) != 1 {
-			t.Fatalf("%T: shown %v, stored %v", r, tls(shown).SessionTicketKeys, tls(r).SessionTicketKeys)
+		tickets := len(tls(r).SessionTicketKeys)
+		if len(tls(shown).SessionTicketKeys) != 0 || len(tls(shown).ECHKeys) != 0 || len(tls(r).ECHKeys) != 1 {
+			t.Fatalf("%T: shown %+v, stored %+v", r, tls(shown), tls(r))
 		}
 		KeepSecrets(shown, r)
-		if got := tls(shown).SessionTicketKeys; len(got) != 1 || got[0] != "t" {
-			t.Errorf("%T kept %v", r, got)
+		if got := tls(shown); len(got.SessionTicketKeys) != tickets || len(got.ECHKeys) != 1 || got.ECHKeys[0] != "e" {
+			t.Errorf("%T kept %+v", r, got)
 		}
 	}
 }

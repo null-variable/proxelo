@@ -57,7 +57,7 @@ func Prepare(r Resource) {
 }
 
 // SecretFields are the JSON names of fields the API never returns.
-var SecretFields = []string{"keyPem", "keyPasswords", "clientSecret", "sessionTicketKeys"}
+var SecretFields = []string{"keyPem", "keyPasswords", "clientSecret", "sessionTicketKeys", "echKeys"}
 
 // Redacted returns r as the API shows it: private keys and client secrets
 // are never returned.
@@ -78,19 +78,15 @@ func Redacted(r Resource) Resource {
 			return &out
 		}
 	case *Listener:
-		if t := v.Spec.TLS; t != nil && len(t.SessionTicketKeys) > 0 {
+		if t := redactedTLS(v.Spec.TLS); t != nil {
 			out := *v
-			tc := *t
-			tc.SessionTicketKeys = nil
-			out.Spec.TLS = &tc
+			out.Spec.TLS = t
 			return &out
 		}
 	case *Stream:
-		if t := v.Spec.TLS; t != nil && len(t.SessionTicketKeys) > 0 {
+		if t := redactedTLS(v.Spec.TLS); t != nil {
 			out := *v
-			tc := *t
-			tc.SessionTicketKeys = nil
-			out.Spec.TLS = &tc
+			out.Spec.TLS = t
 			return &out
 		}
 	}
@@ -123,8 +119,25 @@ func KeepSecrets(r, cur Resource) {
 	}
 }
 
+// redactedTLS is t without its session ticket and ECH keys, or nil when it
+// has none.
+func redactedTLS(t *ListenerTLS) *ListenerTLS {
+	if t == nil || len(t.SessionTicketKeys) == 0 && len(t.ECHKeys) == 0 {
+		return nil
+	}
+	tc := *t
+	tc.SessionTicketKeys, tc.ECHKeys = nil, nil
+	return &tc
+}
+
 func keepTicketKeys(t, cur *ListenerTLS) {
-	if t != nil && cur != nil && len(t.SessionTicketKeys) == 0 {
+	if t == nil || cur == nil {
+		return
+	}
+	if len(t.SessionTicketKeys) == 0 {
 		t.SessionTicketKeys = cur.SessionTicketKeys
+	}
+	if len(t.ECHKeys) == 0 {
+		t.ECHKeys = cur.ECHKeys
 	}
 }

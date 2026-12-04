@@ -238,6 +238,14 @@ type Req struct {
 	// Milliseconds to wait before sending, for work the server does in the
 	// background such as fetching an OCSP response to staple.
 	Wait int `yaml:"wait,omitempty"`
+	// With tls: connect with openssl s_client to save a session, then send
+	// the request on a connection to this port resuming it. The answer's
+	// Cert is "reused=<bool>" and, with earlyData, " early=<status>".
+	Resume int `yaml:"resume,omitempty"`
+	// Send the request as TLS 1.3 early data when resuming.
+	EarlyData bool `yaml:"earlyData,omitempty"`
+	// Resume a TLS 1.2 session by ID, without tickets.
+	TLS12 bool `yaml:"tls12,omitempty"`
 }
 
 func (r Req) String() string {
@@ -623,6 +631,10 @@ func sendAll(ctx context.Context, reqs []Req, up *echo, www string) []Response {
 		}
 		if r.Stream != 0 {
 			out[i] = sendStream(ctx, r, up)
+			continue
+		}
+		if r.Resume != 0 {
+			out[i] = sendResume(ctx, r)
 			continue
 		}
 		if r.TLS != "" {

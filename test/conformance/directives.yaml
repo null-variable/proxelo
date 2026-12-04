@@ -2286,7 +2286,9 @@ directives:
   - name: ssl_ech_file
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: partial
+    field: Listener.spec.tls.echKeys
+    note: needs OpenSSL 4.0 or newer in the proxy, which the release images do not have yet; ignored with a warning otherwise, as nginx
   - name: ssl_password_file
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2352,9 +2354,8 @@ directives:
   - name: ssl_session_cache
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: partial
-    field: Listener.spec.tls.sessionCacheSize, sessionTicketKeys
-    note: the ID cache is per listener; share sessions across listeners with ticket keys
+    status: implemented
+    field: Listener.spec.tls.sessionCacheName, sessionCacheSize
   - name: ssl_session_tickets
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -2413,7 +2414,9 @@ directives:
   - name: ssl_early_data
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.tls.earlyData
+    note: over HTTP/2 the data is read but $ssl_early_data stays empty
   - name: ssl_conf_command
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -3706,7 +3709,9 @@ directives:
   - name: ssl_ech_file
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: missing
+    status: partial
+    field: Stream.spec.tls.echKeys
+    note: needs OpenSSL 4.0 or newer in the proxy, which the release images do not have yet; ignored with a warning otherwise, as nginx
   - name: ssl_password_file
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
@@ -3767,9 +3772,8 @@ directives:
   - name: ssl_session_cache
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: partial
-    field: Stream.spec.tls.sessionCacheSize, sessionTicketKeys
-    note: the ID cache is per listener; share sessions across listeners with ticket keys
+    status: implemented
+    field: Stream.spec.tls.sessionCacheName, sessionCacheSize
   - name: ssl_session_tickets
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]

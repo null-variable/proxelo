@@ -1,0 +1,10 @@
+directives: [ssl_session_cache, ssl_early_data, ssl_session_tickets]
+# Sessions from the default listener resume on the other one sharing the
+# cache, not on the one with its own. With early data the request goes in
+# the 0-RTT data and sees $ssl_early_data 1.
+requests:
+  - {target: /, tls: example.com, tls12: true, resume: 18480, headers: {Host: example.com}}
+  - {target: /, tls: example.com, tls12: true, resume: 18488, headers: {Host: example.com}}
+  - {target: /, tls: example.com, tls12: true, resume: 18489, headers: {Host: example.com}}
+  - {target: /, tls: example.com, resume: 18480, earlyData: true, headers: {Host: example.com}}
+  - {target: /, tls: example.com, resume: 18480, headers: {Host: example.com}}

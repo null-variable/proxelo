@@ -257,7 +257,7 @@ func (c *converter) server(d *Directive, sc scope) {
 			"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth",
 			"ssl_session_timeout", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate", "ssl_conf_command",
 			"ssl_session_ticket_key", "ssl_crl", "ssl_stapling_responder", "ssl_ocsp", "ssl_ocsp_responder",
-			"ssl_ocsp_cache", "ssl_certificate_compression":
+			"ssl_ocsp_cache", "ssl_certificate_compression", "ssl_early_data", "ssl_ech_file":
 			c.tlsDirective(e, &s.tls)
 			s.tlsSet = true
 		case "ssl_reject_handshake":
@@ -461,18 +461,39 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 		t.NoSessionTickets = firstArg(a) == "off"
 		c.note(e, Converted, "")
 	case "ssl_session_cache":
+		// nginx: off, none, builtin[:size] and shared:name:size, the shared
+		// cache used when both are given.
+		t.SessionCacheName, t.SessionCacheSize = "", 0
+		builtin := uint32(0)
 		for _, x := range a {
-			if v, ok := strings.CutPrefix(x, "builtin:"); ok {
-				t.SessionCacheSize = atou(v)
-			} else if strings.HasPrefix(x, "shared:") {
+			if v, ok := strings.CutPrefix(x, "builtin"); ok {
+				builtin = 20480
+				if n, ok := strings.CutPrefix(v, ":"); ok {
+					builtin = atou(n)
+				}
+			} else if v, ok := strings.CutPrefix(x, "shared:"); ok {
 				// About 4000 sessions per megabyte, nginx's estimate.
-				_, size, _ := strings.Cut(x[7:], ":")
-				if b, err := model.ParseSize(size); err == nil {
-					t.SessionCacheSize = uint32(b / 256)
+				name, size, _ := strings.Cut(v, ":")
+				if b, err := model.ParseSize(size); err == nil && name != "" {
+					t.SessionCacheName, t.SessionCacheSize = name, uint32(max(b/256, 1))
 				}
 			}
 		}
-		c.note(e, ConvertedWithNote, "sessions are cached per worker")
+		if t.SessionCacheName == "" {
+			t.SessionCacheSize = builtin
+		}
+		c.note(e, Converted, "")
+	case "ssl_early_data":
+		t.EarlyData = firstArg(a) == "on"
+		c.note(e, Converted, "")
+	case "ssl_ech_file":
+		pem, ok := c.lookupFile(firstArg(a))
+		if !ok {
+			c.note(e, ConvertedWithNote, "the ECH file is not in the upload")
+			return
+		}
+		t.ECHKeys = append(t.ECHKeys, pem)
+		c.note(e, ConvertedWithNote, "needs OpenSSL 4.0 or newer in the proxy; ignored with a warning otherwise")
 	case "ssl_dhparam":
 		if pem, ok := c.lookupFile(firstArg(a)); ok {
 			t.DHParams = pem
@@ -660,6 +681,13 @@ func mergeTLS(dst *model.ListenerTLS, src model.ListenerTLS) {
 	dst.CertificateCompression = dst.CertificateCompression || src.CertificateCompression
 	if dst.Stapling == nil {
 		dst.Stapling = src.Stapling
+	}
+	dst.EarlyData = dst.EarlyData || src.EarlyData
+	if len(dst.ECHKeys) == 0 {
+		dst.ECHKeys = src.ECHKeys
+	}
+	if dst.SessionCacheName == "" {
+		dst.SessionCacheName = src.SessionCacheName
 	}
 	if dst.ClientAuth == nil && src.ClientAuth != nil {
 		ca := *src.ClientAuth

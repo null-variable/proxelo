@@ -2719,3 +2719,68 @@ stream {
 		t.Fatal(err)
 	}
 }
+
+func TestEarlyDataECHAndSharedSessionCache(t *testing.T) {
+	ech := testFile(t, "ech.pem")
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/c.pem":   testFile(t, "cert.pem"),
+		"/etc/nginx/k.pem":   testFile(t, "key.pem"),
+		"/etc/nginx/ech.pem": ech,
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    server {
+        listen 443 ssl;
+        server_name a.test;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_early_data on;
+        ssl_ech_file /etc/nginx/ech.pem;
+        ssl_ech_file /etc/nginx/missing.pem;
+        ssl_session_cache builtin:1000 shared:SSL:1m;
+        return 200 ok;
+    }
+    server {
+        listen 444 ssl;
+        server_name b.test;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_session_cache builtin;
+        return 200 ok;
+    }
+}
+stream {
+    server {
+        listen 9000 ssl;
+        ssl_certificate /etc/nginx/c.pem;
+        ssl_certificate_key /etc/nginx/k.pem;
+        ssl_session_cache shared:SSL:1m;
+        ssl_session_cache off;
+        ssl_ech_file /etc/nginx/ech.pem;
+        return ok;
+    }
+}`})
+	tls := map[string]*model.ListenerTLS{}
+	for _, l := range cfg.Listeners {
+		tls[l.Spec.Address] = l.Spec.TLS
+	}
+	a := tls["0.0.0.0:443"]
+	if !a.EarlyData || len(a.ECHKeys) != 1 || a.ECHKeys[0] != ech || a.SessionCacheName != "SSL" || a.SessionCacheSize != 4096 {
+		t.Errorf("a = %+v", a)
+	}
+	if b := tls["0.0.0.0:444"]; b.EarlyData || b.SessionCacheName != "" || b.SessionCacheSize != 20480 {
+		t.Errorf("b = %+v", b)
+	}
+	if s := cfg.Streams[0].Spec.TLS; s.SessionCacheName != "" || s.SessionCacheSize != 0 || len(s.ECHKeys) != 1 {
+		t.Errorf("stream = %+v", s)
+	}
+	notes := map[string]string{}
+	for _, e := range rep.Entries {
+		notes[e.Directive] += string(e.Class) + " " + e.Note + ";"
+	}
+	if !strings.Contains(notes["ssl_ech_file"], "not in the upload") || !strings.Contains(notes["ssl_ech_file"], "OpenSSL 4.0") {
+		t.Errorf("notes = %v", notes["ssl_ech_file"])
+	}
+	if _, err := compile.Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+}

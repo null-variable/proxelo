@@ -211,6 +211,20 @@ type ListenerTLS struct {
 	CertificateCompression bool `json:"certificateCompression,omitempty"`
 	// Fetch OCSP responses to staple. Nil: only ocspResponse is stapled.
 	Stapling *Stapling `json:"stapling,omitempty"`
+	// TLS 1.3 0-RTT: requests a resuming client sends before the handshake
+	// ends are accepted, up to 16 KiB (nginx ssl_early_data). Listeners
+	// only.
+	EarlyData bool `json:"earlyData,omitempty"`
+	// PEM ECH private keys with their configurations, as made by openssl
+	// ech; the first one's are sent for retries (nginx ssl_ech_file).
+	// Ignored with a warning when the proxy's OpenSSL has no ECH. Never
+	// returned by the API.
+	ECHKeys []string `json:"echKeys,omitempty"`
+	// Keep sessions resumable by ID in the cache with this name, shared by
+	// every listener and stream naming it (nginx ssl_session_cache
+	// shared:NAME); sessionCacheSize is its size. Empty: a cache per
+	// listener.
+	SessionCacheName string `json:"sessionCacheName,omitempty"`
 }
 
 // ConfCommand is one OpenSSL SSL_CONF_cmd, such as {"Options",

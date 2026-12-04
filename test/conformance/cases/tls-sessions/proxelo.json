@@ -1,0 +1,104 @@
+{
+ "listeners": [
+  {
+   "id": "lst_main",
+   "name": "main",
+   "spec": {
+    "address": "127.0.0.1:18480",
+    "defaultSite": "site_shared",
+    "tls": {
+     "defaultCertificate": "cert_example",
+     "noSessionTickets": true,
+     "sessionCacheName": "SSL",
+     "sessionCacheSize": 4096,
+     "earlyData": true
+    }
+   }
+  },
+  {
+   "id": "lst_second",
+   "name": "second",
+   "spec": {
+    "address": "127.0.0.1:18488",
+    "defaultSite": "site_shared",
+    "tls": {
+     "defaultCertificate": "cert_example",
+     "noSessionTickets": true,
+     "sessionCacheName": "SSL",
+     "sessionCacheSize": 4096,
+     "earlyData": true
+    }
+   }
+  },
+  {
+   "id": "lst_own",
+   "name": "own",
+   "spec": {
+    "address": "127.0.0.1:18489",
+    "defaultSite": "site_own",
+    "tls": {
+     "defaultCertificate": "cert_example",
+     "noSessionTickets": true,
+     "sessionCacheSize": 100
+    }
+   }
+  }
+ ],
+ "certificates": [
+  {
+   "id": "cert_example",
+   "name": "example",
+   "spec": {
+    "chainPem": "-----BEGIN CERTIFICATE-----\nMIIBeTCCAR6gAwIBAgICEAMwCgYIKoZIzj0EAwIwHjEcMBoGA1UEAwwTY29uZm9y\nbWFuY2Utb2NzcC1jYTAgFw0yNjEyMDMwOTAzNDVaGA8yMTI2MTEwOTA5MDM0NVow\nFjEUMBIGA1UEAwwLZXhhbXBsZS5jb20wWTATBgcqhkjOPQIBBggqhkjOPQMBBwNC\nAATJjPAWycwRhIRdR731NOAtR4otMLLNl1FRIw9eVhB1+ZVpsYvgtshxX95FJmUg\nV901os2PROQGdYkIp+ac5fDGo1IwUDAWBgNVHREEDzANggtleGFtcGxlLmNvbTA2\nBggrBgEFBQcBAQQqMCgwJgYIKwYBBQUHMAGGGmh0dHA6Ly8xMjcuMC4wLjE6MTg0\nODcvYWlhMAoGCCqGSM49BAMCA0kAMEYCIQDlhkb5eSpmMSvUJwIlU5cLgFbnDP5H\n99JkXsTJR1Z/5QIhALtLUYWfldC+FzYr+/AbCUqvYKe2wzpte2aagcAX2YU1\n-----END CERTIFICATE-----\n",
+    "keyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg3DadI4lqHqUlqjUg\nQe7nQDLZxNowMYiLeTxKkutq3smhRANCAATJjPAWycwRhIRdR731NOAtR4otMLLN\nl1FRIw9eVhB1+ZVpsYvgtshxX95FJmUgV901os2PROQGdYkIp+ac5fDG\n-----END PRIVATE KEY-----\n"
+   }
+  }
+ ],
+ "sites": [
+  {
+   "id": "site_shared",
+   "name": "shared",
+   "spec": {
+    "listeners": [
+     "lst_main",
+     "lst_second"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "certificates": [
+     "cert_example"
+    ],
+    "return": {
+     "status": 200,
+     "text": "early=[$ssl_early_data] reused=$ssl_session_reused\n"
+    }
+   }
+  },
+  {
+   "id": "site_own",
+   "name": "own",
+   "spec": {
+    "listeners": [
+     "lst_own"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "certificates": [
+     "cert_example"
+    ],
+    "return": {
+     "status": 200,
+     "text": "early=[$ssl_early_data] reused=$ssl_session_reused\n"
+    }
+   }
+  }
+ ]
+}
