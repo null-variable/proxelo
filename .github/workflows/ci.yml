@@ -84,24 +84,15 @@ jobs:
   # Differential test against nginx and directive coverage.
   conformance:
     runs-on: ubuntu-latest
-    # Debian trixie, as the nginx image: image_filter's output is libgd's
-    # and libjpeg's, which must be the ones nginx links. The nginx
-    # containers run beside this one on the host's network.
-    container:
-      image: golang:1.27-trixie
-      options: --network host -v /var/run/docker.sock:/var/run/docker.sock -v /tmp:/tmp
     steps:
-      - run: apt-get update && apt-get install -y --no-install-recommends libgd-dev libssl-dev pkg-config docker-cli
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: null-variable/proxelo-proxy
           path: proxy
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-go@v5
         with:
-          workspaces: proxy
-      - run: cargo build --release --manifest-path proxy/Cargo.toml -p proxelo-proxy
+          go-version-file: go.mod
       - name: directives.yaml matches the reference nginx
         run: |
           version=$(sed -n 's/^nginx: //p' test/conformance/directives.yaml)
@@ -113,11 +104,21 @@ jobs:
           latest=$(git ls-remote --tags --refs https://github.com/nginx/nginx 'release-*' | sed 's|.*/release-||' | sort -V | tail -1)
           git clone --depth 1 -b "release-$latest" https://github.com/nginx/nginx /tmp/nginx-latest
           go run ./test/conformance/directives -src /tmp/nginx-latest -check
-      # The host's Docker mounts the nginx configuration and files, so
-      # they go where both see them.
+      # The proxy is built and run on Debian trixie, as the nginx image:
+      # image_filter's output is libgd's and libjpeg's, which must be the
+      # ones nginx links. The nginx containers it starts run beside it on
+      # the host's network and mount files from the shared workspace.
       - name: Differential test
         run: |
-          cp -r test/conformance/cases /tmp/cases
-          TMPDIR=/tmp go run ./test/conformance -cases /tmp/cases -proxy proxy/target/release/proxelo-proxy -report conformance.md
+          docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock \
+            -v "$PWD:$PWD" -w "$PWD" -e TMPDIR="$RUNNER_TEMP" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+            golang:1.27-trixie sh -ec '
+              apt-get update -q
+              apt-get install -y -q --no-install-recommends libgd-dev libssl-dev pkg-config docker-cli >/dev/null
+              curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal
+              . "$HOME/.cargo/env"
+              cargo build -q --release --manifest-path proxy/Cargo.toml -p proxelo-proxy
+              go run ./test/conformance -proxy proxy/target/release/proxelo-proxy -report conformance.md
+            '
       - if: always()
         run: test -f conformance.md && cat conformance.md >> "$GITHUB_STEP_SUMMARY" || true
