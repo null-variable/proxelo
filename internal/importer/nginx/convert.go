@@ -227,8 +227,12 @@ type scope struct {
 	sub    model.SubFilter
 	userid model.UseridFilter
 	// charset, source_charset, override_charset and charset_types.
-	charset      model.CharsetFilter
-	addition     model.AdditionFilter
+	charset  model.CharsetFilter
+	addition model.AdditionFilter
+	// image_filter and its settings, which inherit as in nginx: the mode
+	// with its sizes and angle, the rest one by one.
+	image        model.ImageFilter
+	imageSet     bool
 	mirror       []string
 	mirrorNoBody bool
 	// Core HTTP settings set at this level, and how request heads are read
@@ -392,6 +396,7 @@ type limitConn struct {
 func (s scope) clone() scope {
 	out := s
 	out.set = map[string]bool{}
+	out.imageSet = false
 	if s.gzip != nil {
 		g := *s.gzip
 		out.gzip = &g
@@ -626,6 +631,18 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.randomIndex = arg(0) == "on"
 	case "flv":
 		s.flv = true
+	case "image_filter_jpeg_quality":
+		s.image.JPEGQuality = arg(0)
+	case "image_filter_webp_quality":
+		s.image.WebPQuality = arg(0)
+	case "image_filter_sharpen":
+		s.image.Sharpen = arg(0)
+	case "image_filter_transparency":
+		s.image.NoTransparency = arg(0) == "off"
+	case "image_filter_interlace":
+		s.image.Interlace = arg(0) == "on"
+	case "image_filter_buffer":
+		s.image.Buffer = arg(0)
 	case "mp4":
 		s.mp4On = true
 	case "mp4_buffer_size":
@@ -1080,6 +1097,9 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.earlyRead = append(slices.Clip(fresh(s, "client_body_early_read", s.earlyRead)), a...)
 	case "secure_link", "secure_link_md5", "secure_link_secret":
 		c.secureLink(d, s)
+		return true
+	case "image_filter":
+		c.imageFilter(d, s)
 		return true
 	case "modern_browser", "ancient_browser", "modern_browser_value", "ancient_browser_value":
 		c.browser(d, s)
@@ -2150,6 +2170,35 @@ func (c *converter) secureLink(d *Directive, s *scope) {
 
 // browser converts the browser module's directives; within a level they
 // add up. Compile merges a level's groups over the enclosing ones.
+// imageFilter reads image_filter. A level that has one starts its mode,
+// sizes and angle afresh (nginx merges them as one); rotate after resize
+// or crop at the same level keeps that mode and rotates too.
+func (c *converter) imageFilter(d *Directive, s *scope) {
+	a := d.Args
+	if !(len(a) == 1 && (a[0] == "off" || a[0] == "test" || a[0] == "size") || len(a) == 2 && a[0] == "rotate" || len(a) == 3 && (a[0] == "resize" || a[0] == "crop")) {
+		c.note(d, Unsupported, "takes off, test, size, rotate with an angle, or resize or crop with a width and height")
+		return
+	}
+	// The first image_filter of a level replaces the inherited one.
+	if !s.imageSet {
+		s.imageSet = true
+		s.image.Mode, s.image.Width, s.image.Height, s.image.Angle = "", "", "", ""
+	}
+	switch {
+	case len(a) == 1:
+		s.image.Mode = model.ImageMode(a[0])
+	case len(a) == 2:
+		if s.image.Mode != model.ImageResize && s.image.Mode != model.ImageCrop {
+			s.image.Mode = model.ImageRotate
+		}
+		s.image.Angle = a[1]
+	default:
+		s.image.Mode = model.ImageMode(a[0])
+		s.image.Width, s.image.Height = a[1], a[2]
+	}
+	c.note(d, Converted, "")
+}
+
 func (c *converter) browser(d *Directive, s *scope) {
 	b := &model.Browsers{}
 	if s.http.Browsers != nil {

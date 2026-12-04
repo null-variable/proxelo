@@ -707,8 +707,11 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 }
 
 func (f *FiltersPolicy) validate(es *FieldErrors) {
-	if f.Sub == nil && f.SSI == nil && f.Addition == nil && f.Userid == nil && f.Charset == nil {
-		es.add("spec.filters", "needs sub, ssi, addition, userid or charset")
+	if f.Sub == nil && f.SSI == nil && f.Addition == nil && f.Userid == nil && f.Charset == nil && f.Image == nil {
+		es.add("spec.filters", "needs sub, ssi, addition, userid, charset or image")
+	}
+	if i := f.Image; i != nil {
+		i.validate(es)
 	}
 	if c := f.Charset; c != nil {
 		c.validate(es)
@@ -735,6 +738,56 @@ func (f *FiltersPolicy) validate(es *FieldErrors) {
 		checkPath(es, "spec.filters.addition.before", a.Before)
 		checkPath(es, "spec.filters.addition.after", a.After)
 	}
+}
+
+func (i *ImageFilter) validate(es *FieldErrors) {
+	sized := i.Mode == ImageResize || i.Mode == ImageCrop
+	switch i.Mode {
+	case ImageOff, ImageTest, ImageSize, ImageRotate, ImageResize, ImageCrop:
+	default:
+		es.add("spec.filters.image.mode", "must be off, test, size, rotate, resize or crop")
+		return
+	}
+	// nginx rejects at load time what has no variables and cannot work.
+	fixed := func(v string) bool { return !strings.Contains(v, "$") }
+	for _, f := range []struct{ path, v string }{{"width", i.Width}, {"height", i.Height}} {
+		switch {
+		case !sized && f.v != "":
+			es.add("spec.filters.image."+f.path, "only for resize and crop")
+		case sized && f.v == "":
+			es.add("spec.filters.image."+f.path, "required for resize and crop")
+		case sized && fixed(f.v) && f.v != "-" && imageValue(f.v) == 0:
+			es.add("spec.filters.image."+f.path, "must be a positive number, \"-\" or variables")
+		}
+	}
+	switch {
+	case i.Angle == "" && i.Mode == ImageRotate:
+		es.add("spec.filters.image.angle", "required for rotate")
+	case i.Angle != "" && !sized && i.Mode != ImageRotate:
+		es.add("spec.filters.image.angle", "only for rotate, resize and crop")
+	case i.Angle != "" && fixed(i.Angle) && i.Angle != "90" && i.Angle != "180" && i.Angle != "270":
+		es.add("spec.filters.image.angle", "must be 90, 180, 270 or variables")
+	}
+	// Any sharpen works: what is not a number is none.
+	for _, f := range []struct{ path, v string }{{"jpegQuality", i.JPEGQuality}, {"webpQuality", i.WebPQuality}} {
+		if f.v != "" && fixed(f.v) && imageValue(f.v) == 0 {
+			es.add("spec.filters.image."+f.path, "must be a positive number or variables")
+		}
+	}
+	// A buffer of 0 refuses every image, as in nginx.
+	if _, err := ParseSize(i.Buffer); i.Buffer != "" && err != nil {
+		es.add("spec.filters.image.buffer", "must be a size such as \"1m\"")
+	}
+}
+
+// imageValue is nginx ngx_http_image_filter_value for a fixed value: a
+// positive number, or 0.
+func imageValue(v string) uint64 {
+	n, err := strconv.ParseInt(v, 10, 64)
+	if err != nil || n <= 0 || strings.ContainsAny(v, "+-") {
+		return 0
+	}
+	return uint64(n)
 }
 
 func (u *UseridFilter) validate(es *FieldErrors) {

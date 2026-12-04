@@ -42,6 +42,10 @@ github.com/null-variable/proxelo-api v0.65.0 h1:s5AFHNeEeOctY5D7Y4ISZVo8tNR/VkHu
 github.com/null-variable/proxelo-api v0.65.0/go.mod h1:jSsmn6+bg1+L1E8qtXc+vrCWKE2QMECXUpdZYtTGgxU=
 github.com/null-variable/proxelo-api v0.66.0 h1:R6LZvpmTw2+u8IcDwTvPiHHFG4Jt8KaSxnXc/jb00to=
 github.com/null-variable/proxelo-api v0.66.0/go.mod h1:jSsmn6+bg1+L1E8qtXc+vrCWKE2QMECXUpdZYtTGgxU=
+github.com/null-variable/proxelo-api v0.67.0 h1:BsiHomT38/Mzv8moMLE9Mzb7WknOGjK21kdmcGt3IMI=
+github.com/null-variable/proxelo-api v0.67.0/go.mod h1:jSsmn6+bg1+L1E8qtXc+vrCWKE2QMECXUpdZYtTGgxU=
+github.com/null-variable/proxelo-api v0.67.1 h1:AsIWE+uW7ABCV7v9BG3H4aQAJKU7oxeYTYIWYywofjo=
+github.com/null-variable/proxelo-api v0.67.1/go.mod h1:jSsmn6+bg1+L1E8qtXc+vrCWKE2QMECXUpdZYtTGgxU=
 github.com/oklog/ulid/v2 v2.1.2 h1:IEclFb9JNvzYA6MW2SCxbLzcHTVsfqm3PrqGQJH5zec=
 github.com/oklog/ulid/v2 v2.1.2/go.mod h1:rcEKHmBBKfef9DhnvX7y1HZBYxjXb0cP5ExxNsTT1QQ=
 github.com/pborman/getopt v0.0.0-20170112200414-7148bc3a4c30/go.mod h1:85jBQOZwpVEaDAr341tbn15RS4fCAsIst0qp7i8ex1o=

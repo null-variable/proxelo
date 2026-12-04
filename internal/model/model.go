@@ -1894,7 +1894,45 @@ type FiltersPolicy struct {
 	Addition *AdditionFilter `json:"addition,omitempty"`
 	Userid   *UseridFilter   `json:"userid,omitempty"`
 	Charset  *CharsetFilter  `json:"charset,omitempty"`
+	Image    *ImageFilter    `json:"image,omitempty"`
 }
+
+// ImageFilter is nginx image_filter with its image_filter_* settings: whole
+// JPEG, GIF, PNG and WebP responses checked, measured, resized, cropped or
+// rotated as nginx does with libgd. Other responses get 415. Mode "off"
+// turns off an image filter inherited from further out.
+type ImageFilter struct {
+	Mode ImageMode `json:"mode"`
+	// Resize and crop bounds in pixels, "-" for any; they may use
+	// variables. Other values that are not positive numbers answer 415.
+	Width  string `json:"width,omitempty"`
+	Height string `json:"height,omitempty"`
+	// Counterclockwise rotation: 90, 180 or 270, or variables. Rotate mode
+	// needs it; resize and crop rotate after scaling when it is set.
+	Angle string `json:"angle,omitempty"`
+	// Positive numbers or variables. Empty: 75 and 80.
+	JPEGQuality string `json:"jpegQuality,omitempty"`
+	WebPQuality string `json:"webpQuality,omitempty"`
+	// Percent, or variables. Empty: none.
+	Sharpen string `json:"sharpen,omitempty"`
+	// Palette images lose their transparent color.
+	NoTransparency bool `json:"noTransparency,omitempty"`
+	// Progressive JPEG, interlaced PNG and GIF.
+	Interlace bool `json:"interlace,omitempty"`
+	// Largest response read, as a size such as "2m". Empty: 1m.
+	Buffer string `json:"buffer,omitempty"`
+}
+
+type ImageMode string
+
+const (
+	ImageOff    ImageMode = "off"
+	ImageTest   ImageMode = "test"
+	ImageSize   ImageMode = "size"
+	ImageRotate ImageMode = "rotate"
+	ImageResize ImageMode = "resize"
+	ImageCrop   ImageMode = "crop"
+)
 
 // CharsetFilter is nginx charset, source_charset, override_charset,
 // charset_types and charset_map: the charset added to Content-Type, and

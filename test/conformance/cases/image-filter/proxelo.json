@@ -1,0 +1,744 @@
+{
+ "listeners": [
+  {
+   "id": "lst_main",
+   "name": "main",
+   "spec": {
+    "address": "127.0.0.1:18480",
+    "defaultSite": "site_main"
+   }
+  }
+ ],
+ "sites": [
+  {
+   "id": "site_main",
+   "name": "main",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "routes": [
+     "rt_test",
+     "rt_size",
+     "rt_resize",
+     "rt_wide",
+     "rt_crop",
+     "rt_rot",
+     "rt_rot270",
+     "rt_both",
+     "rt_cropr",
+     "rt_opaque",
+     "rt_var",
+     "rt_small",
+     "rt_fallback",
+     "rt_proxied",
+     "rt_off",
+     "rt_root"
+    ]
+   }
+  }
+ ],
+ "routes": [
+  {
+   "id": "rt_test",
+   "name": "test",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/test/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_test"
+    ]
+   }
+  },
+  {
+   "id": "rt_size",
+   "name": "size",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/size/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_size"
+    ]
+   }
+  },
+  {
+   "id": "rt_resize_q",
+   "name": "resize-q",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/resize/q/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_kept",
+     "pol_resize_q"
+    ]
+   }
+  },
+  {
+   "id": "rt_resize",
+   "name": "resize",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/resize/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_kept",
+     "pol_resize"
+    ],
+    "children": [
+     "rt_resize_q"
+    ]
+   }
+  },
+  {
+   "id": "rt_wide",
+   "name": "wide",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/wide/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_wide"
+    ]
+   }
+  },
+  {
+   "id": "rt_crop",
+   "name": "crop",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/crop/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_crop"
+    ]
+   }
+  },
+  {
+   "id": "rt_rot",
+   "name": "rot",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/rot/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_rot"
+    ]
+   }
+  },
+  {
+   "id": "rt_rot270",
+   "name": "rot270",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/rot270/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_rot270"
+    ]
+   }
+  },
+  {
+   "id": "rt_both",
+   "name": "both",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/both/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_both"
+    ]
+   }
+  },
+  {
+   "id": "rt_cropr",
+   "name": "cropr",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/cropr/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_cropr"
+    ]
+   }
+  },
+  {
+   "id": "rt_opaque",
+   "name": "opaque",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/opaque/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_opaque"
+    ]
+   }
+  },
+  {
+   "id": "rt_var",
+   "name": "var",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/var/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_var"
+    ]
+   }
+  },
+  {
+   "id": "rt_small",
+   "name": "small",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/small/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_small"
+    ]
+   }
+  },
+  {
+   "id": "rt_fallback",
+   "name": "fallback",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/fallback/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_fallback"
+    ],
+    "errorPages": [
+     {
+      "codes": [
+       415
+      ],
+      "uri": "/i/h.txt",
+      "status": 0
+     }
+    ]
+   }
+  },
+  {
+   "id": "rt_proxied",
+   "name": "proxied",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/proxied/"
+     }
+    },
+    "action": {
+     "type": "proxy",
+     "proxy": {
+      "upstream": "up_self"
+     }
+    },
+    "policies": [
+     "pol_proxied"
+    ],
+    "rewrite": [
+     {
+      "regex": "^/proxied/(.*)$",
+      "replacement": "/i/$1",
+      "flag": "break"
+     }
+    ]
+   }
+  },
+  {
+   "id": "rt_off_no",
+   "name": "off-no",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/off/no/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_off_no"
+    ]
+   }
+  },
+  {
+   "id": "rt_off",
+   "name": "off",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/off/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/i/",
+      "alias": true
+     }
+    },
+    "policies": [
+     "pol_off"
+    ],
+    "children": [
+     "rt_off_no"
+    ]
+   }
+  },
+  {
+   "id": "rt_root",
+   "name": "root",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www"
+     }
+    }
+   }
+  }
+ ],
+ "policies": [
+  {
+   "id": "pol_test",
+   "name": "test",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "test",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_size",
+   "name": "size",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "size",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_resize_q",
+   "name": "resize-q",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "resize",
+      "width": "40",
+      "height": "30",
+      "jpegQuality": "30",
+      "webpQuality": "20",
+      "sharpen": "60",
+      "interlace": true,
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_resize",
+   "name": "resize",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "resize",
+      "width": "40",
+      "height": "30",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_wide",
+   "name": "wide",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "resize",
+      "width": "50",
+      "height": "-",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_crop",
+   "name": "crop",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "crop",
+      "width": "25",
+      "height": "25",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_rot",
+   "name": "rot",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "rotate",
+      "angle": "90",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_rot270",
+   "name": "rot270",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "rotate",
+      "angle": "270",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_both",
+   "name": "both",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "resize",
+      "width": "30",
+      "height": "30",
+      "angle": "180",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_cropr",
+   "name": "cropr",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "crop",
+      "width": "30",
+      "height": "20",
+      "angle": "90",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_opaque",
+   "name": "opaque",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "resize",
+      "width": "20",
+      "height": "20",
+      "noTransparency": true,
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_var",
+   "name": "var",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "resize",
+      "width": "$arg_w",
+      "height": "$arg_h",
+      "jpegQuality": "$arg_q",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_small",
+   "name": "small",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "resize",
+      "width": "10",
+      "height": "10",
+      "buffer": "1k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_fallback",
+   "name": "fallback",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "resize",
+      "width": "10",
+      "height": "10",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_proxied",
+   "name": "proxied",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "size",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_off_no",
+   "name": "off-no",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "off",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_off",
+   "name": "off",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "image": {
+      "mode": "size",
+      "buffer": "64k"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_kept",
+   "name": "kept",
+   "spec": {
+    "type": "headers",
+    "headers": {
+     "response": {
+      "set": {
+       "X-Kept": "yes"
+      }
+     }
+    }
+   }
+  }
+ ],
+ "upstreams": [
+  {
+   "id": "up_self",
+   "name": "self",
+   "spec": {
+    "targets": [
+     {
+      "address": "127.0.0.1:18480"
+     }
+    ]
+   }
+  }
+ ]
+}

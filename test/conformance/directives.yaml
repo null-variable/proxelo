@@ -1300,31 +1300,38 @@ directives:
   - name: image_filter
     module: ngx_http_image_filter_module
     contexts: [location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.image.mode
   - name: image_filter_jpeg_quality
     module: ngx_http_image_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.image.jpegQuality
   - name: image_filter_webp_quality
     module: ngx_http_image_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.image.webpQuality
   - name: image_filter_sharpen
     module: ngx_http_image_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.image.sharpen
   - name: image_filter_transparency
     module: ngx_http_image_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.image.noTransparency
   - name: image_filter_interlace
     module: ngx_http_image_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.image.interlace
   - name: image_filter_buffer
     module: ngx_http_image_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.image.buffer
   - name: index
     module: ngx_http_index_module
     contexts: [http, server, location]

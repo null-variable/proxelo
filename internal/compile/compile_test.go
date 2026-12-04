@@ -1098,6 +1098,105 @@ func TestValidateCharset(t *testing.T) {
 	}
 }
 
+func TestCompileImageFilter(t *testing.T) {
+	cfg := validConfig()
+	img := &model.ImageFilter{Mode: model.ImageCrop, Width: "$arg_w", Height: "100", Angle: "90", JPEGQuality: "50", WebPQuality: "60", Sharpen: "abc", NoTransparency: true, Interlace: true}
+	cfg.Policies = []*model.Policy{{Meta: meta("pol_f", "f"), Spec: model.PolicySpec{Type: model.PolicyFilters, Filters: &model.FiltersPolicy{Image: img}}}}
+	if es := model.Validate(cfg.Policies[0]); es != nil {
+		t.Fatal(es)
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_f"}
+	get := func() *snapshotv1.ImageFilter {
+		t.Helper()
+		snap, err := Compile(cfg, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return snap.GetSites()[0].GetRoutes()[0].GetFilters().GetImage()
+	}
+	want := &snapshotv1.ImageFilter{Mode: snapshotv1.ImageFilter_MODE_CROP, Width: "$arg_w", Height: "100", Angle: "90", JpegQuality: "50", WebpQuality: "60", Sharpen: "abc", NoTransparency: true, Interlace: true, BufferSize: 1 << 20}
+	if i := get(); !proto.Equal(i, want) {
+		t.Errorf("image = %v", i)
+	}
+	// image_filter_buffer 0 refuses every image.
+	img.Buffer = "0"
+	if i := get(); i.GetBufferSize() != 0 {
+		t.Errorf("buffer 0 = %v", i)
+	}
+	img.Buffer = "2k"
+	if i := get(); i.GetBufferSize() != 2048 {
+		t.Errorf("buffer 2k = %v", i)
+	}
+	for _, c := range []struct {
+		img  model.ImageFilter
+		want snapshotv1.ImageFilter_Mode
+	}{
+		{model.ImageFilter{Mode: model.ImageTest}, snapshotv1.ImageFilter_MODE_TEST},
+		{model.ImageFilter{Mode: model.ImageSize}, snapshotv1.ImageFilter_MODE_SIZE},
+		{model.ImageFilter{Mode: model.ImageRotate, Angle: "90"}, snapshotv1.ImageFilter_MODE_ROTATE},
+		{model.ImageFilter{Mode: model.ImageResize, Width: "1", Height: "2"}, snapshotv1.ImageFilter_MODE_RESIZE},
+	} {
+		*img = c.img
+		if i := get(); i.GetMode() != c.want {
+			t.Errorf("%s = %v", c.img.Mode, i.GetMode())
+		}
+	}
+	// off turns an inherited filter off, and leaves no filters at all.
+	*img = model.ImageFilter{Mode: model.ImageOff}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := snap.GetSites()[0].GetRoutes()[0].GetFilters(); f != nil {
+		t.Errorf("off = %v", f)
+	}
+
+	ok := func(i model.ImageFilter) bool {
+		p := &model.Policy{Meta: meta("pol_x", "x"), Spec: model.PolicySpec{Type: model.PolicyFilters, Filters: &model.FiltersPolicy{Image: &i}}}
+		return model.Validate(p) == nil
+	}
+	// What nginx -t takes, and the field it fails on otherwise.
+	for _, i := range []model.ImageFilter{
+		{Mode: model.ImageOff}, {Mode: model.ImageTest}, {Mode: model.ImageSize},
+		{Mode: model.ImageRotate, Angle: "270"}, {Mode: model.ImageRotate, Angle: "$a"},
+		{Mode: model.ImageResize, Width: "-", Height: "-"}, {Mode: model.ImageResize, Width: "010", Height: "10"},
+		{Mode: model.ImageCrop, Width: "10", Height: "$arg_h", Angle: "180"},
+		{Mode: model.ImageTest, Sharpen: "abc"}, {Mode: model.ImageTest, Sharpen: "0"},
+		{Mode: model.ImageTest, Buffer: "0"}, {Mode: model.ImageTest, JPEGQuality: "9999", WebPQuality: "$q"},
+	} {
+		if !ok(i) {
+			t.Errorf("%+v refused", i)
+		}
+	}
+	for path, i := range map[string]model.ImageFilter{
+		"spec.filters.image.mode":        {Mode: "big"},
+		"spec.filters.image.width":       {Mode: model.ImageResize, Width: "0", Height: "10"},
+		"spec.filters.image.height":      {Mode: model.ImageCrop, Width: "10", Height: "abc"},
+		"spec.filters.image.angle":       {Mode: model.ImageRotate, Angle: "45"},
+		"spec.filters.image.jpegQuality": {Mode: model.ImageTest, JPEGQuality: "0"},
+		"spec.filters.image.webpQuality": {Mode: model.ImageTest, WebPQuality: "+5"},
+		"spec.filters.image.buffer":      {Mode: model.ImageTest, Buffer: "1x"},
+	} {
+		p := &model.Policy{Meta: meta("pol_x", "x"), Spec: model.PolicySpec{Type: model.PolicyFilters, Filters: &model.FiltersPolicy{Image: &i}}}
+		if es := model.Validate(p); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
+			t.Errorf("%s: got %v", path, es)
+		}
+	}
+	for path, i := range map[string]model.ImageFilter{
+		"spec.filters.image.width":  {Mode: model.ImageTest, Width: "10"},
+		"spec.filters.image.height": {Mode: model.ImageResize, Width: "10"},
+		"spec.filters.image.angle":  {Mode: model.ImageSize, Angle: "90"},
+	} {
+		p := &model.Policy{Meta: meta("pol_x", "x"), Spec: model.PolicySpec{Type: model.PolicyFilters, Filters: &model.FiltersPolicy{Image: &i}}}
+		if es := model.Validate(p); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
+			t.Errorf("%s: got %v", path, es)
+		}
+	}
+	if ok(model.ImageFilter{Mode: model.ImageRotate}) {
+		t.Error("rotate without an angle")
+	}
+}
+
 func TestCompileProxyEdits(t *testing.T) {
 	cfg := validConfig()
 	p := cfg.Routes[0].Spec.Action.Proxy

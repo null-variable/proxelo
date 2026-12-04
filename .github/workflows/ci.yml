@@ -70,6 +70,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: proxy
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgd-dev
       - run: cargo build --release --manifest-path proxy/Cargo.toml -p proxelo-proxy
       - name: IR round trip
         run: PROXELO_PROXY=$PWD/proxy/target/release/proxelo-proxy go test ./internal/compile -run TestRoundTrip -v
@@ -83,15 +84,19 @@ jobs:
   # Differential test against nginx and directive coverage.
   conformance:
     runs-on: ubuntu-latest
+    # Debian trixie, as the nginx image: image_filter's output is libgd's
+    # and libjpeg's, which must be the ones nginx links. The nginx
+    # containers run beside this one on the host's network.
+    container:
+      image: golang:1.27-trixie
+      options: --network host -v /var/run/docker.sock:/var/run/docker.sock -v /tmp:/tmp
     steps:
+      - run: apt-get update && apt-get install -y --no-install-recommends libgd-dev libssl-dev pkg-config docker-cli
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
           repository: null-variable/proxelo-proxy
           path: proxy
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
         with:
@@ -108,7 +113,11 @@ jobs:
           latest=$(git ls-remote --tags --refs https://github.com/nginx/nginx 'release-*' | sed 's|.*/release-||' | sort -V | tail -1)
           git clone --depth 1 -b "release-$latest" https://github.com/nginx/nginx /tmp/nginx-latest
           go run ./test/conformance/directives -src /tmp/nginx-latest -check
+      # The host's Docker mounts the nginx configuration and files, so
+      # they go where both see them.
       - name: Differential test
-        run: go run ./test/conformance -proxy proxy/target/release/proxelo-proxy -report conformance.md
+        run: |
+          cp -r test/conformance/cases /tmp/cases
+          TMPDIR=/tmp go run ./test/conformance -cases /tmp/cases -proxy proxy/target/release/proxelo-proxy -report conformance.md
       - if: always()
         run: test -f conformance.md && cat conformance.md >> "$GITHUB_STEP_SUMMARY" || true

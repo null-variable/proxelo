@@ -154,7 +154,14 @@ func (c *converter) filtersPolicy(s, parent scope) (*model.FiltersPolicy, bool) 
 		a := s.addition
 		f.Addition = &a
 	}
-	return f, f.Sub != nil || f.SSI != nil || f.Addition != nil || f.Userid != nil || f.Charset != nil
+	if !same(s.image, parent.image) {
+		i := s.image
+		if i.Mode == "" {
+			i.Mode = model.ImageOff
+		}
+		f.Image = &i
+	}
+	return f, f.Sub != nil || f.SSI != nil || f.Addition != nil || f.Userid != nil || f.Charset != nil || f.Image != nil
 }
 
 // same reports whether two settings read the same, pointers by value.

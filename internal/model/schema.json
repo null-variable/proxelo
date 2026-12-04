@@ -1062,6 +1062,10 @@
           "$ref": "#/$defs/CharsetFilter",
           "x-nullable": true
         },
+        "image": {
+          "$ref": "#/$defs/ImageFilter",
+          "x-nullable": true
+        },
         "ssi": {
           "$ref": "#/$defs/SSIFilter",
           "x-nullable": true
@@ -1080,7 +1084,8 @@
         "ssi",
         "addition",
         "userid",
-        "charset"
+        "charset",
+        "image"
       ]
     },
     "ForwardAuthPolicy": {
@@ -1839,6 +1844,72 @@
       "required": [
         "action",
         "from"
+      ]
+    },
+    "ImageFilter": {
+      "type": "object",
+      "description": "ImageFilter is nginx image_filter with its image_filter_* settings: whole JPEG, GIF, PNG and WebP responses checked, measured, resized, cropped or rotated as nginx does with libgd. Other responses get 415. Mode \"off\" turns off an image filter inherited from further out.",
+      "properties": {
+        "angle": {
+          "type": "string",
+          "description": "Counterclockwise rotation: 90, 180 or 270, or variables. Rotate mode needs it; resize and crop rotate after scaling when it is set."
+        },
+        "buffer": {
+          "type": "string",
+          "description": "Largest response read, as a size such as \"2m\". Empty: 1m."
+        },
+        "height": {
+          "type": "string"
+        },
+        "interlace": {
+          "type": "boolean",
+          "description": "Progressive JPEG, interlaced PNG and GIF."
+        },
+        "jpegQuality": {
+          "type": "string",
+          "description": "Positive numbers or variables. Empty: 75 and 80."
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "off",
+            "test",
+            "size",
+            "rotate",
+            "resize",
+            "crop"
+          ]
+        },
+        "noTransparency": {
+          "type": "boolean",
+          "description": "Palette images lose their transparent color."
+        },
+        "sharpen": {
+          "type": "string",
+          "description": "Percent, or variables. Empty: none."
+        },
+        "webpQuality": {
+          "type": "string"
+        },
+        "width": {
+          "type": "string",
+          "description": "Resize and crop bounds in pixels, \"-\" for any; they may use variables. Other values that are not positive numbers answer 415."
+        }
+      },
+      "x-order": [
+        "mode",
+        "width",
+        "height",
+        "angle",
+        "jpegQuality",
+        "webpQuality",
+        "sharpen",
+        "noTransparency",
+        "interlace",
+        "buffer"
+      ],
+      "required": [
+        "mode"
       ]
     },
     "JSONPath": {

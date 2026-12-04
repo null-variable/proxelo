@@ -1,0 +1,72 @@
+directives:
+  - image_filter
+  - image_filter_buffer
+  - image_filter_interlace
+  - image_filter_jpeg_quality
+  - image_filter_sharpen
+  - image_filter_transparency
+  - image_filter_webp_quality
+requests:
+  - {target: "/test/a.jpg", headers: {Host: example.com}}
+  - {target: "/test/b.png", headers: {Host: example.com}}
+  - {target: "/test/c.gif", headers: {Host: example.com}}
+  - {target: "/test/d.webp", headers: {Host: example.com}}
+  - {target: "/test/l.webp", headers: {Host: example.com}}
+  - {target: "/test/h.txt", headers: {Host: example.com}}
+  - {target: "/test/nope", headers: {Host: example.com}}
+  - {target: "/size/a.jpg", headers: {Host: example.com}}
+  - {target: "/size/b.png", headers: {Host: example.com}}
+  - {target: "/size/c.gif", headers: {Host: example.com}}
+  - {target: "/size/d.webp", headers: {Host: example.com}}
+  - {target: "/size/l.webp", headers: {Host: example.com}}
+  - {target: "/size/p.jpg", headers: {Host: example.com}}
+  - {target: "/size/tall.png", headers: {Host: example.com}}
+  - {target: "/size/h.txt", headers: {Host: example.com}}
+  - {target: "/size/nope", headers: {Host: example.com}}
+  - {target: "/resize/a.jpg", headers: {Host: example.com}}
+  - {target: "/resize/b.png", headers: {Host: example.com}}
+  - {target: "/resize/c.gif", headers: {Host: example.com}}
+  - {target: "/resize/d.webp", headers: {Host: example.com}}
+  - {target: "/resize/t.gif", headers: {Host: example.com}}
+  - {target: "/resize/alpha.png", headers: {Host: example.com}}
+  - {target: "/resize/p.jpg", headers: {Host: example.com}}
+  - {target: "/resize/tall.png", headers: {Host: example.com}}
+  - {target: "/resize/h.txt", headers: {Host: example.com}}
+  - {target: "/resize/q/a.jpg", headers: {Host: example.com}}
+  - {target: "/resize/q/d.webp", headers: {Host: example.com}}
+  - {target: "/resize/q/b.png", headers: {Host: example.com}}
+  - {target: "/resize/q/p.jpg", headers: {Host: example.com}}
+  - {target: "/wide/a.jpg", headers: {Host: example.com}}
+  - {target: "/wide/tall.png", headers: {Host: example.com}}
+  - {target: "/crop/a.jpg", headers: {Host: example.com}}
+  - {target: "/crop/b.png", headers: {Host: example.com}}
+  - {target: "/crop/c.gif", headers: {Host: example.com}}
+  - {target: "/crop/tall.png", headers: {Host: example.com}}
+  - {target: "/crop/t.gif", headers: {Host: example.com}}
+  - {target: "/crop/alpha.png", headers: {Host: example.com}}
+  - {target: "/rot/a.jpg", headers: {Host: example.com}}
+  - {target: "/rot/c.gif", headers: {Host: example.com}}
+  - {target: "/rot/b.png", headers: {Host: example.com}}
+  - {target: "/rot270/a.jpg", headers: {Host: example.com}}
+  - {target: "/both/a.jpg", headers: {Host: example.com}}
+  - {target: "/both/c.gif", headers: {Host: example.com}}
+  - {target: "/cropr/b.png", headers: {Host: example.com}}
+  - {target: "/opaque/t.gif", headers: {Host: example.com}}
+  - {target: "/resize/t.gif", headers: {Host: example.com}}
+  - {target: "/var/a.jpg?w=20&h=20&q=10", headers: {Host: example.com}}
+  - {target: "/var/a.jpg?w=-&h=20&q=90", headers: {Host: example.com}}
+  - {target: "/var/a.jpg?w=0&h=20&q=10", headers: {Host: example.com}}
+  - {target: "/var/a.jpg?w=20&h=20&q=-", headers: {Host: example.com}}
+  - {target: "/var/a.jpg?w=500&h=500&q=-", headers: {Host: example.com}}
+  - {target: "/var/a.jpg?w=abc&h=5&q=5", headers: {Host: example.com}}
+  - {target: "/small/a.jpg", headers: {Host: example.com}}
+  - {target: "/small/t.gif", headers: {Host: example.com}}
+  - {target: "/fallback/h.txt", headers: {Host: example.com}}
+  - {target: "/fallback/a.jpg", headers: {Host: example.com}}
+  - {target: "/proxied/b.png", headers: {Host: example.com}}
+  - {target: "/proxied/nope", headers: {Host: example.com}}
+  - {target: "/off/a.jpg", headers: {Host: example.com}}
+  - {target: "/off/no/a.jpg", headers: {Host: example.com}}
+  - {method: HEAD, target: "/resize/a.jpg", headers: {Host: example.com}}
+  - {method: HEAD, target: "/size/a.jpg", headers: {Host: example.com}}
+  - {target: "/resize/a.jpg", headers: {Host: example.com, Range: "bytes=0-9"}}

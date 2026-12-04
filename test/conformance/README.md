@@ -69,6 +69,10 @@ Expected differences are normalized, not ignored:
 Anything else a case leaves out goes in its `ignore` list with the reason
 next to it.
 
+image_filter's output is libgd's and libjpeg's, so the `image-filter` case
+matches byte for byte only with the libraries of the nginx image (Debian
+trixie), as CI runs it; elsewhere its re-encoded images differ.
+
 ```sh
 (cd ../proxelo-proxy && cargo build --release -p proxelo-proxy)
 go run ./test/conformance -proxy ../proxelo-proxy/target/release/proxelo-proxy

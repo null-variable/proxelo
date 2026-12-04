@@ -221,6 +221,7 @@ func filters(pols []*model.Policy) *snapshotv1.Filters {
 	var add *model.AdditionFilter
 	var uid *model.UseridFilter
 	var cs *model.CharsetFilter
+	var img *model.ImageFilter
 	for _, p := range pols {
 		if f := p.Spec.Filters; p.Spec.Type == model.PolicyFilters && f != nil {
 			sub = cmp.Or(f.Sub, sub)
@@ -228,6 +229,7 @@ func filters(pols []*model.Policy) *snapshotv1.Filters {
 			add = cmp.Or(f.Addition, add)
 			uid = cmp.Or(f.Userid, uid)
 			cs = cmp.Or(f.Charset, cs)
+			img = cmp.Or(f.Image, img)
 		}
 	}
 	out := &snapshotv1.Filters{}
@@ -255,10 +257,33 @@ func filters(pols []*model.Policy) *snapshotv1.Filters {
 	if add != nil && (add.Before != "" || add.After != "") {
 		out.Addition = &snapshotv1.Addition{Before: add.Before, After: add.After, Types: lower(add.Types)}
 	}
-	if out.Sub == nil && out.Ssi == nil && out.Addition == nil && out.Userid == nil && out.Charset == nil {
+	if img != nil && img.Mode != model.ImageOff {
+		out.Image = imageFilter(img)
+	}
+	if out.Sub == nil && out.Ssi == nil && out.Addition == nil && out.Userid == nil && out.Charset == nil && out.Image == nil {
 		return nil
 	}
 	return out
+}
+
+// imageFilter builds nginx image_filter.
+func imageFilter(i *model.ImageFilter) *snapshotv1.ImageFilter {
+	// nginx image_filter_buffer defaults to 1M.
+	buf := uint64(1 << 20)
+	if i.Buffer != "" {
+		n, _ := model.ParseSize(i.Buffer)
+		buf = uint64(n)
+	}
+	return &snapshotv1.ImageFilter{
+		Mode: map[model.ImageMode]snapshotv1.ImageFilter_Mode{
+			model.ImageTest: snapshotv1.ImageFilter_MODE_TEST, model.ImageSize: snapshotv1.ImageFilter_MODE_SIZE,
+			model.ImageRotate: snapshotv1.ImageFilter_MODE_ROTATE, model.ImageResize: snapshotv1.ImageFilter_MODE_RESIZE,
+			model.ImageCrop: snapshotv1.ImageFilter_MODE_CROP,
+		}[i.Mode],
+		Width: i.Width, Height: i.Height, Angle: i.Angle,
+		JpegQuality: i.JPEGQuality, WebpQuality: i.WebPQuality, Sharpen: i.Sharpen,
+		NoTransparency: i.NoTransparency, Interlace: i.Interlace, BufferSize: buf,
+	}
 }
 
 // charsetTypes is nginx's charset_types default.

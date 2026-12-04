@@ -3112,6 +3112,77 @@ http {
 	}
 }
 
+func TestImageFilter(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    image_filter_buffer 2m;
+    image_filter_jpeg_quality 50;
+    server {
+        listen 80;
+        root /srv;
+        image_filter resize 100 $arg_h;
+        image_filter_webp_quality 60;
+        location /r/ {
+            image_filter rotate 90;
+            image_filter_sharpen abc;
+            image_filter_transparency off;
+            image_filter_interlace on;
+        }
+        location /c/ {
+            image_filter crop 10 20;
+            image_filter rotate 180;
+            location /c/in/ { image_filter_jpeg_quality 80; }
+        }
+        location /cr/ {
+            image_filter rotate 270;
+            image_filter crop 1 2;
+        }
+        location /s/ { image_filter size; }
+        location /off/ { image_filter off; }
+        location /bad/ { image_filter resize 1; }
+    }
+}`})
+	for _, e := range rep.Entries {
+		if strings.HasPrefix(e.Directive, "image_filter") && e.Class != Converted && e.Line != 27 {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+		if e.Line == 27 && e.Directive == "image_filter" && e.Class != Unsupported {
+			t.Errorf("bad: %s", e.Class)
+		}
+	}
+	snap, err := compile.Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := snap.GetSites()[0]
+	if i := site.GetFilters().GetImage(); i.GetMode() != snapshotv1.ImageFilter_MODE_RESIZE || i.GetHeight() != "$arg_h" || i.GetBufferSize() != 2<<20 || i.GetJpegQuality() != "50" || i.GetWebpQuality() != "60" {
+		t.Errorf("site image = %v", i)
+	}
+	got := map[string]string{}
+	routes := site.GetRoutes()
+	for len(routes) > 0 {
+		r := routes[0]
+		routes = append(routes[1:], r.GetChildren()...)
+		i := r.GetFilters().GetImage()
+		got[r.GetPath().GetValue()] = fmt.Sprintf("%v %s %s %s %s %s %v %v %d", i.GetMode(), i.GetWidth(), i.GetHeight(), i.GetAngle(), i.GetJpegQuality(), i.GetSharpen(), i.GetNoTransparency(), i.GetInterlace(), i.GetBufferSize())
+	}
+	// image_filter replaces the level's mode and size; a rotate after a
+	// resize or crop keeps that mode and turns it too.
+	for p, w := range map[string]string{
+		"/r/":    "MODE_ROTATE   90 50 abc true true 2097152",
+		"/c/":    "MODE_CROP 10 20 180 50  false false 2097152",
+		"/c/in/": "MODE_CROP 10 20 180 80  false false 2097152",
+		"/cr/":   "MODE_CROP 1 2 270 50  false false 2097152",
+		"/s/":    "MODE_SIZE    50  false false 2097152",
+		"/off/":  "MODE_UNSPECIFIED      false false 0",
+		"/bad/":  "MODE_RESIZE 100 $arg_h  50  false false 2097152",
+	} {
+		if got[p] != w {
+			t.Errorf("%s: %q, want %q", p, got[p], w)
+		}
+	}
+}
+
 func TestMP4(t *testing.T) {
 	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
 http {
