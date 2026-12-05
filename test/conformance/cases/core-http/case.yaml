@@ -20,3 +20,13 @@ requests:
   - {target: /named/docs, headers: {Host: other.example}}
   - {method: POST, target: /index.html, headers: {Host: example.com}, body: "x"}
   - {method: POST, target: /docs, headers: {Host: example.com}, body: "x"}
+  # HTTP/0.9: a GET without a version gets the body alone, then the close.
+  - {stream: 18480, body: "GET /index.html\r\n"}
+  - {stream: 18480, body: "GET  /types/note.xyz \nHost: other\r\n\r\nGET / HTTP/1.1\r\n\r\n"}
+  - {stream: 18480, body: "GET http://example.com/docs/\r\n"}
+  - {stream: 18480, body: "GET /missing\r\n"}
+  - {stream: 18480, body: "POST /index.html\r\n"}
+  - {stream: 18480, body: "GET index.html\r\n"}
+  - {stream: 18480, body: "GET /index.html HTTP/1.2\r\n\r\n"}
+  - {stream: 18480, body: "GET /index.html HTTP/2\r\n\r\n"}
+  - {stream: 18480, body: "GET  /index.html  HTTP/1.0 \r\n\r\n"}

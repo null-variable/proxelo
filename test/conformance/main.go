@@ -752,7 +752,8 @@ func sendStream(ctx context.Context, r Req, up *echo) Response {
 			return Response{Err: err.Error()}
 		}
 	}
-	body := raw
+	// An answer without a head (HTTP/0.9) may be an error page too.
+	body := signed(raw)
 	out := Response{Headers: map[string]string{}, Upstream: up.last(), Cert: cert}
 	if resp, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(raw)), nil); err == nil {
 		if b, err := io.ReadAll(resp.Body); err == nil {
