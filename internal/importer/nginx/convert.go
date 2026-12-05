@@ -1,6 +1,7 @@
 package nginx
 
 import (
+	"encoding/base64"
 	"fmt"
 	"math"
 	"net"
@@ -246,6 +247,9 @@ type scope struct {
 	head      model.RequestHead
 	// http2_max_concurrent_streams (server level and above).
 	h2Streams uint32
+	// http3_hq, http3_stream_buffer_size and the quic_* settings (server
+	// level and above).
+	quic model.QUIC
 	// The server's server_name arguments, for valid_referers server_names.
 	serverNames []string
 	// add_header and add_trailer as set at this level or inherited
@@ -1107,6 +1111,38 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "http2_max_concurrent_streams":
 		s.h2Streams = atou(arg(0))
 		c.note(d, Converted, "")
+		return true
+	case "http3_hq":
+		s.quic.HQ = arg(0) == "on"
+		c.note(d, Converted, "")
+		return true
+	case "quic_retry":
+		s.quic.Retry = arg(0) == "on"
+		c.note(d, Converted, "")
+		return true
+	case "quic_gso":
+		s.quic.GSO = arg(0) == "on"
+		c.note(d, Converted, "")
+		return true
+	case "http3_stream_buffer_size":
+		if n, err := model.ParseSize(arg(0)); err != nil || n == 0 {
+			c.note(d, Unsupported, "takes a nonzero size")
+			return true
+		}
+		s.quic.StreamBufferSize = arg(0)
+		c.note(d, Converted, "")
+		return true
+	case "quic_host_key":
+		key, ok := c.lookupFile(arg(0))
+		switch {
+		case !ok:
+			c.note(d, ConvertedWithNote, "the key file is not in the upload; the key is random")
+		case key == "":
+			c.note(d, Unsupported, "the key file is empty")
+		default:
+			s.quic.HostKey = base64.StdEncoding.EncodeToString([]byte(key))
+			c.note(d, Converted, "")
+		}
 		return true
 	case "http2_push", "http2_push_preload", "http2_max_concurrent_pushes":
 		c.note(d, Replaced, "obsolete in nginx; server push is not supported")

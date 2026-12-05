@@ -2089,6 +2089,11 @@
           "type": "boolean",
           "description": "Connections start with a PROXY protocol v1 or v2 header, read before TLS (nginx listen proxy_protocol); a connection without one is closed. It sets $proxy_protocol_addr and the others, and a realIp policy with header \"proxy_protocol\" takes its source as the client."
         },
+        "quic": {
+          "$ref": "#/$defs/QUIC",
+          "description": "How QUIC runs for HTTP/3; requires http3. Nil: nginx's defaults.",
+          "x-nullable": true
+        },
         "requestHead": {
           "$ref": "#/$defs/RequestHead",
           "description": "How request heads are read. Nil: nginx's defaults.",
@@ -2122,6 +2127,7 @@
         "http2",
         "http2MaxStreams",
         "http3",
+        "quic",
         "requestHead",
         "proxyProtocol",
         "soKeepalive",
@@ -2991,6 +2997,39 @@
         "connect",
         "send",
         "read"
+      ]
+    },
+    "QUIC": {
+      "type": "object",
+      "description": "QUIC settings of an HTTP/3 listener (nginx ngx_http_v3_module).",
+      "properties": {
+        "gso": {
+          "type": "boolean",
+          "description": "Segmentation offload where the system has it (quic_gso)."
+        },
+        "hostKey": {
+          "type": "string",
+          "description": "Base64 secret that address validation and stateless reset tokens derive from, so they outlive a restart (quic_host_key). Empty: random."
+        },
+        "hq": {
+          "type": "boolean",
+          "description": "Also take hq-interop: HTTP/1.x and HTTP/0.9 requests as on TCP, one per QUIC stream (http3_hq)."
+        },
+        "retry": {
+          "type": "boolean",
+          "description": "Validate client addresses with a Retry packet first (quic_retry)."
+        },
+        "streamBufferSize": {
+          "type": "string",
+          "description": "Flow control credit per stream, a size such as \"64k\" (http3_stream_buffer_size); the connection gets it times the streams it may open. Empty: 64k."
+        }
+      },
+      "x-order": [
+        "hq",
+        "streamBufferSize",
+        "retry",
+        "gso",
+        "hostKey"
       ]
     },
     "Queue": {

@@ -137,6 +137,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			ProxyProtocol: l.Spec.ProxyProtocol, SoKeepalive: soKeepalive(l.Spec.SoKeepalive), DualStack: l.Spec.DualStack,
 			FastOpen: l.Spec.FastOpen, Deferred: l.Spec.Deferred, Multipath: l.Spec.Multipath}
 		out.Head = requestHead(l.Spec.RequestHead)
+		out.Quic = quic(l.Spec.QUIC)
 		if id := l.Spec.DefaultSite; id != "" {
 			if i, ok := sites.resolve(c, base+".defaultSite", "site", id); ok {
 				out.DefaultSite = proto.Uint32(i)
@@ -588,6 +589,16 @@ var keepaliveDisable = map[string]snapshotv1.KeepaliveDisable{
 	"none":   snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_NONE,
 	"msie6":  snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_MSIE6,
 	"safari": snapshotv1.KeepaliveDisable_KEEPALIVE_DISABLE_SAFARI,
+}
+
+// quic is a listener's QUIC settings; validation checked the size and key.
+func quic(q *model.QUIC) *snapshotv1.Quic {
+	if q == nil {
+		return nil
+	}
+	size, _ := model.ParseSize(q.StreamBufferSize)
+	key, _ := base64.StdEncoding.DecodeString(q.HostKey)
+	return &snapshotv1.Quic{Hq: q.HQ, StreamBufferSize: size, Retry: q.Retry, Gso: q.GSO, HostKey: key}
 }
 
 func socketBuffers(b *model.SocketBuffers) *snapshotv1.SocketBuffers {

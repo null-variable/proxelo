@@ -183,6 +183,18 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 	if s.HTTP2MaxStreams != 0 && !s.HTTP2 {
 		es.add("spec.http2MaxStreams", "requires http2")
 	}
+	if q := s.QUIC; q != nil {
+		if !s.HTTP3 {
+			es.add("spec.quic", "requires http3")
+		}
+		// nginx: a nonzero size.
+		if n, err := ParseSize(q.StreamBufferSize); q.StreamBufferSize != "" && (err != nil || n == 0) {
+			es.add("spec.quic.streamBufferSize", "must be a nonzero size such as \"64k\"")
+		}
+		if _, err := base64.StdEncoding.DecodeString(q.HostKey); err != nil {
+			es.add("spec.quic.hostKey", "must be base64 of a key file's bytes")
+		}
+	}
 	s.RequestHead.validate(es, "spec.requestHead")
 	if _, err := ParseSoKeepalive(s.SoKeepalive); err != "" {
 		es.add("spec.soKeepalive", "%s", err)

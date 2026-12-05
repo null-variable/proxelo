@@ -110,6 +110,8 @@ type ListenerSpec struct {
 	// HTTP3 also serves HTTP/3 over QUIC on the same UDP address
 	// (TLS 1.3, the same certificates) and advertises it with Alt-Svc.
 	HTTP3 bool `json:"http3,omitempty"`
+	// How QUIC runs for HTTP/3; requires http3. Nil: nginx's defaults.
+	QUIC *QUIC `json:"quic,omitempty"`
 	// How request heads are read. Nil: nginx's defaults.
 	RequestHead *RequestHead `json:"requestHead,omitempty"`
 	// Connections start with a PROXY protocol v1 or v2 header, read before
@@ -125,6 +127,24 @@ type ListenerSpec struct {
 	// ipv6only=off).
 	DualStack bool `json:"dualStack,omitempty"`
 	ListenOptions
+}
+
+// QUIC settings of an HTTP/3 listener (nginx ngx_http_v3_module).
+type QUIC struct {
+	// Also take hq-interop: HTTP/1.x and HTTP/0.9 requests as on TCP, one
+	// per QUIC stream (http3_hq).
+	HQ bool `json:"hq,omitempty"`
+	// Flow control credit per stream, a size such as "64k"
+	// (http3_stream_buffer_size); the connection gets it times the streams
+	// it may open. Empty: 64k.
+	StreamBufferSize string `json:"streamBufferSize,omitempty"`
+	// Validate client addresses with a Retry packet first (quic_retry).
+	Retry bool `json:"retry,omitempty"`
+	// Segmentation offload where the system has it (quic_gso).
+	GSO bool `json:"gso,omitempty"`
+	// Base64 secret that address validation and stateless reset tokens
+	// derive from, so they outlive a restart (quic_host_key). Empty: random.
+	HostKey string `json:"hostKey,omitempty"`
 }
 
 // ListenOptions are listening socket options of listeners and TCP streams.

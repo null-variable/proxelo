@@ -202,6 +202,50 @@ http {
 	}
 }
 
+func TestQuicSettings(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    server {
+        listen 443 quic; listen 443 ssl; listen 8080; server_name a.example.com;
+        http3_hq on; quic_retry on; quic_gso on;
+        http3_stream_buffer_size 10k; quic_host_key /etc/nginx/hk;
+    }
+    server { listen 8443 quic; quic_host_key /etc/nginx/none; http3_stream_buffer_size 0; }
+    server { listen 9443 quic; quic_host_key /etc/nginx/empty; }
+}`, "/etc/nginx/hk": "key\x00bytes", "/etc/nginx/empty": ""})
+	got := map[string]*model.QUIC{}
+	for _, l := range cfg.Listeners {
+		got[l.Spec.Address] = l.Spec.QUIC
+	}
+	want := model.QUIC{HQ: true, Retry: true, GSO: true, StreamBufferSize: "10k", HostKey: "a2V5AGJ5dGVz"}
+	if q := got["0.0.0.0:443"]; q == nil || *q != want {
+		t.Errorf("443 = %+v", q)
+	}
+	if q := got["0.0.0.0:8080"]; q != nil {
+		t.Errorf("8080 = %+v", q)
+	}
+	if q := got["0.0.0.0:8443"]; q != nil && *q != (model.QUIC{}) {
+		t.Errorf("8443 = %+v", q)
+	}
+	type at struct {
+		line int
+		d    string
+	}
+	classes := map[at]Class{}
+	for _, e := range rep.Entries {
+		classes[at{e.Line, e.Directive}] = e.Class
+	}
+	for k, c := range map[at]Class{
+		{6, "quic_host_key"}: Converted, {6, "http3_stream_buffer_size"}: Converted,
+		{8, "quic_host_key"}: ConvertedWithNote, {8, "http3_stream_buffer_size"}: Unsupported,
+		{9, "quic_host_key"}: Unsupported,
+	} {
+		if classes[k] != c {
+			t.Errorf("%v: %s, want %s", k, classes[k], c)
+		}
+	}
+}
+
 func TestAuthJWTAndOIDC(t *testing.T) {
 	cfg, _ := convert(t, Files{
 		"/etc/nginx/nginx.conf": `events {}

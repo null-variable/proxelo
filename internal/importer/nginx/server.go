@@ -352,6 +352,11 @@ func (c *converter) server(d *Directive, sc scope) {
 		if sc.h2Streams != 0 && lst.Spec.HTTP2 && lst.Spec.HTTP2MaxStreams == 0 && (l.defaultServer || lst.Spec.DefaultSite == "") {
 			lst.Spec.HTTP2MaxStreams = sc.h2Streams
 		}
+		// QUIC runs with the default server's settings, as nginx's socket.
+		if sc.quic != (model.QUIC{}) && l.quic && lst.Spec.QUIC == nil && (l.defaultServer || lst.Spec.DefaultSite == "") {
+			q := sc.quic
+			lst.Spec.QUIC = &q
+		}
 		if l.defaultServer || lst.Spec.DefaultSite == "" {
 			lst.Spec.DefaultSite = site.ID
 		}

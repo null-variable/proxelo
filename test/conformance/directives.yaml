@@ -3080,7 +3080,9 @@ directives:
   - name: http3_hq
     module: ngx_http_v3_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.quic.hq
+    note: HTTP/1.x and 0.9 requests, one per hq-interop stream
   - name: http3_max_concurrent_streams
     module: ngx_http_v3_module
     contexts: [http, server]
@@ -3089,23 +3091,29 @@ directives:
   - name: http3_stream_buffer_size
     module: ngx_http_v3_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.quic.streamBufferSize
   - name: quic_retry
     module: ngx_http_v3_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.quic.retry
   - name: quic_gso
     module: ngx_http_v3_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.quic.gso
   - name: quic_host_key
     module: ngx_http_v3_module
     contexts: [http, server]
-    status: missing
+    status: implemented
+    field: Listener.spec.quic.hostKey
+    note: token and stateless reset keys derived as nginx derives them
   - name: quic_active_connection_id_limit
     module: ngx_http_v3_module
     contexts: [http, server]
     status: missing
+    note: quinn advertises a fixed limit of 5 and has no setting for it
   - name: xml_entities
     module: ngx_http_xslt_filter_module
     contexts: [http, server, location]

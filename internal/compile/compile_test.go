@@ -2264,6 +2264,46 @@ func TestOCSPAndCertificateCompression(t *testing.T) {
 
 // A target needs a dynamic upstream and a dynamic upstream a target; the
 // upstream gets no default redirect, as nginx proxy_pass with variables.
+func TestListenerQuic(t *testing.T) {
+	cfg := validConfig()
+	l := cfg.Listeners[0]
+	l.Spec.HTTP3 = true
+	l.Spec.TLS = &model.ListenerTLS{}
+	l.Spec.QUIC = &model.QUIC{HQ: true, Retry: true, StreamBufferSize: "10k", HostKey: "a2V5"}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := snap.Listeners[0].Quic; !q.GetHq() || !q.GetRetry() || q.GetGso() || q.GetStreamBufferSize() != 10240 || string(q.GetHostKey()) != "key" {
+		t.Errorf("quic = %v", q)
+	}
+	l.Spec.QUIC = &model.QUIC{GSO: true}
+	if snap, _ = Compile(cfg, 1); !snap.Listeners[0].Quic.GetGso() || snap.Listeners[0].Quic.GetRetry() {
+		t.Errorf("gso = %v", snap.Listeners[0].Quic)
+	}
+	for _, tc := range []struct {
+		http3 bool
+		q     model.QUIC
+		want  string
+	}{
+		{false, model.QUIC{HQ: true}, "spec.quic: requires http3"},
+		{true, model.QUIC{StreamBufferSize: "0"}, "spec.quic.streamBufferSize: must be a nonzero size"},
+		{true, model.QUIC{StreamBufferSize: "big"}, "spec.quic.streamBufferSize: must be a nonzero size"},
+		{true, model.QUIC{HostKey: "not base64!"}, "spec.quic.hostKey: must be base64"},
+	} {
+		l.Spec.HTTP3 = tc.http3
+		l.Spec.QUIC = &tc.q
+		if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", tc.q, got, tc.want)
+		}
+	}
+	l.Spec.HTTP3 = true
+	l.Spec.QUIC = &model.QUIC{StreamBufferSize: "64k"}
+	if es := model.Validate(l); es != nil {
+		t.Errorf("valid quic: %v", es)
+	}
+}
+
 func TestDynamicUpstreams(t *testing.T) {
 	cfg := validConfig()
 	u := cfg.Upstreams[0]
