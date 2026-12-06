@@ -30,3 +30,10 @@ requests:
   - {stream: 18480, body: "GET /index.html HTTP/1.2\r\n\r\n"}
   - {stream: 18480, body: "GET /index.html HTTP/2\r\n\r\n"}
   - {stream: 18480, body: "GET  /index.html  HTTP/1.0 \r\n\r\n"}
+  # A request body that does not parse while it is discarded: nginx
+  # answers 400 instead, or closes after the error page already chosen.
+  - {stream: 18480, body: "GET /index.html HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"}
+  - {stream: 18480, body: "GET /index.html HTTP/1.1\nHost: x\nTransfer-Encoding: chunked\n\n3\nabc\n0\n\n"}
+  - {stream: 18480, body: "GET /missing HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"}
+  - {stream: 18480, body: "POST /index.html HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\nzz\r\n"}
+  - {stream: 18480, body: "GET /index.html HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n0\r\n\r\nGET /index.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"}

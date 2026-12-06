@@ -73,6 +73,12 @@ image_filter's output is libgd's and libjpeg's, so the `image-filter` case
 matches byte for byte only with the libraries of the nginx image (Debian
 trixie), as CI runs it; elsewhere its re-encoded images differ.
 
+On Docker Desktop and OrbStack for macOS the host network is a VM's, so the
+reference nginx connects to the harness's upstreams through a forwarding
+layer that rejects a bound source address: `proxy_bind 127.0.0.1` in the
+`proxy-request` case gets `connect() failed (22: Invalid argument)` and a
+502 there. It matches on Linux, as in CI.
+
 ```sh
 (cd ../proxelo-proxy && cargo build --release -p proxelo-proxy)
 go run ./test/conformance -proxy ../proxelo-proxy/target/release/proxelo-proxy
