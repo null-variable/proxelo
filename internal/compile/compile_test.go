@@ -176,6 +176,9 @@ func TestCompileErrors(t *testing.T) {
 		{"bad wildcard", func(c *model.Config) {
 			c.Sites[0].Spec.Hostnames = []model.HostMatch{{Type: model.HostWildcard, Value: "a.*.com"}}
 		}, []string{"sites[site_web].spec.hostnames[0].value"}},
+		{"uppercase exact host", func(c *model.Config) {
+			c.Sites[0].Spec.Hostnames = []model.HostMatch{{Type: model.HostExact, Value: ""}, {Type: model.HostExact, Value: "A.com"}}
+		}, []string{"sites[site_web].spec.hostnames[1].value"}},
 		{"bad host type", func(c *model.Config) {
 			c.Sites[0].Spec.Hostnames = []model.HostMatch{{Type: "glob", Value: "a.com"}}
 		}, []string{"sites[site_web].spec.hostnames[0].type"}},

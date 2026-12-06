@@ -1560,8 +1560,9 @@ func (o *HeaderOps) validate(es *FieldErrors, path string) {
 func (h HostMatch) validate(es *FieldErrors, p string) {
 	switch h.Type {
 	case HostExact:
-		if !IsHostname(h.Value) {
-			es.add(p+".value", "must be a lowercase hostname")
+		// "" is nginx's empty server_name: requests without a Host.
+		if h.Value != "" && !IsHostname(h.Value) {
+			es.add(p+".value", "must be a lowercase hostname or empty")
 		}
 	case HostWildcard:
 		if !isWildcard(h.Value) {

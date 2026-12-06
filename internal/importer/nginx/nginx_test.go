@@ -202,6 +202,25 @@ http {
 	}
 }
 
+func TestServerNameUnderscoreAndEmpty(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    server { listen 80 default_server; server_name _; }
+    server { listen 80; server_name "" a.example.com; }
+}`})
+	got := map[string][]model.HostMatch{}
+	for _, s := range cfg.Sites {
+		got[s.Name] = s.Spec.Hostnames
+	}
+	want := map[string][]model.HostMatch{
+		"default":   {{Type: model.HostExact, Value: "_"}},
+		"default-2": {{Type: model.HostExact, Value: ""}, {Type: model.HostExact, Value: "a.example.com"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("hostnames = %v", got)
+	}
+}
+
 func TestQuicSettings(t *testing.T) {
 	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
 http {

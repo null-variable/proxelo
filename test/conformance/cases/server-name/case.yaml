@@ -11,3 +11,10 @@ requests:
   - {target: /, headers: {Host: api7.example.org}}
   - {target: /, headers: {Host: apix.example.org}}
   - {target: /, headers: {Host: unknown.test}}
+  # "_" is a name like any other; $server_name is the first name as written.
+  - {target: /, headers: {Host: _}}
+  - {target: /, headers: {Host: dot.example.net}}
+  - {target: /, headers: {Host: x.dot.example.net}}
+  - {target: /, headers: {Host: other.example.net}}
+  # Without a Host: the default server, $host its first name.
+  - {stream: 18480, body: "GET / HTTP/1.0\r\n\r\n"}

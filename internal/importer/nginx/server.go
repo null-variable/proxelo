@@ -234,11 +234,9 @@ func (c *converter) server(d *Directive, sc scope) {
 			listens = append(listens, l)
 			c.noteOr(e, note)
 		case "server_name":
-			for _, n := range a {
-				if n != "" && n != "_" {
-					names = append(names, n)
-				}
-			}
+			// "_" is an ordinary name to nginx: Host: _ selects it and it is
+			// $server_name when first. "" takes requests without a Host.
+			names = append(names, a...)
 			c.note(e, Converted, "")
 		case "location":
 			locations = append(locations, e)
@@ -319,7 +317,7 @@ func (c *converter) server(d *Directive, sc scope) {
 		listens = []listen{{addr: "0.0.0.0:80"}}
 	}
 	label := "default"
-	if len(names) > 0 {
+	if len(names) > 0 && names[0] != "_" && names[0] != "" {
 		label = names[0]
 	}
 	site.Meta = meta(model.SiteKind, c.name("sites", label))
