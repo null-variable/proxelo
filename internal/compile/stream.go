@@ -42,6 +42,7 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 			out.Responses = proto.Uint32(*sp.Responses)
 		}
 		out.Bind, out.UploadRate, out.DownloadRate = sp.Bind, sp.UploadRate, sp.DownloadRate
+		out.BindTransparent = sp.BindTransparent
 		out.Requests, out.HalfClose, out.Pass = sp.Requests, sp.HalfClose, sp.Pass
 		if sp.Return != nil {
 			out.ReturnText = proto.String(*sp.Return)

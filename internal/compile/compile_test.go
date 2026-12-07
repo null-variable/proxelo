@@ -2077,7 +2077,7 @@ func TestStreamExtras(t *testing.T) {
 			Address: "127.0.0.1:9001", Pass: "127.0.0.1:8080", ProxyProtocol: true,
 		}},
 		{Meta: model.Meta{ID: "st_c", Name: "c"}, Spec: model.StreamSpec{
-			Address: "127.0.0.1:9002", Protocol: model.StreamUDP, Requests: 2, Bind: "$remote_addr",
+			Address: "127.0.0.1:9002", Protocol: model.StreamUDP, Requests: 2, Bind: "$remote_addr", BindTransparent: true,
 			UploadRate: "1k", DownloadRate: "$rate",
 			Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}},
 		}},
@@ -2098,7 +2098,7 @@ func TestStreamExtras(t *testing.T) {
 	if st[1].GetPass() != "127.0.0.1:8080" || st[1].ReturnText != nil {
 		t.Errorf("pass = %v", st[1])
 	}
-	if st[2].GetRequests() != 2 || st[2].GetBind() != "$remote_addr" || st[2].GetUploadRate() != "1k" || st[2].GetDownloadRate() != "$rate" {
+	if st[2].GetRequests() != 2 || st[2].GetBind() != "$remote_addr" || !st[2].GetBindTransparent() || st[3].GetBindTransparent() || st[2].GetUploadRate() != "1k" || st[2].GetDownloadRate() != "$rate" {
 		t.Errorf("udp = %v", st[2])
 	}
 	if !st[3].GetHalfClose() || !st[3].GetProxyProtocol() || !st[3].GetProxyProtocolV2() || !st[1].GetProxyProtocol() || st[1].GetProxyProtocolV2() {
@@ -2648,5 +2648,26 @@ func TestCompileXSLT(t *testing.T) {
 		if es := model.Validate(p); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
 			t.Errorf("%s: got %v", path, es)
 		}
+	}
+}
+
+func TestCompileBindTransparent(t *testing.T) {
+	cfg := validConfig()
+	p := cfg.Routes[0].Spec.Action.Proxy
+	p.Bind, p.BindTransparent = "$remote_addr", true
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e := snap.GetSites()[0].GetRoutes()[0].GetAction().GetProxy(); e.GetBind() != "$remote_addr" || !e.GetBindTransparent() {
+		t.Errorf("edits = %v", e)
+	}
+	r := &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{Action: model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "up_x", BindTransparent: true}}}}
+	if es := model.Validate(r); !slices.ContainsFunc(es, func(e model.FieldError) bool { return strings.HasSuffix(e.Path, ".bindTransparent") }) {
+		t.Errorf("transparent without bind: %v", es)
+	}
+	s := &model.Stream{Meta: meta("st_x", "x"), Spec: model.StreamSpec{Address: "0.0.0.0:1", Bind: "", BindTransparent: true}}
+	if es := model.Validate(s); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == "spec.bindTransparent" }) {
+		t.Errorf("stream transparent without bind: %v", es)
 	}
 }

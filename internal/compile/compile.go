@@ -1090,6 +1090,7 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	pa.PassTrailers = p.PassTrailers
 	pa.LimitRate, _ = model.ParseSize(p.LimitRate)
 	pa.Bind = p.Bind
+	pa.BindTransparent = p.BindTransparent
 	pa.NextUpstreamTimeoutMs = millis(p.NextUpstreamTimeout)
 	pa.SocketKeepalive = p.SocketKeepalive
 	pa.Socket = socketBuffers(p.Socket)

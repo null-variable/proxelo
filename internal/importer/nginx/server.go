@@ -1246,7 +1246,7 @@ func (c *converter) proxyBase(up string, sc scope, m upstreamModule) model.Proxy
 	p := model.ProxyAction{
 		Upstream: up, Timeouts: u.timeouts, InterceptErrors: u.intercept,
 		PassHeaders: slices.Clone(u.passHeaders), HideHeaders: slices.Clone(u.hideHeaders),
-		LimitRate: u.limitRate, Bind: u.bind,
+		LimitRate: u.limitRate, Bind: u.bind, BindTransparent: u.bindTransp,
 		NextUpstreamTimeout: u.nextTimeout, SocketKeepalive: u.socketKeep, Socket: u.socket,
 		PassTrailers: u.passTrailers,
 	}

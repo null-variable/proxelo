@@ -804,9 +804,9 @@ directives:
   - name: fastcgi_bind
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Route.spec.action.gateway.bind
-    note: no transparent
+    status: implemented
+    field: Route.spec.action.gateway.bind, bindTransparent
+    note: transparent is IP_TRANSPARENT on Linux, which needs CAP_NET_ADMIN
   - name: fastcgi_socket_keepalive
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -1071,9 +1071,9 @@ directives:
   - name: grpc_bind
     module: ngx_http_grpc_module
     contexts: [http, server, location]
-    status: partial
-    field: Route.spec.action.grpc.bind
-    note: no transparent; bound when the shared connection to a target is made
+    status: implemented
+    field: Route.spec.action.grpc.bind, bindTransparent
+    note: bound when the shared connection to a target is made; transparent is IP_TRANSPARENT on Linux, which needs CAP_NET_ADMIN
   - name: grpc_socket_keepalive
     module: ngx_http_grpc_module
     contexts: [http, server, location]
@@ -1453,9 +1453,9 @@ directives:
   - name: memcached_bind
     module: ngx_http_memcached_module
     contexts: [http, server, location]
-    status: partial
-    field: Route.spec.action.memcached.bind
-    note: no transparent
+    status: implemented
+    field: Route.spec.action.memcached.bind, bindTransparent
+    note: transparent is IP_TRANSPARENT on Linux, which needs CAP_NET_ADMIN
   - name: memcached_socket_keepalive
     module: ngx_http_memcached_module
     contexts: [http, server, location]
@@ -1608,9 +1608,9 @@ directives:
   - name: proxy_bind
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: partial
-    field: Route.spec.action.proxy.bind
-    note: no transparent
+    status: implemented
+    field: Route.spec.action.proxy.bind, bindTransparent
+    note: transparent is IP_TRANSPARENT on Linux, which needs CAP_NET_ADMIN
   - name: proxy_socket_keepalive
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -2029,9 +2029,9 @@ directives:
   - name: scgi_bind
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Route.spec.action.gateway.bind
-    note: no transparent
+    status: implemented
+    field: Route.spec.action.gateway.bind, bindTransparent
+    note: transparent is IP_TRANSPARENT on Linux, which needs CAP_NET_ADMIN
   - name: scgi_socket_keepalive
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2495,9 +2495,9 @@ directives:
   - name: tunnel_bind
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: partial
-    field: Route.spec.action.tunnel.bind
-    note: no transparent
+    status: implemented
+    field: Route.spec.action.tunnel.bind, bindTransparent
+    note: transparent is IP_TRANSPARENT on Linux, which needs CAP_NET_ADMIN
   - name: tunnel_socket_keepalive
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
@@ -2726,9 +2726,9 @@ directives:
   - name: uwsgi_bind
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Route.spec.action.gateway.bind
-    note: no transparent
+    status: implemented
+    field: Route.spec.action.gateway.bind, bindTransparent
+    note: transparent is IP_TRANSPARENT on Linux, which needs CAP_NET_ADMIN
   - name: uwsgi_socket_keepalive
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
@@ -3638,9 +3638,9 @@ directives:
   - name: proxy_bind
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: partial
-    field: Stream.spec.bind
-    note: no transparent
+    status: implemented
+    field: Stream.spec.bind, bindTransparent
+    note: transparent is IP_TRANSPARENT on Linux, which needs CAP_NET_ADMIN
   - name: proxy_socket_keepalive
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]

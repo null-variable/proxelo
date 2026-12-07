@@ -1129,6 +1129,9 @@ type ProxyAction struct {
 	// choose (nginx proxy_bind, grpc_bind). grpc keeps one connection per
 	// target, bound when it is made.
 	Bind string `json:"bind,omitempty"`
+	// Bind may be an address the host does not own, such as the client's
+	// (proxy_bind ... transparent). Linux only, with CAP_NET_ADMIN.
+	BindTransparent bool `json:"bindTransparent,omitempty"`
 	// Only for proxy actions.
 	Request *UpstreamRequest `json:"request,omitempty"`
 	// Buffering of the request and response bodies. Proxy and gateway
@@ -2330,6 +2333,9 @@ type StreamSpec struct {
 	// address with an optional port (nginx proxy_bind). Empty: the system
 	// chooses.
 	Bind string `json:"bind,omitempty"`
+	// Bind may be an address the host does not own, such as the client's
+	// (proxy_bind ... transparent). Linux only, with CAP_NET_ADMIN.
+	BindTransparent bool `json:"bindTransparent,omitempty"`
 	// Templates of bytes per second read from the client and from the
 	// upstream, a size such as "10k" (nginx proxy_upload_rate and
 	// proxy_download_rate). Empty: unlimited.

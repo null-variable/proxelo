@@ -280,6 +280,9 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	// return sends raw bytes: line breaks are allowed.
 	checkOneLine(es, "spec.pass", s.Pass)
 	checkOneLine(es, "spec.bind", s.Bind)
+	if s.BindTransparent && s.Bind == "" {
+		es.add("spec.bindTransparent", "needs bind")
+	}
 	for _, r := range []struct{ path, v string }{{"spec.uploadRate", s.UploadRate}, {"spec.downloadRate", s.DownloadRate}} {
 		if r.v == "" {
 			continue
@@ -2273,6 +2276,9 @@ func (p *ProxyAction) validate(es *FieldErrors, path string) {
 		if n, err := ParseSize(p.LimitRate); err != nil || n == 0 {
 			es.add(path+".limitRate", "must be a size such as \"100k\"")
 		}
+	}
+	if p.BindTransparent && p.Bind == "" {
+		es.add(path+".bindTransparent", "needs bind")
 	}
 	if p.Bind != "" && !strings.Contains(p.Bind, "$") {
 		if _, err := netip.ParseAddr(p.Bind); err != nil {

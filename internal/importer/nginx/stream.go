@@ -168,13 +168,13 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			c.note(e, Converted, "")
 		case "proxy_bind":
 			switch {
-			case len(a) > 1:
-				c.note(e, Unsupported, "transparent is not supported")
+			case len(a) > 2 || len(a) == 2 && a[1] != "transparent":
+				c.note(e, Unsupported, "takes an address and optionally transparent")
 			case firstArg(a) == "off":
-				sp.Bind = ""
+				sp.Bind, sp.BindTransparent = "", false
 				c.note(e, Converted, "")
 			default:
-				sp.Bind = firstArg(a)
+				sp.Bind, sp.BindTransparent = firstArg(a), len(a) == 2
 				c.note(e, Converted, "")
 			}
 		case "proxy_upload_rate", "proxy_download_rate":

@@ -352,6 +352,7 @@ type upstreamSettings struct {
 	hideHeaders  []string
 	limitRate    string
 	bind         string
+	bindTransp   bool
 	buffering    model.ProxyBuffering
 	// *_cache: the zone name, "" for off; cache the *_cache_* settings,
 	// which apply only with a zone.
@@ -2108,12 +2109,13 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		}
 	case "bind":
 		switch {
-		case len(a) > 1:
-			c.note(d, Unsupported, "transparent binding is not supported")
+		case len(a) > 2 || len(a) == 2 && a[1] != "transparent":
+			c.note(d, Unsupported, "takes an address and optionally transparent")
 			return true, true
 		case arg(0) == "off":
-			u.bind = ""
+			u.bind, u.bindTransp = "", false
 		default:
+			u.bindTransp = len(a) == 2
 			u.bind = arg(0)
 		}
 	case "buffering", "request_buffering", "ignore_client_abort", "force_ranges":

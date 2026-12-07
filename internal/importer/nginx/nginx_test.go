@@ -584,7 +584,7 @@ http {
         location /cgi/ { fastcgi_pass app; fastcgi_bind $arg_ip; fastcgi_limit_rate 1m; }
         location /mc/ { memcached_pass app; memcached_bind 10.0.0.2; }
         location /grpc/ { grpc_pass grpc://app; grpc_pass_header X-Accel-Buffering; grpc_bind 10.0.0.3; }
-        location /tr/ { proxy_bind $remote_addr transparent; proxy_pass http://app; }
+        location /tr/ { proxy_bind $remote_addr opaque; proxy_pass http://app; }
     }
 }`})
 	// By directive and line.
@@ -2571,7 +2571,7 @@ stream {
     }
     server {
         listen 9003;
-        proxy_bind 10.0.0.1 transparent;
+        proxy_bind 10.0.0.1 sideways;
         proxy_upload_rate 0;
         proxy_pass db;
         return x;
@@ -2583,7 +2583,7 @@ stream {
 			notes[e.Directive] = string(e.Class) + " " + e.Note
 		}
 	}
-	if !strings.Contains(notes["proxy_bind"], "transparent") || !strings.Contains(notes["proxy_pass"], "cannot also proxy_pass") {
+	if !strings.Contains(notes["proxy_bind"], "optionally transparent") || !strings.Contains(notes["proxy_pass"], "cannot also proxy_pass") {
 		t.Errorf("notes = %v", notes)
 	}
 	byAddr := map[string]model.StreamSpec{}
@@ -3050,7 +3050,7 @@ http {
 		"tunnel_pass:10":             "converted ",
 		"tunnel_send_lowat:12":       "replaced SO_SNDLOWAT",
 		"tunnel_buffer_size:13":      "replaced the proxy uses fixed buffers",
-		"tunnel_bind:21":             "unsupported transparent binding",
+		"tunnel_bind:21":             "converted ",
 		"tunnel_pass:21":             "converted ",
 		"tunnel_pass:22":             "unsupported unix sockets",
 		"tunnel_next_upstream:8":     "converted ",
@@ -3303,5 +3303,52 @@ stream {
 	}
 	if got != "0.0.0.0:9000=true/false 0.0.0.0:9001=true/true 0.0.0.0:9002=false/false " {
 		t.Errorf("streams: %s", got)
+	}
+}
+
+func TestBindTransparent(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 10.0.0.2; }
+    server {
+        listen 80;
+        location /a/ { proxy_bind $remote_addr transparent; proxy_pass http://app; }
+        location /b/ { proxy_bind 10.0.0.1; proxy_pass http://app; }
+        location /c/ { fastcgi_bind $remote_addr transparent; fastcgi_pass app; }
+        location /d/ { tunnel_pass app; tunnel_bind $remote_addr transparent; }
+    }
+}
+stream {
+    upstream db { server 10.0.0.3:5432; }
+    server { listen 9001; proxy_bind $remote_addr transparent; proxy_pass db; }
+    server { listen 9002; proxy_bind 10.0.0.1; proxy_pass db; }
+}`})
+	for _, e := range rep.Entries {
+		if strings.HasSuffix(e.Directive, "_bind") && e.Class != Converted {
+			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
+		}
+	}
+	got := map[string]string{}
+	for _, r := range cfg.Routes {
+		a := r.Spec.Action
+		switch {
+		case a.Proxy != nil:
+			got[r.Spec.Match.Path.Value] = fmt.Sprintf("%s %v", a.Proxy.Bind, a.Proxy.BindTransparent)
+		case a.Gateway != nil:
+			got[r.Spec.Match.Path.Value] = fmt.Sprintf("%s %v", a.Gateway.Bind, a.Gateway.BindTransparent)
+		case a.Tunnel != nil:
+			got[r.Spec.Match.Path.Value] = fmt.Sprintf("%s %v", a.Tunnel.Bind, a.Tunnel.BindTransparent)
+		}
+	}
+	for _, s := range cfg.Streams {
+		got[s.Spec.Address] = fmt.Sprintf("%s %v", s.Spec.Bind, s.Spec.BindTransparent)
+	}
+	for k, w := range map[string]string{
+		"/a/": "$remote_addr true", "/b/": "10.0.0.1 false", "/c/": "$remote_addr true", "/d/": "$remote_addr true",
+		"0.0.0.0:9001": "$remote_addr true", "0.0.0.0:9002": "10.0.0.1 false",
+	} {
+		if got[k] != w {
+			t.Errorf("%s = %q, want %q", k, got[k], w)
+		}
 	}
 }
