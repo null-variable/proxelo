@@ -3140,7 +3140,7 @@ directives:
     contexts: [location]
     status: implemented
     field: Policy.spec.filters.xslt.sheets
-    note: ranges are off on the whole route, since the response is held back before its type is known
+    note: a proxied answer of a type it leaves alone is still held back, so proxy_force_ranges and an upstream 206 do not reach the client there
   - name: xslt_param
     module: ngx_http_xslt_filter_module
     contexts: [http, server, location]

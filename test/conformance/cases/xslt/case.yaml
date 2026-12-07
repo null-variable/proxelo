@@ -19,3 +19,4 @@ requests:
   - {target: "/sub/doc.xml", headers: {Host: example.com}}
   - {target: "/ep/bad.xml", headers: {Host: example.com}}
   - {target: "/page/doc.xml", headers: {Host: example.com, If-None-Match: "*"}}
+  - {target: "/page/plain.txt", headers: {Host: example.com, Range: "bytes=0-3"}}
