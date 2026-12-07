@@ -112,9 +112,11 @@ stream {
 	}
 }
 
-func TestLoadModuleUnsupported(t *testing.T) {
-	_, rep := convert(t, Files{"/etc/nginx/nginx.conf": "load_module modules/x.so;\nevents {}\n"})
-	if rep.Counts[Unsupported] != 1 || rep.Entries[0].Line != 1 {
+func TestLoadModule(t *testing.T) {
+	_, rep := convert(t, Files{"/etc/nginx/nginx.conf": "load_module modules/x.so;\nload_module /usr/lib/nginx/modules/ngx_http_xslt_filter_module.so;\nload_module modules/ngx_http_geoip_module.so;\nevents {}\n"})
+	// A third-party module is not loaded; the packaged ones the proxy
+	// implements are built in.
+	if rep.Counts[Unsupported] != 1 || rep.Entries[0].Line != 1 || rep.Entries[1].Class != Replaced || rep.Entries[2].Class != Replaced {
 		t.Errorf("report: %+v", rep)
 	}
 }

@@ -93,11 +93,13 @@ directives:
   - name: load_module
     module: ngx_core_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: the packaged image_filter, geoip and xslt modules are built in and imported as such; other C modules are not loaded (WASM plugins instead)
   - name: devpoll_changes
     module: ngx_devpoll_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: devpoll_events
     module: ngx_devpoll_module
     contexts: [events]
@@ -3162,7 +3164,8 @@ directives:
   - name: kqueue_changes
     module: ngx_kqueue_module
     contexts: [events]
-    status: missing
+    status: fixed
+    note: the event loop is the proxy's own
   - name: kqueue_events
     module: ngx_kqueue_module
     contexts: [events]
@@ -3456,7 +3459,8 @@ directives:
   - name: quic_bpf
     module: ngx_quic_bpf_module
     contexts: [main]
-    status: missing
+    status: fixed
+    note: each QUIC listener is one socket read by one endpoint, so no packet needs steering to the worker that owns its connection
   - name: pcre_jit
     module: ngx_regex_module
     contexts: [main]

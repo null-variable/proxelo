@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -132,7 +133,11 @@ func Convert(tree []*Directive, files Files) (model.Config, Report) {
 				}
 			}
 		case "load_module":
-			c.note(d, Unsupported, "third-party C modules are not loaded; port the logic to a WASM plugin")
+			if builtinModules[path.Base(firstArg(d.Args))] {
+				c.note(d, Replaced, "the proxy has this module built in")
+			} else {
+				c.note(d, Unsupported, "third-party C modules are not loaded; port the logic to a WASM plugin")
+			}
 		case "worker_processes", "worker_cpu_affinity", "worker_rlimit_nofile", "worker_priority",
 			"user", "pid", "daemon", "master_process", "lock_file",
 			"working_directory", "env", "thread_pool", "pcre_jit", "timer_resolution", "ssl_engine",
@@ -1259,6 +1264,15 @@ func headerRewrite(pattern, replacement string, caseCI bool) model.HeaderRewrite
 		r.Match, r.Pattern = model.RewriteRegex, pattern[1:]
 	}
 	return r
+}
+
+// builtinModules are the dynamic modules of nginx's packages whose
+// directives the proxy implements itself.
+var builtinModules = map[string]bool{
+	"ngx_http_image_filter_module.so": true,
+	"ngx_http_geoip_module.so":        true,
+	"ngx_stream_geoip_module.so":      true,
+	"ngx_http_xslt_filter_module.so":  true,
 }
 
 // fresh returns cur, or nil on the level's first directive of family: a
