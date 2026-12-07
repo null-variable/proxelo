@@ -2450,6 +2450,7 @@ const (
 	LookupGeo   LookupType = "geo"
 	LookupSplit LookupType = "split"
 	LookupJSON  LookupType = "json"
+	LookupGeoIP LookupType = "geoip"
 )
 
 // LookupSpec carries the table for Type and nothing else.
@@ -2465,6 +2466,45 @@ type LookupSpec struct {
 	Geo    *GeoTable     `json:"geo,omitempty"`
 	Split  *SplitClients `json:"split,omitempty"`
 	JSON   *JSONPath     `json:"json,omitempty"`
+	GeoIP  *GeoIP        `json:"geoip,omitempty"`
+}
+
+// GeoIP is nginx geoip_country, geoip_city and geoip_org: one field of the
+// record a MaxMind DB (.mmdb) file holds for an address, the client's when
+// source is empty. Nothing is found for an address the database lacks, an
+// IPv6 address in an IPv4 database, or a field the record lacks.
+type GeoIP struct {
+	// The .mmdb file on the proxy host.
+	Path  string     `json:"path"`
+	Field GeoIPField `json:"field"`
+	// From these CIDRs or addresses, the address X-Forwarded-For reports
+	// (geoip_proxy); the rightmost untrusted one with proxyRecursive.
+	Proxies        []string `json:"proxies,omitempty"`
+	ProxyRecursive bool     `json:"proxyRecursive,omitempty"`
+}
+
+// GeoIPField names the nginx variable a GeoIP lookup gives.
+type GeoIPField string
+
+const (
+	GeoIPCountryCode   GeoIPField = "countryCode"
+	GeoIPCountryCode3  GeoIPField = "countryCode3"
+	GeoIPCountryName   GeoIPField = "countryName"
+	GeoIPContinentCode GeoIPField = "continentCode"
+	GeoIPRegion        GeoIPField = "region"
+	GeoIPRegionName    GeoIPField = "regionName"
+	GeoIPCity          GeoIPField = "city"
+	GeoIPPostalCode    GeoIPField = "postalCode"
+	GeoIPLatitude      GeoIPField = "latitude"
+	GeoIPLongitude     GeoIPField = "longitude"
+	GeoIPDMACode       GeoIPField = "dmaCode"
+	GeoIPOrg           GeoIPField = "org"
+)
+
+// GeoIPFields lists the fields in the order of the snapshot's enum.
+var GeoIPFields = []GeoIPField{
+	GeoIPCountryCode, GeoIPCountryCode3, GeoIPCountryName, GeoIPContinentCode, GeoIPRegion, GeoIPRegionName,
+	GeoIPCity, GeoIPPostalCode, GeoIPLatitude, GeoIPLongitude, GeoIPDMACode, GeoIPOrg,
 }
 
 // JSONPath is nginx json_set: the value at Path in the source JSON. A

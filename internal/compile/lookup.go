@@ -146,6 +146,16 @@ func lookup(l *model.Lookup) *snapshotv1.Lookup {
 			g.Proxies = append(g.Proxies, n.String())
 		}
 		out.Kind = &snapshotv1.Lookup_Geo{Geo: g}
+	case s.Type == model.LookupGeoIP && s.GeoIP != nil:
+		g := &snapshotv1.LookupGeoip{
+			Path: s.GeoIP.Path, ProxyRecursive: s.GeoIP.ProxyRecursive,
+			Field: snapshotv1.LookupGeoip_Field(slices.Index(model.GeoIPFields, s.GeoIP.Field) + 1),
+		}
+		for _, px := range s.GeoIP.Proxies {
+			n, _ := model.ParseNetwork(px)
+			g.Proxies = append(g.Proxies, n.String())
+		}
+		out.Kind = &snapshotv1.Lookup_Geoip{Geoip: g}
 	case s.Type == model.LookupSplit && s.Split != nil:
 		sp := &snapshotv1.LookupSplit{}
 		for _, b := range s.Split.Buckets {

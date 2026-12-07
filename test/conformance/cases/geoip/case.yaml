@@ -1,0 +1,22 @@
+directives:
+  - ngx_http_geoip_module/geoip_country
+  - ngx_http_geoip_module/geoip_city
+  - ngx_http_geoip_module/geoip_org
+  - ngx_http_geoip_module/geoip_proxy
+  - ngx_http_geoip_module/geoip_proxy_recursive
+  - ngx_stream_geoip_module/geoip_country
+  - ngx_stream_geoip_module/geoip_city
+  - ngx_stream_geoip_module/geoip_org
+requests:
+  # The client 127.0.0.1, then the addresses its X-Forwarded-For reports:
+  # in each database, a partial record, IPv6 and none at all.
+  - {target: /, headers: {Host: example.com}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: 10.1.2.3}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: 10.2.0.1}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: "2001:db8::5"}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: 8.8.8.8}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: bogus}}
+  # Recursive: 10.1.0.1 is trusted, so the address is 10.2.0.1.
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: "10.2.0.1, 10.1.0.1"}}
+  - {target: /, headers: {Host: example.com, X-Forwarded-For: "8.8.8.8, 2001:db8::1, 10.1.0.1"}}
+  - {stream: 18490}

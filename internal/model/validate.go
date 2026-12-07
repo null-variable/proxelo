@@ -1145,24 +1145,40 @@ func (s *LookupSpec) validate(es *FieldErrors, variable string) {
 		es.add("spec.variable", "must be 1-63 lowercase letters, digits or '_'")
 	}
 	checkOneLine(es, "spec.source", s.Source)
-	set := map[LookupType]bool{LookupMap: s.Map != nil, LookupGeo: s.Geo != nil, LookupSplit: s.Split != nil, LookupJSON: s.JSON != nil}
-	for _, t := range []LookupType{LookupMap, LookupGeo, LookupSplit, LookupJSON} {
+	set := map[LookupType]bool{LookupMap: s.Map != nil, LookupGeo: s.Geo != nil, LookupSplit: s.Split != nil, LookupJSON: s.JSON != nil, LookupGeoIP: s.GeoIP != nil}
+	for _, t := range []LookupType{LookupMap, LookupGeo, LookupSplit, LookupJSON, LookupGeoIP} {
 		if set[t] && t != s.Type {
 			es.add("spec."+string(t), "must be empty when type is %q", s.Type)
 		}
 	}
 	if _, known := set[s.Type]; !known {
-		es.add("spec.type", "must be %q, %q, %q or %q", LookupMap, LookupGeo, LookupSplit, LookupJSON)
+		es.add("spec.type", "must be %q, %q, %q, %q or %q", LookupMap, LookupGeo, LookupSplit, LookupJSON, LookupGeoIP)
 		return
 	}
 	if !set[s.Type] {
 		es.add("spec."+string(s.Type), "is required when type is %q", s.Type)
 		return
 	}
-	if s.Type != LookupGeo && s.Source == "" {
+	if s.Type != LookupGeo && s.Type != LookupGeoIP && s.Source == "" {
 		es.add("spec.source", "is required for %s", s.Type)
 	}
 	switch s.Type {
+	case LookupGeoIP:
+		if !strings.HasPrefix(s.GeoIP.Path, "/") {
+			es.add("spec.geoip.path", "must be an absolute path")
+		}
+		checkOneLine(es, "spec.geoip.path", s.GeoIP.Path)
+		if !slices.Contains(GeoIPFields, s.GeoIP.Field) {
+			es.add("spec.geoip.field", "must be one of %v", GeoIPFields)
+		}
+		for i, px := range s.GeoIP.Proxies {
+			if _, ok := ParseNetwork(px); !ok {
+				es.add(fmt.Sprintf("spec.geoip.proxies[%d]", i), "must be a CIDR or an address")
+			}
+		}
+		if s.GeoIP.ProxyRecursive && len(s.GeoIP.Proxies) == 0 {
+			es.add("spec.geoip.proxyRecursive", "requires proxies")
+		}
 	case LookupMap:
 		checkOneLine(es, "spec.map.default", s.Map.Default)
 		exact := map[string]bool{}

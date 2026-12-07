@@ -1036,23 +1036,31 @@ directives:
   - name: geoip_country
     module: ngx_http_geoip_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Lookup.spec.geoip (countryCode, countryCode3, countryName)
+    note: MaxMind DB (.mmdb) files; nginx also reads legacy GeoIP .dat files
   - name: geoip_org
     module: ngx_http_geoip_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Lookup.spec.geoip (org)
+    note: MaxMind DB (.mmdb) files
   - name: geoip_city
     module: ngx_http_geoip_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Lookup.spec.geoip (continentCode, region, city, postalCode, latitude, longitude, dmaCode, ...)
+    note: MaxMind DB (.mmdb) files; $geoip_area_code is always empty, as nginx with MaxMind DB
   - name: geoip_proxy
     module: ngx_http_geoip_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Lookup.spec.geoip.proxies
   - name: geoip_proxy_recursive
     module: ngx_http_geoip_module
     contexts: [http]
-    status: missing
+    status: implemented
+    field: Lookup.spec.geoip.proxyRecursive
   - name: grpc_pass
     module: ngx_http_grpc_module
     contexts: [location, location if]
@@ -3534,15 +3542,21 @@ directives:
   - name: geoip_country
     module: ngx_stream_geoip_module
     contexts: [stream]
-    status: missing
+    status: implemented
+    field: Lookup.spec.geoip (countryCode, countryCode3, countryName)
+    note: MaxMind DB (.mmdb) files; nginx also reads legacy GeoIP .dat files
   - name: geoip_org
     module: ngx_stream_geoip_module
     contexts: [stream]
-    status: missing
+    status: implemented
+    field: Lookup.spec.geoip (org)
+    note: MaxMind DB (.mmdb) files
   - name: geoip_city
     module: ngx_stream_geoip_module
     contexts: [stream]
-    status: missing
+    status: implemented
+    field: Lookup.spec.geoip (continentCode, region, city, postalCode, latitude, longitude, dmaCode, ...)
+    note: MaxMind DB (.mmdb) files; $geoip_area_code is always empty, as nginx with MaxMind DB
   - name: limit_conn_zone
     module: ngx_stream_limit_conn_module
     contexts: [stream]

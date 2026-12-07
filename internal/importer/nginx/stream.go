@@ -17,7 +17,11 @@ func (c *converter) stream(st *Directive) {
 	// map $ssl_preread_server_name $x { name upstream; ... } is how nginx
 	// routes by SNI; such maps become stream routes.
 	sniMaps := map[string]*Directive{}
+	var geoip geoipBlock
 	for _, d := range st.Block {
+		if c.geoipDirective(&geoip, d, true) {
+			continue
+		}
 		switch d.Name {
 		case "upstream":
 			c.upstream(d, blockResolver(st))
@@ -35,9 +39,11 @@ func (c *converter) stream(st *Directive) {
 			c.lookup(d)
 		}
 	}
+	c.geoipLookups(&geoip, true)
 	for _, d := range st.Block {
 		switch d.Name {
-		case "upstream", "log_format", "limit_conn_zone", "map", "geo", "split_clients":
+		case "upstream", "log_format", "limit_conn_zone", "map", "geo", "split_clients", "geoip_country",
+			"geoip_org", "geoip_city":
 		case "server":
 			servers = append(servers, d)
 		case "access_log":

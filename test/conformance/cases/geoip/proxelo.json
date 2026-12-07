@@ -1,0 +1,317 @@
+{
+  "listeners": [
+    {
+      "id": "lst_127_0_0_1_18480",
+      "name": "127-0-0-1-18480",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_example_com"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_example_com",
+      "name": "example-com",
+      "spec": {
+        "listeners": [
+          "lst_127_0_0_1_18480"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_example_com"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_example_com",
+      "name": "example-com",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "cc=$geoip_country_code c3=$geoip_country_code3 cn=$geoip_country_name org=$geoip_org cont=$geoip_city_continent_code ccc=$geoip_city_country_code ccc3=$geoip_city_country_code3 ccn=$geoip_city_country_name reg=$geoip_region regn=$geoip_region_name city=$geoip_city post=$geoip_postal_code lat=$geoip_latitude lon=$geoip_longitude dma=$geoip_dma_code area=$geoip_area_code\n"
+          }
+        }
+      }
+    }
+  ],
+  "lookups": [
+    {
+      "id": "lk_geoip_country_code",
+      "name": "geoip-country-code",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/country.mmdb",
+          "field": "countryCode",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_country_code3",
+      "name": "geoip-country-code3",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/country.mmdb",
+          "field": "countryCode3",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_country_name",
+      "name": "geoip-country-name",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/country.mmdb",
+          "field": "countryName",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_city_continent_code",
+      "name": "geoip-city-continent-code",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "continentCode",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_city_country_code",
+      "name": "geoip-city-country-code",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "countryCode",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_city_country_code3",
+      "name": "geoip-city-country-code3",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "countryCode3",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_city_country_name",
+      "name": "geoip-city-country-name",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "countryName",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_region",
+      "name": "geoip-region",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "region",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_region_name",
+      "name": "geoip-region-name",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "regionName",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_city",
+      "name": "geoip-city",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "city",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_postal_code",
+      "name": "geoip-postal-code",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "postalCode",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_latitude",
+      "name": "geoip-latitude",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "latitude",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_longitude",
+      "name": "geoip-longitude",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "longitude",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_dma_code",
+      "name": "geoip-dma-code",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/city.mmdb",
+          "field": "dmaCode",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_area_code",
+      "name": "geoip-area-code",
+      "spec": {
+        "type": "map",
+        "source": "$remote_addr",
+        "map": {
+          "entries": null
+        }
+      }
+    },
+    {
+      "id": "lk_geoip_org",
+      "name": "geoip-org",
+      "spec": {
+        "type": "geoip",
+        "geoip": {
+          "path": "/srv/www/asn.mmdb",
+          "field": "org",
+          "proxies": [
+            "127.0.0.0/8",
+            "10.1.0.0/16"
+          ],
+          "proxyRecursive": true
+        }
+      }
+    }
+  ],
+  "streams": [
+    {
+      "id": "st_127_0_0_1_18490",
+      "name": "127-0-0-1-18490",
+      "spec": {
+        "address": "127.0.0.1:18490",
+        "routes": null,
+        "return": "cc=$geoip_country_code c3=$geoip_country_code3 city=$geoip_city lat=$geoip_latitude org=$geoip_org\n"
+      }
+    }
+  ]
+}

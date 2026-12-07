@@ -426,6 +426,8 @@ func (n nginxServer) stop() {
 // nginxMain wraps a case's server blocks. Static files are served from
 // /srv/www inside the container; the case's root directives point there.
 const nginxMain = `load_module modules/ngx_http_image_filter_module.so;
+load_module modules/ngx_http_geoip_module.so;
+load_module modules/ngx_stream_geoip_module.so;
 worker_processes 1;
 error_log stderr warn;
 pid /tmp/nginx.pid;

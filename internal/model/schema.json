@@ -1339,6 +1339,54 @@
         "network"
       ]
     },
+    "GeoIP": {
+      "type": "object",
+      "description": "GeoIP is nginx geoip_country, geoip_city and geoip_org: one field of the record a MaxMind DB (.mmdb) file holds for an address, the client's when source is empty. Nothing is found for an address the database lacks, an IPv6 address in an IPv4 database, or a field the record lacks.",
+      "properties": {
+        "field": {
+          "type": "string",
+          "description": "GeoIPField names the nginx variable a GeoIP lookup gives.",
+          "enum": [
+            "countryCode",
+            "countryCode3",
+            "countryName",
+            "continentCode",
+            "region",
+            "regionName",
+            "city",
+            "postalCode",
+            "latitude",
+            "longitude",
+            "dmaCode",
+            "org"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "The .mmdb file on the proxy host."
+        },
+        "proxies": {
+          "type": "array",
+          "description": "From these CIDRs or addresses, the address X-Forwarded-For reports (geoip_proxy); the rightmost untrusted one with proxyRecursive.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "proxyRecursive": {
+          "type": "boolean"
+        }
+      },
+      "x-order": [
+        "path",
+        "field",
+        "proxies",
+        "proxyRecursive"
+      ],
+      "required": [
+        "path",
+        "field"
+      ]
+    },
     "GeoTable": {
       "type": "object",
       "description": "GeoTable is nginx geo: the longest network that contains the address wins.",
@@ -2263,6 +2311,10 @@
           "$ref": "#/$defs/GeoTable",
           "x-nullable": true
         },
+        "geoip": {
+          "$ref": "#/$defs/GeoIP",
+          "x-nullable": true
+        },
         "json": {
           "$ref": "#/$defs/JSONPath",
           "x-nullable": true
@@ -2285,7 +2337,8 @@
             "map",
             "geo",
             "split",
-            "json"
+            "json",
+            "geoip"
           ]
         },
         "variable": {
@@ -2300,7 +2353,8 @@
         "map",
         "geo",
         "split",
-        "json"
+        "json",
+        "geoip"
       ],
       "required": [
         "type"

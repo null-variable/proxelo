@@ -11,6 +11,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -2554,4 +2555,56 @@ func TestMail(t *testing.T) {
 		s.TLS = &model.ListenerTLS{DefaultCertificate: "c"}
 	}), "spec.startTls")
 	bad(with(func(s *model.MailSpec) { s.SSL = true; s.TLS = &model.ListenerTLS{} }), "spec.tls.defaultCertificate")
+}
+
+// GeoIP lookups reach the snapshot with their field and normalized
+// proxies; the spec checks the path, field and proxies.
+func TestGeoIPLookup(t *testing.T) {
+	cfg := validConfig()
+	cfg.Lookups = []*model.Lookup{
+		{Meta: meta("lk_cc", "geoip-country-code3"), Spec: model.LookupSpec{Type: model.LookupGeoIP, GeoIP: &model.GeoIP{
+			Path: "/g/country.mmdb", Field: model.GeoIPCountryCode3, Proxies: []string{"10.1.2.3/8", "::1"}, ProxyRecursive: true,
+		}}},
+		{Meta: meta("lk_org", "org"), Spec: model.LookupSpec{Type: model.LookupGeoIP, Source: "$arg_ip", GeoIP: &model.GeoIP{
+			Path: "/g/asn.mmdb", Field: model.GeoIPOrg,
+		}}},
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ls := snap.GetLookups()
+	a, b := ls[0].GetGeoip(), ls[1].GetGeoip()
+	if ls[0].GetName() != "geoip_country_code3" || ls[0].GetSource() != "" || a.GetPath() != "/g/country.mmdb" ||
+		a.GetField() != snapshotv1.LookupGeoip_FIELD_COUNTRY_CODE3 || !slices.Equal(a.GetProxies(), []string{"10.0.0.0/8", "::1/128"}) ||
+		!a.GetProxyRecursive() {
+		t.Errorf("country = %v", ls[0])
+	}
+	if ls[1].GetSource() != "$arg_ip" || b.GetField() != snapshotv1.LookupGeoip_FIELD_ORG || len(b.GetProxies()) != 0 {
+		t.Errorf("org = %v", ls[1])
+	}
+	// Every field maps to the snapshot enum value of the same name.
+	for i, f := range model.GeoIPFields {
+		want := strings.ToUpper(regexp.MustCompile(`([a-z0-9])([A-Z])`).ReplaceAllString(string(f), "${1}_${2}"))
+		if got := snapshotv1.LookupGeoip_Field(i + 1).String(); got != "FIELD_"+want {
+			t.Errorf("%s = %s", f, got)
+		}
+	}
+	for _, tc := range []struct {
+		g    model.GeoIP
+		want string
+	}{
+		{model.GeoIP{Path: "g.mmdb", Field: model.GeoIPCity}, "spec.geoip.path: must be an absolute path"},
+		{model.GeoIP{Path: "/g.mmdb", Field: "areaCode"}, "spec.geoip.field: must be one of"},
+		{model.GeoIP{Path: "/g.mmdb", Field: model.GeoIPCity, Proxies: []string{"x"}}, "spec.geoip.proxies[0]: must be a CIDR"},
+		{model.GeoIP{Path: "/g.mmdb", Field: model.GeoIPCity, ProxyRecursive: true}, "spec.geoip.proxyRecursive: requires proxies"},
+	} {
+		l := &model.Lookup{Meta: meta("lk_x", "x"), Spec: model.LookupSpec{Type: model.LookupGeoIP, GeoIP: &tc.g}}
+		if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, tc.want) {
+			t.Errorf("%+v: got %q, want %q", tc.g, got, tc.want)
+		}
+	}
+	if es := model.Validate(&model.Lookup{Meta: meta("lk_x", "x"), Spec: model.LookupSpec{Type: model.LookupGeoIP}}); !strings.Contains(fmt.Sprint(es), "spec.geoip: is required") {
+		t.Errorf("missing table: %v", es)
+	}
 }

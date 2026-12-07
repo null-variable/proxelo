@@ -439,8 +439,12 @@ func (c *converter) http(h *Directive) {
 	c.note(h, Converted, "")
 	top := scope{set: map[string]bool{}}
 	var servers []*Directive
+	var geoip geoipBlock
 	// Zones, formats and upstreams first: servers refer to them.
 	for _, d := range h.Block {
+		if c.geoipDirective(&geoip, d, false) {
+			continue
+		}
 		switch d.Name {
 		case "upstream":
 			c.upstream(d, blockResolver(h))
@@ -464,11 +468,13 @@ func (c *converter) http(h *Directive) {
 			c.note(d, Converted, "")
 		}
 	}
+	c.geoipLookups(&geoip, false)
 	for _, d := range h.Block {
 		switch d.Name {
 		case "upstream", "log_format", "limit_req_zone", "limit_conn_zone", "proxy_cache_path", "fastcgi_cache_path",
 			"uwsgi_cache_path", "scgi_cache_path", "oidc_provider", "charset_map", "map", "geo", "split_clients",
-			"json_set", "json_max_depth":
+			"json_set", "json_max_depth", "geoip_country", "geoip_org", "geoip_city", "geoip_proxy",
+			"geoip_proxy_recursive":
 		case "server":
 			servers = append(servers, d)
 		case "resolver", "resolver_timeout":
