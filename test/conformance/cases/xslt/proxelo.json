@@ -1,0 +1,440 @@
+{
+ "listeners": [
+  {
+   "id": "lst_main",
+   "name": "main",
+   "spec": {
+    "address": "127.0.0.1:18480",
+    "defaultSite": "site_example_com"
+   }
+  }
+ ],
+ "sites": [
+  {
+   "id": "site_example_com",
+   "name": "example-com",
+   "spec": {
+    "listeners": [
+     "lst_main"
+    ],
+    "hostnames": [
+     {
+      "type": "exact",
+      "value": "example.com"
+     }
+    ],
+    "routes": [
+     "rt_example_com_page",
+     "rt_example_com_chain",
+     "rt_example_com_text",
+     "rt_example_com_ext",
+     "rt_example_com_ep",
+     "rt_example_com_unq",
+     "rt_example_com_sub",
+     "rt_example_com_root"
+    ],
+    "http": {
+     "serverTokens": "off"
+    }
+   }
+  }
+ ],
+ "routes": [
+  {
+   "id": "rt_example_com_page",
+   "name": "example-com-page",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/page/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/d/",
+      "alias": true,
+      "index": [
+       "index.html"
+      ]
+     }
+    },
+    "policies": [
+     "pol_filters"
+    ]
+   }
+  },
+  {
+   "id": "rt_example_com_chain",
+   "name": "example-com-chain",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/chain/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/d/",
+      "alias": true,
+      "index": [
+       "index.html"
+      ]
+     }
+    },
+    "policies": [
+     "pol_filters_2"
+    ]
+   }
+  },
+  {
+   "id": "rt_example_com_text",
+   "name": "example-com-text",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/text/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/d/",
+      "alias": true,
+      "index": [
+       "index.html"
+      ]
+     }
+    },
+    "policies": [
+     "pol_filters_3"
+    ]
+   }
+  },
+  {
+   "id": "rt_example_com_ext",
+   "name": "example-com-ext",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/ext/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/d/",
+      "alias": true,
+      "index": [
+       "index.html"
+      ]
+     }
+    },
+    "policies": [
+     "pol_filters_4"
+    ]
+   }
+  },
+  {
+   "id": "rt_example_com_ep",
+   "name": "example-com-ep",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/ep/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/d/",
+      "alias": true,
+      "index": [
+       "index.html"
+      ]
+     }
+    },
+    "errorPages": [
+     {
+      "codes": [
+       500
+      ],
+      "uri": "/ep/doc.xml"
+     }
+    ],
+    "policies": [
+     "pol_filters_5"
+    ]
+   }
+  },
+  {
+   "id": "rt_example_com_unq",
+   "name": "example-com-unq",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/unq/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/d/",
+      "alias": true,
+      "index": [
+       "index.html"
+      ]
+     }
+    },
+    "policies": [
+     "pol_filters_6"
+    ]
+   }
+  },
+  {
+   "id": "rt_example_com_sub",
+   "name": "example-com-sub",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/sub/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www/d/",
+      "alias": true,
+      "index": [
+       "index.html"
+      ]
+     }
+    },
+    "policies": [
+     "pol_filters_7"
+    ]
+   }
+  },
+  {
+   "id": "rt_example_com_root",
+   "name": "example-com-root",
+   "spec": {
+    "match": {
+     "path": {
+      "type": "prefix",
+      "value": "/"
+     }
+    },
+    "action": {
+     "type": "static",
+     "static": {
+      "root": "/srv/www",
+      "index": [
+       "index.html"
+      ]
+     }
+    }
+   }
+  }
+ ],
+ "policies": [
+  {
+   "id": "pol_filters",
+   "name": "filters",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "xslt": {
+      "sheets": [
+       {
+        "path": "/srv/www/x/page.xsl",
+        "params": [
+         "s='a%20b':who='param'"
+        ]
+       }
+      ],
+      "params": [
+       {
+        "name": "q",
+        "value": "it's \"$arg_q\"",
+        "string": true
+       }
+      ],
+      "entities": "/srv/www/x/ents.dtd"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_filters_2",
+   "name": "filters-2",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "xslt": {
+      "sheets": [
+       {
+        "path": "/srv/www/x/page.xsl"
+       },
+       {
+        "path": "/srv/www/x/wrap.xsl",
+        "params": [
+         "tag=$arg_t"
+        ]
+       }
+      ],
+      "params": [
+       {
+        "name": "who",
+        "value": "'world'"
+       }
+      ],
+      "entities": "/srv/www/x/ents.dtd"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_filters_3",
+   "name": "filters-3",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "xslt": {
+      "sheets": [
+       {
+        "path": "/srv/www/x/text.xsl"
+       }
+      ],
+      "params": [
+       {
+        "name": "who",
+        "value": "'world'"
+       }
+      ],
+      "types": [
+       "text/plain"
+      ],
+      "entities": "/srv/www/x/ents.dtd",
+      "lastModified": true
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_filters_4",
+   "name": "filters-4",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "xslt": {
+      "sheets": [
+       {
+        "path": "/srv/www/x/text.xsl"
+       }
+      ],
+      "params": [
+       {
+        "name": "who",
+        "value": "'world'"
+       }
+      ],
+      "entities": "/srv/www/x/ents.dtd",
+      "externalEntities": true
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_filters_5",
+   "name": "filters-5",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "xslt": {
+      "sheets": [
+       {
+        "path": "/srv/www/x/text.xsl"
+       }
+      ],
+      "params": [
+       {
+        "name": "who",
+        "value": "'world'"
+       }
+      ],
+      "entities": "/srv/www/x/ents.dtd"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_filters_6",
+   "name": "filters-6",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "xslt": {
+      "sheets": [
+       {
+        "path": "/srv/www/x/page.xsl",
+        "params": [
+         "s=a%20b"
+        ]
+       }
+      ],
+      "params": [
+       {
+        "name": "who",
+        "value": "'world'"
+       }
+      ],
+      "entities": "/srv/www/x/ents.dtd"
+     }
+    }
+   }
+  },
+  {
+   "id": "pol_filters_7",
+   "name": "filters-7",
+   "spec": {
+    "type": "filters",
+    "filters": {
+     "sub": {
+      "pairs": [
+       {
+        "match": "Hello",
+        "replacement": "Bye"
+       }
+      ],
+      "types": [
+       "text/xml"
+      ]
+     },
+     "xslt": {
+      "sheets": [
+       {
+        "path": "/srv/www/x/text.xsl"
+       }
+      ],
+      "params": [
+       {
+        "name": "who",
+        "value": "'world'"
+       }
+      ],
+      "entities": "/srv/www/x/ents.dtd"
+     }
+    }
+   }
+  }
+ ]
+}

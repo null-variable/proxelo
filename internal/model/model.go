@@ -1916,6 +1916,7 @@ type FiltersPolicy struct {
 	Userid   *UseridFilter   `json:"userid,omitempty"`
 	Charset  *CharsetFilter  `json:"charset,omitempty"`
 	Image    *ImageFilter    `json:"image,omitempty"`
+	XSLT     *XSLTFilter     `json:"xslt,omitempty"`
 }
 
 // ImageFilter is nginx image_filter with its image_filter_* settings: whole
@@ -1945,6 +1946,42 @@ type ImageFilter struct {
 }
 
 type ImageMode string
+
+// XSLTFilter is nginx xslt_stylesheet with xslt_param, xslt_string_param,
+// xslt_types, xml_entities, xml_external_entities and xslt_last_modified:
+// responses of the listed types are parsed as XML and transformed by each
+// stylesheet in turn. A document that is not well-formed or a failed
+// transform answers 500.
+type XSLTFilter struct {
+	// Applied in order; the last one's xsl:output gives the type.
+	Sheets []XSLTSheet `json:"sheets"`
+	// Parameters of every stylesheet, before each one's own.
+	Params []XSLTParam `json:"params,omitempty"`
+	// Response media types transformed besides text/xml, or "*".
+	Types []string `json:"types,omitempty"`
+	// DTD file whose entities documents may use.
+	Entities string `json:"entities,omitempty"`
+	// Entities may load external files by system identifier.
+	ExternalEntities bool `json:"externalEntities,omitempty"`
+	// Keep Last-Modified and a weak ETag on transformed responses.
+	LastModified bool `json:"lastModified,omitempty"`
+}
+
+type XSLTSheet struct {
+	// Stylesheet file, read when the configuration is applied.
+	Path string `json:"path"`
+	// name=value pairs joined by ":", values URL-escaped XPath expressions;
+	// each item may hold variables.
+	Params []string `json:"params,omitempty"`
+}
+
+type XSLTParam struct {
+	Name string `json:"name"`
+	// May hold variables.
+	Value string `json:"value"`
+	// The value is a string, not an XPath expression (xslt_string_param).
+	String bool `json:"string,omitempty"`
+}
 
 const (
 	ImageOff    ImageMode = "off"

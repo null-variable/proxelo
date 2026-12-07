@@ -822,11 +822,14 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 }
 
 func (f *FiltersPolicy) validate(es *FieldErrors) {
-	if f.Sub == nil && f.SSI == nil && f.Addition == nil && f.Userid == nil && f.Charset == nil && f.Image == nil {
-		es.add("spec.filters", "needs sub, ssi, addition, userid, charset or image")
+	if f.Sub == nil && f.SSI == nil && f.Addition == nil && f.Userid == nil && f.Charset == nil && f.Image == nil && f.XSLT == nil {
+		es.add("spec.filters", "needs sub, ssi, addition, userid, charset, image or xslt")
 	}
 	if i := f.Image; i != nil {
 		i.validate(es)
+	}
+	if x := f.XSLT; x != nil {
+		x.validate(es)
 	}
 	if c := f.Charset; c != nil {
 		c.validate(es)
@@ -981,6 +984,26 @@ func (c *CharsetFilter) validate(es *FieldErrors) {
 }
 
 // checkMediaTypes checks media types such as "text/css", or "*".
+func (x *XSLTFilter) validate(es *FieldErrors) {
+	if len(x.Sheets) == 0 {
+		es.add("spec.filters.xslt.sheets", "required")
+	}
+	for i, s := range x.Sheets {
+		if !strings.HasPrefix(s.Path, "/") {
+			es.add(fmt.Sprintf("spec.filters.xslt.sheets[%d].path", i), "must be an absolute path")
+		}
+	}
+	for i, p := range x.Params {
+		if p.Name == "" {
+			es.add(fmt.Sprintf("spec.filters.xslt.params[%d].name", i), "required")
+		}
+	}
+	checkMediaTypes(es, "spec.filters.xslt.types", x.Types)
+	if x.Entities != "" && !strings.HasPrefix(x.Entities, "/") {
+		es.add("spec.filters.xslt.entities", "must be an absolute path")
+	}
+}
+
 func checkMediaTypes(es *FieldErrors, path string, ts []string) {
 	for i, t := range ts {
 		if t != "*" && (!strings.Contains(t, "/") || strings.ContainsAny(t, " ;,\r\n")) {

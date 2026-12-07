@@ -1077,6 +1077,10 @@
         "userid": {
           "$ref": "#/$defs/UseridFilter",
           "x-nullable": true
+        },
+        "xslt": {
+          "$ref": "#/$defs/XSLTFilter",
+          "x-nullable": true
         }
       },
       "x-order": [
@@ -1085,7 +1089,8 @@
         "addition",
         "userid",
         "charset",
-        "image"
+        "image",
+        "xslt"
       ]
     },
     "ForwardAuthPolicy": {
@@ -5028,6 +5033,104 @@
       ],
       "required": [
         "module"
+      ]
+    },
+    "XSLTFilter": {
+      "type": "object",
+      "description": "XSLTFilter is nginx xslt_stylesheet with xslt_param, xslt_string_param, xslt_types, xml_entities, xml_external_entities and xslt_last_modified: responses of the listed types are parsed as XML and transformed by each stylesheet in turn. A document that is not well-formed or a failed transform answers 500.",
+      "properties": {
+        "entities": {
+          "type": "string",
+          "description": "DTD file whose entities documents may use."
+        },
+        "externalEntities": {
+          "type": "boolean",
+          "description": "Entities may load external files by system identifier."
+        },
+        "lastModified": {
+          "type": "boolean",
+          "description": "Keep Last-Modified and a weak ETag on transformed responses."
+        },
+        "params": {
+          "type": "array",
+          "description": "Parameters of every stylesheet, before each one's own.",
+          "items": {
+            "$ref": "#/$defs/XSLTParam"
+          }
+        },
+        "sheets": {
+          "type": "array",
+          "description": "Applied in order; the last one's xsl:output gives the type.",
+          "items": {
+            "$ref": "#/$defs/XSLTSheet"
+          }
+        },
+        "types": {
+          "type": "array",
+          "description": "Response media types transformed besides text/xml, or \"*\".",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "x-order": [
+        "sheets",
+        "params",
+        "types",
+        "entities",
+        "externalEntities",
+        "lastModified"
+      ],
+      "required": [
+        "sheets"
+      ]
+    },
+    "XSLTParam": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "string": {
+          "type": "boolean",
+          "description": "The value is a string, not an XPath expression (xslt_string_param)."
+        },
+        "value": {
+          "type": "string",
+          "description": "May hold variables."
+        }
+      },
+      "x-order": [
+        "name",
+        "value",
+        "string"
+      ],
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "XSLTSheet": {
+      "type": "object",
+      "properties": {
+        "params": {
+          "type": "array",
+          "description": "name=value pairs joined by \":\", values URL-escaped XPath expressions; each item may hold variables.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "path": {
+          "type": "string",
+          "description": "Stylesheet file, read when the configuration is applied."
+        }
+      },
+      "x-order": [
+        "path",
+        "params"
+      ],
+      "required": [
+        "path"
       ]
     }
   },

@@ -232,6 +232,7 @@ func filters(pols []*model.Policy) *snapshotv1.Filters {
 	var uid *model.UseridFilter
 	var cs *model.CharsetFilter
 	var img *model.ImageFilter
+	var xs *model.XSLTFilter
 	for _, p := range pols {
 		if f := p.Spec.Filters; p.Spec.Type == model.PolicyFilters && f != nil {
 			sub = cmp.Or(f.Sub, sub)
@@ -240,6 +241,7 @@ func filters(pols []*model.Policy) *snapshotv1.Filters {
 			uid = cmp.Or(f.Userid, uid)
 			cs = cmp.Or(f.Charset, cs)
 			img = cmp.Or(f.Image, img)
+			xs = cmp.Or(f.XSLT, xs)
 		}
 	}
 	out := &snapshotv1.Filters{}
@@ -270,8 +272,26 @@ func filters(pols []*model.Policy) *snapshotv1.Filters {
 	if img != nil && img.Mode != model.ImageOff {
 		out.Image = imageFilter(img)
 	}
-	if out.Sub == nil && out.Ssi == nil && out.Addition == nil && out.Userid == nil && out.Charset == nil && out.Image == nil {
+	if xs != nil {
+		out.Xslt = xsltFilter(xs)
+	}
+	if out.Sub == nil && out.Ssi == nil && out.Addition == nil && out.Userid == nil && out.Charset == nil && out.Image == nil && out.Xslt == nil {
 		return nil
+	}
+	return out
+}
+
+// xsltFilter builds nginx xslt_stylesheet.
+func xsltFilter(x *model.XSLTFilter) *snapshotv1.Xslt {
+	out := &snapshotv1.Xslt{
+		Types: lower(x.Types), Entities: x.Entities,
+		ExternalEntities: x.ExternalEntities, LastModified: x.LastModified,
+	}
+	for _, s := range x.Sheets {
+		out.Sheets = append(out.Sheets, &snapshotv1.XsltSheet{Path: s.Path, Params: s.Params})
+	}
+	for _, p := range x.Params {
+		out.Params = append(out.Params, &snapshotv1.XsltParam{Name: p.Name, Value: p.Value, String_: p.String})
 	}
 	return out
 }

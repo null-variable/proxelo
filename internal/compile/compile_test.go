@@ -2608,3 +2608,45 @@ func TestGeoIPLookup(t *testing.T) {
 		t.Errorf("missing table: %v", es)
 	}
 }
+
+func TestCompileXSLT(t *testing.T) {
+	cfg := validConfig()
+	x := &model.XSLTFilter{
+		Sheets:           []model.XSLTSheet{{Path: "/x/a.xsl", Params: []string{"s='a':t=$arg_t"}}, {Path: "/x/b.xsl"}},
+		Params:           []model.XSLTParam{{Name: "who", Value: "'w'"}, {Name: "q", Value: "$arg_q", String: true}},
+		Types:            []string{"Application/XML"},
+		Entities:         "/x/e.dtd",
+		ExternalEntities: true,
+		LastModified:     true,
+	}
+	cfg.Policies = []*model.Policy{{Meta: meta("pol_f", "f"), Spec: model.PolicySpec{Type: model.PolicyFilters, Filters: &model.FiltersPolicy{XSLT: x}}}}
+	if es := model.Validate(cfg.Policies[0]); es != nil {
+		t.Fatal(es)
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_f"}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := &snapshotv1.Xslt{
+		Sheets: []*snapshotv1.XsltSheet{{Path: "/x/a.xsl", Params: []string{"s='a':t=$arg_t"}}, {Path: "/x/b.xsl"}},
+		Params: []*snapshotv1.XsltParam{{Name: "who", Value: "'w'"}, {Name: "q", Value: "$arg_q", String_: true}},
+		Types:  []string{"application/xml"}, Entities: "/x/e.dtd", ExternalEntities: true, LastModified: true,
+	}
+	if got := snap.GetSites()[0].GetRoutes()[0].GetFilters().GetXslt(); !proto.Equal(got, want) {
+		t.Errorf("xslt = %v", got)
+	}
+
+	for path, x := range map[string]model.XSLTFilter{
+		"spec.filters.xslt.sheets":         {},
+		"spec.filters.xslt.sheets[1].path": {Sheets: []model.XSLTSheet{{Path: "/a.xsl"}, {Path: "a.xsl"}}},
+		"spec.filters.xslt.params[0].name": {Sheets: []model.XSLTSheet{{Path: "/a.xsl"}}, Params: []model.XSLTParam{{Value: "1"}}},
+		"spec.filters.xslt.types[0]":       {Sheets: []model.XSLTSheet{{Path: "/a.xsl"}}, Types: []string{"xml"}},
+		"spec.filters.xslt.entities":       {Sheets: []model.XSLTSheet{{Path: "/a.xsl"}}, Entities: "e.dtd"},
+	} {
+		p := &model.Policy{Meta: meta("pol_x", "x"), Spec: model.PolicySpec{Type: model.PolicyFilters, Filters: &model.FiltersPolicy{XSLT: &x}}}
+		if es := model.Validate(p); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
+			t.Errorf("%s: got %v", path, es)
+		}
+	}
+}

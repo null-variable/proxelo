@@ -428,6 +428,7 @@ func (n nginxServer) stop() {
 const nginxMain = `load_module modules/ngx_http_image_filter_module.so;
 load_module modules/ngx_http_geoip_module.so;
 load_module modules/ngx_stream_geoip_module.so;
+load_module modules/ngx_http_xslt_filter_module.so;
 worker_processes 1;
 error_log stderr warn;
 pid /tmp/nginx.pid;

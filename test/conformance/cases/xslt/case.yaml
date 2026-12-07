@@ -1,0 +1,21 @@
+directives:
+  - xslt_stylesheet
+  - xslt_param
+  - xslt_string_param
+  - xslt_types
+  - xslt_last_modified
+  - xml_entities
+  - xml_external_entities
+requests:
+  - {target: "/page/doc.xml?q=x", headers: {Host: example.com}}
+  - {target: "/page/doc.xml?q=x", headers: {Host: example.com, Range: "bytes=0-3"}}
+  - {method: HEAD, target: "/page/doc.xml", headers: {Host: example.com}}
+  - {target: "/chain/doc.xml?t=w", headers: {Host: example.com}}
+  - {target: "/text/doc.xml", headers: {Host: example.com}}
+  - {target: "/text/plain.txt", headers: {Host: example.com}}
+  - {target: "/text/bad.xml", headers: {Host: example.com}}
+  - {target: "/ext/doc.xml", headers: {Host: example.com}}
+  - {target: "/unq/doc.xml", headers: {Host: example.com}}
+  - {target: "/sub/doc.xml", headers: {Host: example.com}}
+  - {target: "/ep/bad.xml", headers: {Host: example.com}}
+  - {target: "/page/doc.xml", headers: {Host: example.com, If-None-Match: "*"}}

@@ -73,7 +73,8 @@ next to it.
 
 image_filter's output is libgd's and libjpeg's, so the `image-filter` case
 matches byte for byte only with the libraries of the nginx image (Debian
-trixie), as CI runs it; elsewhere its re-encoded images differ.
+trixie), as CI runs it; elsewhere its re-encoded images differ. The `xslt`
+case likewise prints what libxml2 and libxslt print.
 
 On Docker Desktop and OrbStack for macOS the host network is a VM's, so the
 reference nginx connects to the harness's upstreams through a forwarding

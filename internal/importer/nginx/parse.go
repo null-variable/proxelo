@@ -112,7 +112,9 @@ func lex(file, src string) ([]token, error) {
 					i++
 					continue
 				}
-				if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == ';' || ch == '{' || ch == '}' || ch == '"' || ch == '\'' {
+				// Quotes within a word are part of it, as in nginx
+				// (xslt_stylesheet a.xsl s='x').
+				if ch == ' ' || ch == '\t' || ch == '\r' || ch == '\n' || ch == ';' || ch == '{' || ch == '}' {
 					break
 				}
 				b.WriteByte(ch)

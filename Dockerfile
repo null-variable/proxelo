@@ -14,7 +14,7 @@ RUN mkdir -p ../internal/ui/dist && bun run build
 
 FROM rust:1.98-slim-trixie AS proxy-build
 RUN apt-get update \
- && apt-get install -y --no-install-recommends make git pkg-config libssl-dev libgd-dev \
+ && apt-get install -y --no-install-recommends make git pkg-config libssl-dev libgd-dev libxslt1-dev \
  && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY --from=proxy . .
@@ -37,7 +37,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 FROM debian:trixie-slim
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates libssl3t64 libgd3 \
+ && apt-get install -y --no-install-recommends ca-certificates libssl3t64 libgd3 libxslt1.1 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd --system --gid 10001 proxelo \
  && useradd --system --uid 10001 --gid proxelo --home-dir /var/lib/proxelo proxelo \

@@ -3125,31 +3125,40 @@ directives:
   - name: xml_entities
     module: ngx_http_xslt_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.xslt.entities
+    note: the importer takes absolute paths only
   - name: xml_external_entities
     module: ngx_http_xslt_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.xslt.externalEntities
   - name: xslt_stylesheet
     module: ngx_http_xslt_filter_module
     contexts: [location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.xslt.sheets
+    note: ranges are off on the whole route, since the response is held back before its type is known
   - name: xslt_param
     module: ngx_http_xslt_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.xslt.params
   - name: xslt_string_param
     module: ngx_http_xslt_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.xslt.params.string
   - name: xslt_types
     module: ngx_http_xslt_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.xslt.types
   - name: xslt_last_modified
     module: ngx_http_xslt_filter_module
     contexts: [http, server, location]
-    status: missing
+    status: implemented
+    field: Policy.spec.filters.xslt.lastModified
   - name: kqueue_changes
     module: ngx_kqueue_module
     contexts: [events]

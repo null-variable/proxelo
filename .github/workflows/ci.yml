@@ -70,7 +70,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: proxy
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgd-dev
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgd-dev libxslt1-dev
       - run: cargo build --release --manifest-path proxy/Cargo.toml -p proxelo-proxy
       - name: IR round trip
         run: PROXELO_PROXY=$PWD/proxy/target/release/proxelo-proxy go test ./internal/compile -run TestRoundTrip -v
@@ -114,7 +114,7 @@ jobs:
             -v "$PWD:$PWD" -w "$PWD" -e TMPDIR="$RUNNER_TEMP" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
             golang:1.27-trixie sh -ec '
               apt-get update -q
-              apt-get install -y -q --no-install-recommends libgd-dev libssl-dev pkg-config docker-cli >/dev/null
+              apt-get install -y -q --no-install-recommends libgd-dev libxslt1-dev libssl-dev pkg-config docker-cli >/dev/null
               curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal
               . "$HOME/.cargo/env"
               cargo build -q --release --manifest-path proxy/Cargo.toml -p proxelo-proxy

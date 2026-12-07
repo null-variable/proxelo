@@ -232,6 +232,7 @@ type scope struct {
 	// image_filter and its settings, which inherit as in nginx: the mode
 	// with its sizes and angle, the rest one by one.
 	image        model.ImageFilter
+	xslt         model.XSLTFilter
 	imageSet     bool
 	mirror       []string
 	mirrorNoBody bool
@@ -1109,6 +1110,10 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		return true
 	case "image_filter":
 		c.imageFilter(d, s)
+		return true
+	case "xslt_stylesheet", "xslt_param", "xslt_string_param", "xslt_types",
+		"xml_entities", "xml_external_entities", "xslt_last_modified":
+		c.xslt(d, s)
 		return true
 	case "modern_browser", "ancient_browser", "modern_browser_value", "ancient_browser_value":
 		c.browser(d, s)

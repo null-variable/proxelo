@@ -161,7 +161,13 @@ func (c *converter) filtersPolicy(s, parent scope) (*model.FiltersPolicy, bool) 
 		}
 		f.Image = &i
 	}
-	return f, f.Sub != nil || f.SSI != nil || f.Addition != nil || f.Userid != nil || f.Charset != nil || f.Image != nil
+	// nginx has no way to turn inherited stylesheets off, so a level only
+	// ever adds or changes them.
+	if len(s.xslt.Sheets) > 0 && !same(s.xslt, parent.xslt) {
+		x := s.xslt
+		f.XSLT = &x
+	}
+	return f, f.Sub != nil || f.SSI != nil || f.Addition != nil || f.Userid != nil || f.Charset != nil || f.Image != nil || f.XSLT != nil
 }
 
 // same reports whether two settings read the same, pointers by value.
