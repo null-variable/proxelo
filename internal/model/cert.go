@@ -89,6 +89,12 @@ func Redacted(r Resource) Resource {
 			out.Spec.TLS = t
 			return &out
 		}
+	case *Mail:
+		if t := redactedTLS(v.Spec.TLS); t != nil {
+			out := *v
+			out.Spec.TLS = t
+			return &out
+		}
 	}
 	return r
 }
@@ -114,6 +120,10 @@ func KeepSecrets(r, cur Resource) {
 		}
 	case *Stream:
 		if c, ok := cur.(*Stream); ok {
+			keepTicketKeys(v.Spec.TLS, c.Spec.TLS)
+		}
+	case *Mail:
+		if c, ok := cur.(*Mail); ok {
 			keepTicketKeys(v.Spec.TLS, c.Spec.TLS)
 		}
 	}

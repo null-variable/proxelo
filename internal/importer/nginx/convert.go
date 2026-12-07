@@ -143,8 +143,7 @@ func Convert(tree []*Directive, files Files) (model.Config, Report) {
 		case "error_log":
 			c.note(d, Replaced, "the proxy logs errors to stderr")
 		case "mail":
-			c.note(d, Unsupported, "mail proxying is not available")
-			c.skipAll(d.Block, Unsupported, "inside mail")
+			c.mail(d)
 		default:
 			c.note(d, Unsupported, "")
 		}

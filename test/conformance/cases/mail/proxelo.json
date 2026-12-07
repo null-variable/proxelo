@@ -1,0 +1,164 @@
+{
+  "listeners": [
+    {
+      "id": "lst_127_0_0_1_18480",
+      "name": "127-0-0-1-18480",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_example_com"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_example_com",
+      "name": "example-com",
+      "spec": {
+        "listeners": [
+          "lst_127_0_0_1_18480"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_example_com"
+        ]
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_example_com",
+      "name": "example-com",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "http saw $request_uri\n"
+          }
+        }
+      }
+    }
+  ],
+  "certificates": [
+    {
+      "id": "cert_cert",
+      "name": "cert",
+      "spec": {
+        "source": "upload",
+        "chainPem": "-----BEGIN CERTIFICATE-----\nMIIBRzCB7qADAgECAhQ5/VVRoVJf6Tq8dsuntAVuHZRodTAKBggqhkjOPQQDAjAU\nMRIwEAYDVQQDDAlzdGFwbGUtY2EwIBcNMjYxMTMwMDQwNTI1WhgPMjEyNjExMDYw\nNDA1MjVaMBYxFDASBgNVBAMMC2V4YW1wbGUuY29tMFkwEwYHKoZIzj0CAQYIKoZI\nzj0DAQcDQgAEXau1oNH7GSUb19E5obO9cmHRWivrp4lyQYiCPkbkeuk+ggcsNhHh\nR8tZWYAT1kWHvZ+nfxc2hzQ6QGv1gs/yzaMaMBgwFgYDVR0RBA8wDYILZXhhbXBs\nZS5jb20wCgYIKoZIzj0EAwIDSAAwRQIgN4WqIuMaucxqSJan+dHUr+/HkmFAOzKg\nR8N91KWTXisCIQDx3FWgZaV2EYth4yJqkIbI+yX0HeNZ/K4haJbf60imzg==\n-----END CERTIFICATE-----\n-----BEGIN CERTIFICATE-----\nMIIBXzCCAQSgAwIBAgIUQw0rZYbtOAHFC/Pn3eaEo6+gNg4wCgYIKoZIzj0EAwIw\nFDESMBAGA1UEAwwJc3RhcGxlLWNhMCAXDTI2MTEzMDA0MDUyNVoYDzIxMjYxMTA2\nMDQwNTI1WjAUMRIwEAYDVQQDDAlzdGFwbGUtY2EwWTATBgcqhkjOPQIBBggqhkjO\nPQMBBwNCAASomP152EOkJ7dB/PRE1HB9uD6XdFdv+PJCGBnJNzFghqbUU/NXL1sf\nJL3Hxm/bLH3mVieO63LWADZ6JfY4umQBozIwMDAdBgNVHQ4EFgQUD0RUgjPXA7h9\nAhuitJYxs3fDaS4wDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNJADBGAiEA\n2LbDUihYnrYbKpRvVGnH/Vmll2HZWpMQ45nxBlEaW/oCIQDnksQIMGIp8ndc8Dmv\nrkUStQXtbKXBl32uSdTDt1CBrQ==\n-----END CERTIFICATE-----\n",
+        "keyPem": "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgB9Ez2PZyGUgqbGlP\nQbZRRRXidqE4MNnLkU/cXzqPLOmhRANCAARdq7Wg0fsZJRvX0Tmhs71yYdFaK+un\niXJBiII+RuR66T6CByw2EeFHy1lZgBPWRYe9n6d/FzaHNDpAa/WCz/LN\n-----END PRIVATE KEY-----\n"
+      }
+    }
+  ],
+  "mails": [
+    {
+      "id": "mail_127_0_0_1_18710",
+      "name": "127-0-0-1-18710",
+      "spec": {
+        "address": "127.0.0.1:18710",
+        "protocol": "pop3",
+        "serverName": "mx.test",
+        "authHttp": "127.0.0.1:18497/auth",
+        "authHttpHeaders": [
+          {
+            "name": "X-Key",
+            "value": "secret"
+          }
+        ],
+        "authMethods": [
+          "plain",
+          "apop",
+          "cram-md5"
+        ],
+        "maxErrors": 3,
+        "passErrorMessage": true
+      }
+    },
+    {
+      "id": "mail_127_0_0_1_18711",
+      "name": "127-0-0-1-18711",
+      "spec": {
+        "address": "127.0.0.1:18711",
+        "protocol": "imap",
+        "startTls": "on",
+        "tls": {
+          "defaultCertificate": "cert_cert"
+        },
+        "serverName": "mx.test",
+        "authHttp": "127.0.0.1:18497/auth",
+        "authHttpHeaders": [
+          {
+            "name": "X-Key",
+            "value": "secret"
+          }
+        ],
+        "capabilities": [
+          "IMAP4rev1",
+          "IDLE"
+        ],
+        "authMethods": [
+          "plain",
+          "login"
+        ],
+        "passErrorMessage": true
+      }
+    },
+    {
+      "id": "mail_127_0_0_1_18712",
+      "name": "127-0-0-1-18712",
+      "spec": {
+        "address": "127.0.0.1:18712",
+        "protocol": "smtp",
+        "serverName": "mx.test",
+        "authHttp": "127.0.0.1:18497/auth",
+        "authHttpHeaders": [
+          {
+            "name": "X-Key",
+            "value": "secret"
+          }
+        ],
+        "authMethods": [
+          "login",
+          "plain",
+          "none"
+        ],
+        "passErrorMessage": true
+      }
+    },
+    {
+      "id": "mail_127_0_0_1_18713",
+      "name": "127-0-0-1-18713",
+      "spec": {
+        "address": "127.0.0.1:18713",
+        "protocol": "smtp",
+        "serverName": "mx.test",
+        "authHttp": "127.0.0.1:18497/auth",
+        "authHttpHeaders": [
+          {
+            "name": "X-Key",
+            "value": "secret"
+          }
+        ],
+        "authMethods": [
+          "login",
+          "plain"
+        ],
+        "greetingDelay": "200ms",
+        "passErrorMessage": true,
+        "noXclient": true,
+        "smtpAuth": true
+      }
+    }
+  ]
+}

@@ -62,10 +62,11 @@ var (
 	PolicyKind      = Kind{Plural: "policies", IDPrefix: "pol", New: func() Resource { return &Policy{} }}
 	LookupKind      = Kind{Plural: "lookups", IDPrefix: "lk", New: func() Resource { return &Lookup{} }}
 	StreamKind      = Kind{Plural: "streams", IDPrefix: "st", New: func() Resource { return &Stream{} }}
+	MailKind        = Kind{Plural: "mails", IDPrefix: "mail", New: func() Resource { return &Mail{} }}
 )
 
 // Kinds lists every resource kind in a fixed order.
-var Kinds = []Kind{ListenerKind, SiteKind, RouteKind, UpstreamKind, CertificateKind, PolicyKind, LookupKind, StreamKind}
+var Kinds = []Kind{ListenerKind, SiteKind, RouteKind, UpstreamKind, CertificateKind, PolicyKind, LookupKind, StreamKind, MailKind}
 
 // KindByPlural finds a kind by its collection name.
 func KindByPlural(plural string) (Kind, bool) {
@@ -2325,6 +2326,112 @@ type StreamRoute struct {
 	Target string `json:"target,omitempty"`
 }
 
+// Mail is a mail proxy (nginx mail server): POP3, IMAP or SMTP clients
+// are authenticated by an auth_http server, then relayed to the mail
+// server it names after logging in there for them.
+type Mail struct {
+	Meta
+	Spec MailSpec `json:"spec"`
+}
+
+type MailProtocol string
+
+const (
+	MailPOP3 MailProtocol = "pop3"
+	MailIMAP MailProtocol = "imap"
+	MailSMTP MailProtocol = "smtp"
+)
+
+// MailProtocols and MailAuthMethods are the accepted values of
+// MailSpec.Protocol and MailSpec.AuthMethods.
+var (
+	MailProtocols   = []MailProtocol{MailPOP3, MailIMAP, MailSMTP}
+	MailAuthMethods = []string{"plain", "login", "apop", "cram-md5", "external", "none"}
+)
+
+type MailStartTLS string
+
+const (
+	MailStartTLSOn   MailStartTLS = "on"
+	MailStartTLSOnly MailStartTLS = "only"
+)
+
+type MailSpec struct {
+	// host:port. It must not be shared with a listener or a TCP stream.
+	Address   string `json:"address"`
+	ReusePort bool   `json:"reusePort,omitempty"`
+	Backlog   uint32 `json:"backlog,omitempty"`
+	// As ListenerSpec.dualStack.
+	DualStack bool `json:"dualStack,omitempty"`
+	// As ListenerSpec.soKeepalive.
+	SoKeepalive string `json:"soKeepalive,omitempty"`
+	// "pop3", "imap" or "smtp" (nginx protocol).
+	Protocol MailProtocol `json:"protocol"`
+	// TLS from the first byte (nginx listen ssl). Needs tls.
+	SSL bool `json:"ssl,omitempty"`
+	// "on" offers STLS/STARTTLS, "only" requires it before logging in
+	// (nginx starttls). Needs tls. Empty: off.
+	StartTLS MailStartTLS `json:"startTls,omitempty"`
+	// Certificates and settings for ssl and startTls; defaultCertificate
+	// is required.
+	TLS *ListenerTLS `json:"tls,omitempty"`
+	// The name in greetings and in EHLO to the mail server (nginx
+	// server_name). Empty: the machine's host name.
+	ServerName string `json:"serverName,omitempty"`
+	// http://host[:port]/path of the authentication server (nginx
+	// auth_http).
+	AuthHTTP string `json:"authHttp"`
+	// Empty: "60s" (nginx auth_http_timeout).
+	AuthHTTPTimeout string `json:"authHttpTimeout,omitempty"`
+	// Extra request headers to it, literal (nginx auth_http_header).
+	AuthHTTPHeaders []HeaderValue `json:"authHttpHeaders,omitempty"`
+	// Send it the client certificate (nginx auth_http_pass_client_cert).
+	AuthHTTPPassClientCert bool `json:"authHttpPassClientCert,omitempty"`
+	// Capabilities announced instead of nginx's defaults (nginx
+	// pop3_capabilities, imap_capabilities, smtp_capabilities).
+	Capabilities []string `json:"capabilities,omitempty"`
+	// SASL and other methods accepted (nginx pop3_auth, imap_auth,
+	// smtp_auth): plain, login, apop (POP3), cram-md5, external, none
+	// (SMTP). Empty: plain, and login too for SMTP.
+	AuthMethods []string `json:"authMethods,omitempty"`
+	// Bytes buffered for one command (nginx imap_client_buffer,
+	// smtp_client_buffer). Empty: "4k". Not POP3.
+	ClientBuffer string `json:"clientBuffer,omitempty"`
+	// SMTP: wait this long before the greeting and refuse a client that
+	// talks first (nginx smtp_greeting_delay).
+	GreetingDelay string `json:"greetingDelay,omitempty"`
+	// Wait for a client command, and for the mail server while logging
+	// in. Empty: "60s" (nginx timeout).
+	Timeout string `json:"timeout,omitempty"`
+	// Invalid commands before the connection closes. Zero: 5 (nginx
+	// max_errors).
+	MaxErrors uint32 `json:"maxErrors,omitempty"`
+	// Relay buffer once logged in. Empty: "4k" (nginx proxy_buffer).
+	ProxyBuffer string `json:"proxyBuffer,omitempty"`
+	// Idle time of a relayed session. Empty: "24h" (nginx proxy_timeout).
+	ProxyTimeout string `json:"proxyTimeout,omitempty"`
+	// Pass the mail server's error to the client (nginx
+	// proxy_pass_error_message).
+	PassErrorMessage bool `json:"passErrorMessage,omitempty"`
+	// SMTP: do not send XCLIENT (nginx xclient off).
+	NoXClient bool `json:"noXclient,omitempty"`
+	// SMTP: log in to the mail server with AUTH PLAIN (nginx
+	// proxy_smtp_auth).
+	SMTPAuth bool `json:"smtpAuth,omitempty"`
+	// Send a PROXY protocol v1 header to the mail server (nginx
+	// proxy_protocol).
+	ProxyProtocol bool `json:"proxyProtocol,omitempty"`
+	// Connections start with a PROXY protocol header (nginx listen
+	// proxy_protocol).
+	AcceptProxyProtocol bool `json:"acceptProxyProtocol,omitempty"`
+	// Trusted proxies whose PROXY protocol source becomes the client
+	// address (nginx set_real_ip_from). Needs acceptProxyProtocol.
+	RealIPFrom []string `json:"realIpFrom,omitempty"`
+	// SMTP: look up the client's name (nginx resolver). Nil: the name is
+	// "[UNAVAILABLE]".
+	Resolver *Resolver `json:"resolver,omitempty"`
+}
+
 // Lookup defines a variable computed from others: nginx map, geo or
 // split_clients. Its name is the variable, usable as $name in every template
 // of the configuration.
@@ -2450,6 +2557,7 @@ type Config struct {
 	Policies     []*Policy      `json:"policies,omitempty"`
 	Lookups      []*Lookup      `json:"lookups,omitempty"`
 	Streams      []*Stream      `json:"streams,omitempty"`
+	Mails        []*Mail        `json:"mails,omitempty"`
 }
 
 // Of returns the resources of kind.
@@ -2477,6 +2585,8 @@ func (c *Config) Of(kind Kind) []Resource {
 		add(len(c.Lookups), func(i int) Resource { return c.Lookups[i] })
 	case StreamKind.Plural:
 		add(len(c.Streams), func(i int) Resource { return c.Streams[i] })
+	case MailKind.Plural:
+		add(len(c.Mails), func(i int) Resource { return c.Mails[i] })
 	}
 	return out
 }
@@ -2500,6 +2610,8 @@ func (c *Config) Add(r Resource) {
 		c.Lookups = append(c.Lookups, r)
 	case *Stream:
 		c.Streams = append(c.Streams, r)
+	case *Mail:
+		c.Mails = append(c.Mails, r)
 	default:
 		panic("model: unknown resource type")
 	}
@@ -2569,6 +2681,10 @@ func Refs(r Resource) []Ref {
 			add(UpstreamKind, fmt.Sprintf("spec.routes[%d].upstream", i), rt.Upstream)
 		}
 		add(PolicyKind, "spec.policies", r.Spec.Policies...)
+	case *Mail:
+		if t := r.Spec.TLS; t != nil {
+			add(CertificateKind, "spec.tls.defaultCertificate", t.DefaultCertificate)
+		}
 	case *Policy:
 		if f := r.Spec.ForwardAuth; f != nil {
 			add(UpstreamKind, "spec.forwardAuth.upstream", f.Upstream)

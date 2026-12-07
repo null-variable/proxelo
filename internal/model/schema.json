@@ -2329,6 +2329,186 @@
         "startKeyFrame"
       ]
     },
+    "MailSpec": {
+      "type": "object",
+      "properties": {
+        "acceptProxyProtocol": {
+          "type": "boolean",
+          "description": "Connections start with a PROXY protocol header (nginx listen proxy_protocol)."
+        },
+        "address": {
+          "type": "string",
+          "description": "host:port. It must not be shared with a listener or a TCP stream."
+        },
+        "authHttp": {
+          "type": "string",
+          "description": "http://host[:port]/path of the authentication server (nginx auth_http)."
+        },
+        "authHttpHeaders": {
+          "type": "array",
+          "description": "Extra request headers to it, literal (nginx auth_http_header).",
+          "items": {
+            "$ref": "#/$defs/HeaderValue"
+          }
+        },
+        "authHttpPassClientCert": {
+          "type": "boolean",
+          "description": "Send it the client certificate (nginx auth_http_pass_client_cert)."
+        },
+        "authHttpTimeout": {
+          "type": "string",
+          "description": "Empty: \"60s\" (nginx auth_http_timeout)."
+        },
+        "authMethods": {
+          "type": "array",
+          "description": "SASL and other methods accepted (nginx pop3_auth, imap_auth, smtp_auth): plain, login, apop (POP3), cram-md5, external, none (SMTP). Empty: plain, and login too for SMTP.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "backlog": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "capabilities": {
+          "type": "array",
+          "description": "Capabilities announced instead of nginx's defaults (nginx pop3_capabilities, imap_capabilities, smtp_capabilities).",
+          "items": {
+            "type": "string"
+          }
+        },
+        "clientBuffer": {
+          "type": "string",
+          "description": "Bytes buffered for one command (nginx imap_client_buffer, smtp_client_buffer). Empty: \"4k\". Not POP3."
+        },
+        "dualStack": {
+          "type": "boolean",
+          "description": "As ListenerSpec.dualStack."
+        },
+        "greetingDelay": {
+          "type": "string",
+          "description": "SMTP: wait this long before the greeting and refuse a client that talks first (nginx smtp_greeting_delay)."
+        },
+        "maxErrors": {
+          "type": "integer",
+          "description": "Invalid commands before the connection closes. Zero: 5 (nginx max_errors).",
+          "minimum": 0
+        },
+        "noXclient": {
+          "type": "boolean",
+          "description": "SMTP: do not send XCLIENT (nginx xclient off)."
+        },
+        "passErrorMessage": {
+          "type": "boolean",
+          "description": "Pass the mail server's error to the client (nginx proxy_pass_error_message)."
+        },
+        "protocol": {
+          "type": "string",
+          "description": "\"pop3\", \"imap\" or \"smtp\" (nginx protocol).",
+          "enum": [
+            "pop3",
+            "imap",
+            "smtp"
+          ]
+        },
+        "proxyBuffer": {
+          "type": "string",
+          "description": "Relay buffer once logged in. Empty: \"4k\" (nginx proxy_buffer)."
+        },
+        "proxyProtocol": {
+          "type": "boolean",
+          "description": "Send a PROXY protocol v1 header to the mail server (nginx proxy_protocol)."
+        },
+        "proxyTimeout": {
+          "type": "string",
+          "description": "Idle time of a relayed session. Empty: \"24h\" (nginx proxy_timeout)."
+        },
+        "realIpFrom": {
+          "type": "array",
+          "description": "Trusted proxies whose PROXY protocol source becomes the client address (nginx set_real_ip_from). Needs acceptProxyProtocol.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "resolver": {
+          "$ref": "#/$defs/Resolver",
+          "description": "SMTP: look up the client's name (nginx resolver). Nil: the name is \"[UNAVAILABLE]\".",
+          "x-nullable": true
+        },
+        "reusePort": {
+          "type": "boolean"
+        },
+        "serverName": {
+          "type": "string",
+          "description": "The name in greetings and in EHLO to the mail server (nginx server_name). Empty: the machine's host name."
+        },
+        "smtpAuth": {
+          "type": "boolean",
+          "description": "SMTP: log in to the mail server with AUTH PLAIN (nginx proxy_smtp_auth)."
+        },
+        "soKeepalive": {
+          "type": "string",
+          "description": "As ListenerSpec.soKeepalive."
+        },
+        "ssl": {
+          "type": "boolean",
+          "description": "TLS from the first byte (nginx listen ssl). Needs tls."
+        },
+        "startTls": {
+          "type": "string",
+          "description": "\"on\" offers STLS/STARTTLS, \"only\" requires it before logging in (nginx starttls). Needs tls. Empty: off.",
+          "enum": [
+            "on",
+            "only"
+          ]
+        },
+        "timeout": {
+          "type": "string",
+          "description": "Wait for a client command, and for the mail server while logging in. Empty: \"60s\" (nginx timeout)."
+        },
+        "tls": {
+          "$ref": "#/$defs/ListenerTLS",
+          "description": "Certificates and settings for ssl and startTls; defaultCertificate is required.",
+          "x-nullable": true
+        }
+      },
+      "x-order": [
+        "address",
+        "reusePort",
+        "backlog",
+        "dualStack",
+        "soKeepalive",
+        "protocol",
+        "ssl",
+        "startTls",
+        "tls",
+        "serverName",
+        "authHttp",
+        "authHttpTimeout",
+        "authHttpHeaders",
+        "authHttpPassClientCert",
+        "capabilities",
+        "authMethods",
+        "clientBuffer",
+        "greetingDelay",
+        "timeout",
+        "maxErrors",
+        "proxyBuffer",
+        "proxyTimeout",
+        "passErrorMessage",
+        "noXclient",
+        "smtpAuth",
+        "proxyProtocol",
+        "acceptProxyProtocol",
+        "realIpFrom",
+        "resolver"
+      ],
+      "required": [
+        "address",
+        "protocol",
+        "authHttp"
+      ]
+    },
     "MapEntry": {
       "type": "object",
       "properties": {
@@ -4796,6 +4976,7 @@
     "certificates": "CertificateSpec",
     "listeners": "ListenerSpec",
     "lookups": "LookupSpec",
+    "mails": "MailSpec",
     "policies": "PolicySpec",
     "routes": "RouteSpec",
     "sites": "SiteSpec",

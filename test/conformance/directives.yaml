@@ -3154,207 +3154,280 @@ directives:
   - name: auth_http
     module: ngx_mail_auth_http_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.authHttp
+    note: http only, as nginx
   - name: auth_http_timeout
     module: ngx_mail_auth_http_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.authHttpTimeout
   - name: auth_http_header
     module: ngx_mail_auth_http_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.authHttpHeaders
   - name: auth_http_pass_client_cert
     module: ngx_mail_auth_http_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.authHttpPassClientCert
   - name: server
     module: ngx_mail_core_module
     contexts: [mail]
-    status: missing
+    status: implemented
+    field: Mail
+    note: one resource per listen
   - name: listen
     module: ngx_mail_core_module
     contexts: [mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.address, ssl, acceptProxyProtocol, reusePort, backlog, soKeepalive, dualStack
   - name: protocol
     module: ngx_mail_core_module
     contexts: [mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.protocol
+    note: the importer picks it from the port when unset, as nginx
   - name: timeout
     module: ngx_mail_core_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.timeout
   - name: server_name
     module: ngx_mail_core_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.serverName
   - name: error_log
     module: ngx_mail_core_module
     contexts: [mail, mail server]
-    status: missing
+    status: fixed
+    field: process
+    note: the proxy logs errors to stderr
   - name: resolver
     module: ngx_mail_core_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.resolver
+    note: client host lookups of SMTP
   - name: resolver_timeout
     module: ngx_mail_core_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.resolver.timeout
   - name: max_errors
     module: ngx_mail_core_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.maxErrors
   - name: imap_client_buffer
     module: ngx_mail_imap_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.clientBuffer
   - name: imap_capabilities
     module: ngx_mail_imap_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.capabilities
   - name: imap_auth
     module: ngx_mail_imap_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.authMethods
   - name: mail
     module: ngx_mail_module
     contexts: [main]
-    status: missing
+    status: implemented
+    field: Mail
   - name: pop3_capabilities
     module: ngx_mail_pop3_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.capabilities
   - name: pop3_auth
     module: ngx_mail_pop3_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.authMethods
   - name: proxy
     module: ngx_mail_proxy_module
     contexts: [mail, mail server]
-    status: missing
+    status: fixed
+    field: Mail
+    note: nginx reads it nowhere; mail servers always proxy
   - name: proxy_buffer
     module: ngx_mail_proxy_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.proxyBuffer
   - name: proxy_timeout
     module: ngx_mail_proxy_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.proxyTimeout
   - name: proxy_pass_error_message
     module: ngx_mail_proxy_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.passErrorMessage
   - name: xclient
     module: ngx_mail_proxy_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.noXclient
   - name: proxy_smtp_auth
     module: ngx_mail_proxy_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.smtpAuth
   - name: proxy_protocol
     module: ngx_mail_proxy_module
     contexts: [mail, mail server]
-    status: missing
+    status: partial
+    field: Mail.spec.proxyProtocol
+    note: v1 only; v2 is not sent
   - name: set_real_ip_from
     module: ngx_mail_realip_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.realIpFrom
   - name: smtp_client_buffer
     module: ngx_mail_smtp_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.clientBuffer
   - name: smtp_greeting_delay
     module: ngx_mail_smtp_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.greetingDelay
   - name: smtp_capabilities
     module: ngx_mail_smtp_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.capabilities
   - name: smtp_auth
     module: ngx_mail_smtp_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.authMethods
   - name: starttls
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.startTls
   - name: ssl_certificate
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls.defaultCertificate
   - name: ssl_certificate_key
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls.defaultCertificate
   - name: ssl_password_file
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Certificate.spec.keyPasswords
   - name: ssl_certificate_compression
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
   - name: ssl_dhparam
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_ecdh_curve
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_protocols
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_ciphers
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_prefer_server_ciphers
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_session_cache
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_session_tickets
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_session_ticket_key
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_session_timeout
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_verify_client
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_verify_depth
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_client_certificate
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_trusted_certificate
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_crl
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_conf_command
     module: ngx_mail_ssl_module
     contexts: [mail, mail server]
-    status: missing
+    status: implemented
+    field: Mail.spec.tls
+    note: as Listener.spec.tls
   - name: ssl_object_cache_inheritable
     module: ngx_openssl_cache_module
     contexts: [main]

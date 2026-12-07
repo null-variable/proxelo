@@ -1,0 +1,46 @@
+directives:
+  - ngx_mail_module/mail
+  - ngx_mail_core_module/server
+  - ngx_mail_core_module/listen
+  - ngx_mail_core_module/protocol
+  - ngx_mail_core_module/server_name
+  - ngx_mail_core_module/max_errors
+  - ngx_mail_auth_http_module/auth_http
+  - ngx_mail_auth_http_module/auth_http_header
+  - ngx_mail_proxy_module/proxy_pass_error_message
+  - ngx_mail_proxy_module/xclient
+  - ngx_mail_proxy_module/proxy_smtp_auth
+  - ngx_mail_pop3_module/pop3_auth
+  - ngx_mail_imap_module/imap_auth
+  - ngx_mail_imap_module/imap_capabilities
+  - ngx_mail_smtp_module/smtp_auth
+  - ngx_mail_smtp_module/smtp_greeting_delay
+  - ngx_mail_ssl_module/starttls
+  - ngx_mail_ssl_module/ssl_certificate
+  - ngx_mail_ssl_module/ssl_certificate_key
+requests:
+  # POP3: CAPA, USER/PASS to auth_http and the backend, then relayed.
+  - stream: 18710
+    mail: [CAPA, "PASS early", "USER bob", "PASS sec ret", LIST]
+  # AUTH LOGIN; auth_http replaces the password. A refusal closes.
+  - stream: 18710
+    mail: [AUTH, "AUTH LOGIN", cGFzczI=, eA==]
+  - stream: 18710
+    mail: ["AUTH PLAIN AGJhZAB4"]
+  # max_errors 3.
+  - stream: 18710
+    mail: [X, Y, Z, NOOP]
+  # IMAP: tagged replies, STARTTLS, then LOGIN over TLS.
+  - stream: 18711
+    mail: ["a1 CAPABILITY", "a2 NOOP", BOGUS, "a3 STARTTLS", starttls, "a4 CAPABILITY", "a5 AUTHENTICATE LOGIN", Ym9i, c2VjcmV0, "a6 NOOP"]
+  - stream: 18711
+    mail: ["b1 LOGIN bad x"]
+  # SMTP auth none over XCLIENT.
+  - stream: 18712
+    mail: [HELO, "EHLO c", "RCPT TO:<x@y>", "MAIL FROM:<a@b> SIZE=1", "RCPT TO:<c@d>", DATA]
+  # RSET, NOOP and QUIT before logging in.
+  - stream: 18712
+    mail: ["EHLO c", "MAIL FROM:<a@b>", RSET, NOOP, QUIT]
+  # proxy_smtp_auth without XCLIENT, after the greeting delay.
+  - stream: 18713
+    mail: ["MAIL FROM:<a@b>", "AUTH PLAIN AGJvYgBzZWNyZXQ=", NOOP]

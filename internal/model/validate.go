@@ -97,6 +97,8 @@ func Validate(r Resource) FieldErrors {
 		r.Spec.validate(&es, r.VariableName())
 	case *Stream:
 		r.Spec.validate(&es)
+	case *Mail:
+		r.Spec.validate(&es)
 	}
 	return es
 }
@@ -315,6 +317,104 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	checkDuration(es, "spec.nextUpstreamTimeout", s.NextUpstreamTimeout)
 	checkDuration(es, "spec.timeout", s.Timeout)
 }
+
+func (s *MailSpec) validate(es *FieldErrors) {
+	if err := checkHostPort(s.Address); err != "" {
+		es.add("spec.address", "%s", err)
+	}
+	if !slices.Contains(MailProtocols, s.Protocol) {
+		es.add("spec.protocol", "must be pop3, imap or smtp")
+	}
+	smtp := s.Protocol == MailSMTP
+	switch s.StartTLS {
+	case "", MailStartTLSOn, MailStartTLSOnly:
+	default:
+		es.add("spec.startTls", "must be on or only")
+	}
+	if (s.SSL || s.StartTLS != "") && s.TLS == nil {
+		es.add("spec.tls", "required with ssl or startTls")
+	}
+	if s.SSL && s.StartTLS != "" {
+		es.add("spec.startTls", "conflicts with ssl")
+	}
+	if t := s.TLS; t != nil {
+		if t.EarlyData {
+			es.add("spec.tls.earlyData", "only for listeners")
+		}
+		if t.DefaultCertificate == "" {
+			es.add("spec.tls.defaultCertificate", "required")
+		}
+		(&ListenerSpec{Address: s.Address, TLS: t}).validate(es)
+	}
+	checkOneLine(es, "spec.serverName", s.ServerName)
+	if s.AuthHTTP == "" {
+		es.add("spec.authHttp", "required")
+	} else if !mailAuthURL.MatchString(s.AuthHTTP) {
+		es.add("spec.authHttp", "must be http://host[:port][/path] or host[:port][/path]")
+	}
+	for i, h := range s.AuthHTTPHeaders {
+		p := fmt.Sprintf("spec.authHttpHeaders[%d]", i)
+		if !headerNameRE.MatchString(h.Name) {
+			es.add(p+".name", "must be a header name")
+		}
+		checkHeaderValue(es, p+".value", h.Value)
+		if h.Always {
+			es.add(p+".always", "only for response headers")
+		}
+	}
+	for i, c := range s.Capabilities {
+		checkOneLine(es, fmt.Sprintf("spec.capabilities[%d]", i), c)
+		if c == "" {
+			es.add(fmt.Sprintf("spec.capabilities[%d]", i), "must not be empty")
+		}
+	}
+	for i, m := range s.AuthMethods {
+		p := fmt.Sprintf("spec.authMethods[%d]", i)
+		switch {
+		case !slices.Contains(MailAuthMethods, m):
+			es.add(p, "must be one of %s", strings.Join(MailAuthMethods, ", "))
+		case m == "apop" && s.Protocol != MailPOP3:
+			es.add(p, "apop is only for pop3")
+		case m == "none" && !smtp:
+			es.add(p, "none is only for smtp")
+		}
+	}
+	if s.ClientBuffer != "" && s.Protocol == MailPOP3 {
+		es.add("spec.clientBuffer", "not for pop3")
+	}
+	checkSizeField(es, "spec.clientBuffer", s.ClientBuffer)
+	checkSizeField(es, "spec.proxyBuffer", s.ProxyBuffer)
+	if s.GreetingDelay != "" && !smtp {
+		es.add("spec.greetingDelay", "only for smtp")
+	}
+	if !smtp && (s.NoXClient || s.SMTPAuth || s.Resolver != nil) {
+		es.add("spec.protocol", "noXclient, smtpAuth and resolver are only for smtp")
+	}
+	for _, d := range []struct{ path, v string }{
+		{"spec.authHttpTimeout", s.AuthHTTPTimeout}, {"spec.greetingDelay", s.GreetingDelay},
+		{"spec.timeout", s.Timeout}, {"spec.proxyTimeout", s.ProxyTimeout},
+	} {
+		checkDuration(es, d.path, d.v)
+	}
+	if len(s.RealIPFrom) > 0 && !s.AcceptProxyProtocol {
+		es.add("spec.realIpFrom", "needs acceptProxyProtocol")
+	}
+	for i, f := range s.RealIPFrom {
+		if !validCIDR(f) {
+			es.add(fmt.Sprintf("spec.realIpFrom[%d]", i), "must be a CIDR or an address")
+		}
+	}
+	if _, err := ParseSoKeepalive(s.SoKeepalive); err != "" {
+		es.add("spec.soKeepalive", "%s", err)
+	}
+	if s.DualStack && !isIPv6Host(s.Address) {
+		es.add("spec.dualStack", "only for an IPv6 address")
+	}
+	s.Resolver.validate(es, "spec.resolver")
+}
+
+// mailAuthURL is the form nginx auth_http takes; https is not supported.
+var mailAuthURL = regexp.MustCompile(`^(http://)?([^/\s:@]+|\[[0-9A-Fa-f:.]+\])(:[0-9]{1,5})?(/\S*)?$`)
 
 // checkConfCommands checks the form of OpenSSL configuration commands;
 // OpenSSL judges the names and values when the proxy builds the context.
@@ -2336,6 +2436,28 @@ func (d *Discovery) validate(es *FieldErrors) {
 	checkDuration(es, "spec.discovery.interval", d.Interval)
 }
 
+func (r *Resolver) validate(es *FieldErrors, path string) {
+	if r == nil {
+		return
+	}
+	if len(r.Servers) == 0 {
+		es.add(path+".servers", "at least one is required")
+	}
+	for i, a := range r.Servers {
+		if _, err := netip.ParseAddr(a); err == nil {
+			continue
+		}
+		if _, err := netip.ParseAddrPort(a); err != nil {
+			es.add(fmt.Sprintf("%s.servers[%d]", path, i), "must be an ip or ip:port")
+		}
+	}
+	checkDuration(es, path+".valid", r.Valid)
+	checkDuration(es, path+".timeout", r.Timeout)
+	if r.IPv4 != nil && !*r.IPv4 && r.IPv6 != nil && !*r.IPv6 {
+		es.add(path, "ipv4 and ipv6 cannot both be off")
+	}
+}
+
 func (s *UpstreamSpec) validate(es *FieldErrors) {
 	if s.Host != "" && strings.ContainsAny(s.Host, " /\t\r\n") {
 		es.add("spec.host", "must be a host, with an optional port")
@@ -2370,24 +2492,7 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 		}
 		checkConfCommands(es, "spec.tls.confCommands", t.ConfCommands)
 	}
-	if r := s.Resolver; r != nil {
-		if len(r.Servers) == 0 {
-			es.add("spec.resolver.servers", "at least one is required")
-		}
-		for i, a := range r.Servers {
-			if _, err := netip.ParseAddr(a); err == nil {
-				continue
-			}
-			if _, err := netip.ParseAddrPort(a); err != nil {
-				es.add(fmt.Sprintf("spec.resolver.servers[%d]", i), "must be an ip or ip:port")
-			}
-		}
-		checkDuration(es, "spec.resolver.valid", r.Valid)
-		checkDuration(es, "spec.resolver.timeout", r.Timeout)
-		if r.IPv4 != nil && !*r.IPv4 && r.IPv6 != nil && !*r.IPv6 {
-			es.add("spec.resolver", "ipv4 and ipv6 cannot both be off")
-		}
-	}
+	s.Resolver.validate(es, "spec.resolver")
 	primary := 0
 	for i, t := range s.Targets {
 		p := fmt.Sprintf("spec.targets[%d]", i)

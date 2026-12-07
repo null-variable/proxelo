@@ -2461,3 +2461,96 @@ func TestMP4Static(t *testing.T) {
 		t.Error("mp4 without MP4")
 	}
 }
+
+// A mail server compiles to the snapshot's Mail; its address cannot be a
+// listener's or a TCP stream's, and validation refuses what nginx does.
+func TestMail(t *testing.T) {
+	read := func(n string) string {
+		b, err := os.ReadFile("../importer/nginx/testdata/" + n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	cfg := validConfig()
+	cfg.Certificates = []*model.Certificate{{Meta: meta("cert_a", "a"), Spec: model.CertificateSpec{ChainPEM: read("cert.pem"), KeyPEM: read("key.pem")}}}
+	m := &model.Mail{Meta: meta("mail_a", "a"), Spec: model.MailSpec{
+		Address: "127.0.0.1:1143", Protocol: model.MailIMAP, StartTLS: model.MailStartTLSOn,
+		TLS:      &model.ListenerTLS{DefaultCertificate: "cert_a"},
+		AuthHTTP: "http://auth.test:81/x", AuthHTTPTimeout: "2s", AuthHTTPHeaders: []model.HeaderValue{{Name: "X-K", Value: "v"}},
+		AuthMethods: []string{"plain", "cram-md5", "external"}, ClientBuffer: "8k", Timeout: "30s", MaxErrors: 3,
+		ProxyBuffer: "16k", ProxyTimeout: "1h", PassErrorMessage: true, Capabilities: []string{"IMAP4rev1"},
+		ProxyProtocol: true, AcceptProxyProtocol: true, RealIPFrom: []string{"10.0.0.0/8"}, ServerName: "mx.test",
+	}}
+	smtp := &model.Mail{Meta: meta("mail_b", "b"), Spec: model.MailSpec{
+		Address: "127.0.0.1:25", Protocol: model.MailSMTP, AuthHTTP: "127.0.0.1:9000/auth",
+		AuthMethods: []string{"none"}, GreetingDelay: "1s", NoXClient: true, SMTPAuth: true,
+		Resolver: &model.Resolver{Servers: []string{"127.0.0.1"}, Timeout: "3s"},
+	}}
+	cfg.Mails = []*model.Mail{m, smtp}
+	for _, r := range cfg.Mails {
+		if es := model.Validate(r); es != nil {
+			t.Fatalf("%s: %v", r.ID, es)
+		}
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, b := snap.GetMails()[0], snap.GetMails()[1]
+	if a.GetProtocol() != snapshotv1.Mail_PROTOCOL_IMAP || a.GetStarttls() != snapshotv1.Mail_START_TLS_ON ||
+		a.GetTls().GetDefaultCertificate() != 0 || a.Tls.DefaultCertificate == nil || a.GetAuthHttp() != "http://auth.test:81/x" ||
+		a.GetAuthHttpTimeoutMs() != 2000 || a.GetAuthHttpHeaders()[0].GetName() != "X-K" || a.GetClientBuffer() != 8192 ||
+		a.GetTimeoutMs() != 30000 || a.GetMaxErrors() != 3 || a.GetProxyBuffer() != 16384 || a.GetProxyTimeoutMs() != 3600000 ||
+		!a.GetPassErrorMessage() || !a.GetProxyProtocol() || !a.GetAcceptProxyProtocol() || a.GetRealIpFrom()[0] != "10.0.0.0/8" ||
+		a.GetServerName() != "mx.test" || a.GetCapabilities()[0] != "IMAP4rev1" ||
+		!slices.Equal(a.GetAuthMethods(), []snapshotv1.Mail_AuthMethod{snapshotv1.Mail_AUTH_METHOD_PLAIN, snapshotv1.Mail_AUTH_METHOD_CRAM_MD5, snapshotv1.Mail_AUTH_METHOD_EXTERNAL}) {
+		t.Errorf("imap: %v", a)
+	}
+	if b.GetProtocol() != snapshotv1.Mail_PROTOCOL_SMTP || b.GetGreetingDelayMs() != 1000 || !b.GetNoXclient() || !b.GetSmtpAuth() ||
+		b.GetResolver().GetTimeoutMs() != 3000 || b.GetAuthMethods()[0] != snapshotv1.Mail_AUTH_METHOD_NONE || b.Tls != nil {
+		t.Errorf("smtp: %v", b)
+	}
+	if refs := model.Refs(m); len(refs) != 1 || refs[0].ID != "cert_a" {
+		t.Errorf("refs: %v", refs)
+	}
+
+	// The listener's address is taken.
+	smtp.Spec.Address = "0.0.0.0:80"
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "listener lst_http is bound to 0.0.0.0:80") {
+		t.Errorf("shared address: %v", err)
+	}
+
+	bad := func(sp model.MailSpec, path string) {
+		t.Helper()
+		es := model.Validate(&model.Mail{Meta: meta("mail_x", "x"), Spec: sp})
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == path }) {
+			t.Errorf("%s: %v", path, es)
+		}
+	}
+	ok := model.MailSpec{Address: "127.0.0.1:110", Protocol: model.MailPOP3, AuthHTTP: "127.0.0.1:9/a"}
+	with := func(f func(*model.MailSpec)) model.MailSpec { s := ok; f(&s); return s }
+	if es := model.Validate(&model.Mail{Meta: meta("mail_x", "x"), Spec: ok}); es != nil {
+		t.Fatalf("ok: %v", es)
+	}
+	bad(with(func(s *model.MailSpec) { s.Protocol = "lmtp" }), "spec.protocol")
+	bad(with(func(s *model.MailSpec) { s.AuthHTTP = "" }), "spec.authHttp")
+	bad(with(func(s *model.MailSpec) { s.AuthHTTP = "https://a/b" }), "spec.authHttp")
+	bad(with(func(s *model.MailSpec) { s.StartTLS = "on" }), "spec.tls")
+	bad(with(func(s *model.MailSpec) { s.StartTLS = "maybe" }), "spec.startTls")
+	bad(with(func(s *model.MailSpec) { s.AuthMethods = []string{"none"} }), "spec.authMethods[0]")
+	bad(with(func(s *model.MailSpec) { s.Protocol = model.MailIMAP; s.AuthMethods = []string{"apop"} }), "spec.authMethods[0]")
+	bad(with(func(s *model.MailSpec) { s.AuthMethods = []string{"gssapi"} }), "spec.authMethods[0]")
+	bad(with(func(s *model.MailSpec) { s.ClientBuffer = "8k" }), "spec.clientBuffer")
+	bad(with(func(s *model.MailSpec) { s.GreetingDelay = "1s" }), "spec.greetingDelay")
+	bad(with(func(s *model.MailSpec) { s.SMTPAuth = true }), "spec.protocol")
+	bad(with(func(s *model.MailSpec) { s.RealIPFrom = []string{"10.0.0.0/8"} }), "spec.realIpFrom")
+	bad(with(func(s *model.MailSpec) { s.Timeout = "soon" }), "spec.timeout")
+	bad(with(func(s *model.MailSpec) { s.AuthHTTPHeaders = []model.HeaderValue{{Name: "X", Value: "a\r\nb"}} }), "spec.authHttpHeaders[0].value")
+	bad(with(func(s *model.MailSpec) {
+		s.SSL = true
+		s.StartTLS = "on"
+		s.TLS = &model.ListenerTLS{DefaultCertificate: "c"}
+	}), "spec.startTls")
+	bad(with(func(s *model.MailSpec) { s.SSL = true; s.TLS = &model.ListenerTLS{} }), "spec.tls.defaultCertificate")
+}

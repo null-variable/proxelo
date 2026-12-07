@@ -51,6 +51,8 @@ Each directory under `cases/` is one case:
 | `proxelo.json` | The same configuration as Proxelo resources, written by hand |
 | `case.yaml` | `directives` it exercises, `requests` to send, and response headers to `ignore` |
 | `www/` | Optional files, served at `/srv/www` |
+| `stream.conf` | Optional servers placed inside a `stream` block |
+| `mail.conf` | Optional servers placed inside a `mail` block |
 
 The harness starts nginx in Docker (host network), sends every request, then
 compiles `proxelo.json` with the control plane compiler and serves it with
@@ -93,6 +95,15 @@ upstream refuse, as a forward auth check does; `X-Echo-Header` adds the
 response headers it lists, `Name: value` pairs joined with `|`. The
 report (stdout, and `-report file`) lists every differing request and the
 directive coverage.
+
+A request with `mail` lines and a `stream` port is a mail session: the
+harness reads the greeting, then sends each line and records the replies
+until 300ms of silence; the line `starttls` upgrades the connection
+instead. auth_http is answered on 127.0.0.1:18497 (user `bad` is refused,
+`wait` is told to retry, `pass2` gets a new password) and sends every
+login to the mail backend on 127.0.0.1:18498, which plays the protocol of
+the last request. The transcript, auth requests and backend lines are
+compared line by line, with APOP and CRAM-MD5 salts masked.
 
 `-import` serves the nginx importer's conversion of each case's
 `nginx.conf` instead of `proxelo.json`, which tests the importer against

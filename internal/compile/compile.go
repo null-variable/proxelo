@@ -342,15 +342,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		}
 		out.Discovered = sp.Discovery != nil
 		out.Dynamic = sp.Dynamic
-		if r := sp.Resolver; r != nil {
-			out.Resolver = &snapshotv1.Resolver{
-				Servers:   r.Servers,
-				ValidMs:   millis(r.Valid),
-				NoIpv4:    r.IPv4 != nil && !*r.IPv4,
-				NoIpv6:    r.IPv6 != nil && !*r.IPv6,
-				TimeoutMs: millis(r.Timeout),
-			}
-		}
+		out.Resolver = resolverIR(sp.Resolver)
 		snap.Upstreams = append(snap.Upstreams, out)
 	}
 	listenerAddrs := map[string]string{}
@@ -359,6 +351,16 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 	}
 	(&site{c: c, upstreams: upstreams, policies: policies, snap: snap, logs: logs, zones: zs}).
 		streams(newIndex(c, "streams", cfg.Streams).items, listenerAddrs, cert)
+	taken := map[string]string{}
+	for a, l := range listenerAddrs {
+		taken[a] = "listener " + l
+	}
+	for _, st := range cfg.Streams {
+		if st.Spec.Protocol != model.StreamUDP {
+			taken[st.Spec.Address] = "stream " + st.ID
+		}
+	}
+	snap.Mails = c.mails(newIndex(c, "mails", cfg.Mails).items, taken, cert)
 	for _, l := range snap.Lookups {
 		if slices.Contains(snap.Variables, l.Name) {
 			c.add("lookups", "$%s is also a set variable", l.Name)

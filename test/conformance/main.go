@@ -177,6 +177,15 @@ func run(ctx context.Context, c config) (bool, error) {
 		return false, err
 	}
 	defer dnsConn.Close()
+	mailLns, err := startMail(&mails)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		for _, l := range mailLns {
+			l.Close()
+		}
+	}()
 
 	var results []CaseResult
 	for _, k := range cases {
@@ -257,6 +266,9 @@ type Req struct {
 	// closes or is quiet for a second (a CONNECT tunnel ends when the
 	// client's side does, as nginx tunnel_pass).
 	KeepOpen bool `yaml:"keepOpen,omitempty"`
+	// With stream: a mail session, one client line each ("starttls"
+	// upgrades the connection); see sendMail.
+	Mail []string `yaml:"mail,omitempty"`
 }
 
 func (r Req) String() string {
@@ -327,6 +339,9 @@ type Response struct {
 	Staple bool
 	// The subjects of the CAs the server's certificate request named.
 	CANames []string
+	// With Req.Mail: the session's lines, then what the auth server and
+	// the mail server got.
+	Transcript []string `json:",omitempty"`
 }
 
 // CaseResult is a case's outcome.
@@ -426,15 +441,38 @@ stream {
 // streamConf is a case's stream-level configuration, from its optional
 // stream.conf.
 func streamConf(k *Case) ([]byte, error) {
-	b, err := os.ReadFile(filepath.Join(k.Dir, "stream.conf"))
+	return optionalConf(k, "stream.conf")
+}
+
+// mailInclude is added to nginxMain for a case with a mail.conf: nginx
+// refuses a mail block without servers.
+const mailInclude = "mail {\n    include /etc/nginx/mail.conf;\n}\n"
+
+func optionalConf(k *Case, name string) ([]byte, error) {
+	b, err := os.ReadFile(filepath.Join(k.Dir, name))
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
 	}
 	return b, err
 }
 
+// mainConf is nginxMain, with the mail block when the case has mail.conf.
+func mainConf(mail []byte) string {
+	if mail == nil {
+		return nginxMain
+	}
+	return nginxMain + mailInclude
+}
+
 func runNginx(ctx context.Context, k *Case, work, www string) (server, error) {
-	if err := os.WriteFile(filepath.Join(work, "nginx.conf"), []byte(nginxMain), 0o644); err != nil {
+	mail, err := optionalConf(k, "mail.conf")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(work, "nginx.conf"), []byte(mainConf(mail)), 0o644); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(work, "mail.conf"), mail, 0o644); err != nil {
 		return nil, err
 	}
 	if _, err := os.Stat(filepath.Join(k.Dir, "nginx.conf")); err != nil {
@@ -452,7 +490,8 @@ func runNginx(ctx context.Context, k *Case, work, www string) (server, error) {
 	args := []string{"run", "-d", "--name", name, "--network", "host",
 		"-v", filepath.Join(work, "nginx.conf") + ":/etc/nginx/nginx.conf:ro",
 		"-v", filepath.Join(k.Dir, "nginx.conf") + ":/etc/nginx/case.conf:ro",
-		"-v", filepath.Join(work, "stream.conf") + ":/etc/nginx/stream.conf:ro"}
+		"-v", filepath.Join(work, "stream.conf") + ":/etc/nginx/stream.conf:ro",
+		"-v", filepath.Join(work, "mail.conf") + ":/etc/nginx/mail.conf:ro"}
 	if www != "" {
 		args = append(args, "-v", www+":/srv/www:ro")
 	}
@@ -484,6 +523,13 @@ func runLocalNginx(ctx context.Context, bin string, k *Case, work, www string) (
 	if err != nil {
 		return nil, err
 	}
+	mail, err := optionalConf(k, "mail.conf")
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(filepath.Join(prefix, "mail.conf"), mail, 0o644); err != nil {
+		return nil, err
+	}
 	if www != "" {
 		abs, err := filepath.Abs(www)
 		if err != nil {
@@ -499,8 +545,9 @@ func runLocalNginx(ctx context.Context, bin string, k *Case, work, www string) (
 		"/etc/nginx/mime.types", mime,
 		"/etc/nginx/case.conf", filepath.Join(prefix, "case.conf"),
 		"/etc/nginx/stream.conf", filepath.Join(prefix, "stream.conf"),
+		"/etc/nginx/mail.conf", filepath.Join(prefix, "mail.conf"),
 		"pid /tmp/nginx.pid", "pid "+filepath.Join(prefix, "nginx.pid"),
-	).Replace(nginxMain)
+	).Replace(mainConf(mail))
 	if err := os.WriteFile(filepath.Join(prefix, "case.conf"), caseConf, 0o644); err != nil {
 		return nil, err
 	}
@@ -639,6 +686,10 @@ func sendAll(ctx context.Context, reqs []Req, up *echo, www string) []Response {
 		time.Sleep(time.Duration(r.Wait) * time.Millisecond)
 		if r.HTTP10 {
 			out[i] = sendStream(ctx, http10(r), up)
+			continue
+		}
+		if r.Stream != 0 && r.Mail != nil {
+			out[i] = sendMail(ctx, r, &mails)
 			continue
 		}
 		if r.Stream != 0 {
@@ -998,6 +1049,7 @@ func compare(n, p Response, ignore []string) []string {
 	if n.BodyHash != p.BodyHash {
 		d = append(d, fmt.Sprintf("body: nginx %d bytes %q, proxelo %d bytes %q", n.BodyLen, n.Body, p.BodyLen, p.Body))
 	}
+	d = append(d, transcriptDiff(n.Transcript, p.Transcript)...)
 	switch {
 	case n.Upstream == nil && p.Upstream != nil:
 		d = append(d, "upstream: nginx did not proxy, proxelo did: "+p.Upstream.String())
@@ -1057,10 +1109,15 @@ func caseConfig(k *Case, www string, imported bool) (model.Config, error) {
 		if err != nil {
 			return model.Config{}, err
 		}
+		mail, err := optionalConf(k, "mail.conf")
+		if err != nil {
+			return model.Config{}, err
+		}
 		files := nginx.Files{
-			"/etc/nginx/nginx.conf":  nginxMain,
+			"/etc/nginx/nginx.conf":  mainConf(mail),
 			"/etc/nginx/case.conf":   string(conf),
 			"/etc/nginx/stream.conf": string(stream),
+			"/etc/nginx/mail.conf":   string(mail),
 		}
 		if www != "" {
 			_ = filepath.WalkDir(www, func(p string, d fs.DirEntry, err error) error {
