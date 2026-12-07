@@ -177,6 +177,11 @@ func run(ctx context.Context, c config) (bool, error) {
 		return false, err
 	}
 	defer dnsConn.Close()
+	ppLn, err := startPP()
+	if err != nil {
+		return false, err
+	}
+	defer ppLn.Close()
 	mailLns, err := startMail(&mails)
 	if err != nil {
 		return false, err

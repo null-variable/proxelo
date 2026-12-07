@@ -27,7 +27,7 @@ func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, 
 		}
 		out := &snapshotv1.Stream{
 			Id: s.ID, Address: sp.Address, Udp: udp, ReusePort: sp.ReusePort, Backlog: sp.Backlog,
-			SslPreread: sp.SSLPreread, ProxyProtocol: sp.ProxyProtocol,
+			SslPreread: sp.SSLPreread, ProxyProtocol: sp.ProxyProtocol, ProxyProtocolV2: sp.ProxyProtocolV2,
 			ConnectTimeoutMs: millis(sp.ConnectTimeout), TimeoutMs: millis(sp.Timeout),
 			NoNextUpstream: sp.NoNextUpstream, Tries: sp.Tries,
 			NextUpstreamTimeoutMs: millis(sp.NextUpstreamTimeout), SocketKeepalive: sp.SocketKeepalive,

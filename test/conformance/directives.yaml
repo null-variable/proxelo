@@ -3692,9 +3692,8 @@ directives:
   - name: proxy_protocol
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]
-    status: partial
-    field: Stream.spec.proxyProtocol
-    note: v1; v2 is not sent
+    status: implemented
+    field: Stream.spec.proxyProtocol, proxyProtocolV2
   - name: proxy_half_close
     module: ngx_stream_proxy_module
     contexts: [stream, stream server]

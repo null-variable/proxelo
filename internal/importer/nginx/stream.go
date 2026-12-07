@@ -121,7 +121,9 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			sp.SSLPreread = firstArg(a) == "on"
 			c.note(e, Converted, "")
 		case "proxy_protocol":
-			sp.ProxyProtocol = firstArg(a) == "on"
+			v := firstArg(a)
+			sp.ProxyProtocol = v == "on" || v == "v2"
+			sp.ProxyProtocolV2 = v == "v2"
 			c.note(e, Converted, "")
 		case "proxy_protocol_timeout":
 			sp.ProxyProtocolTimeout = duration(firstArg(a))

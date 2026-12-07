@@ -221,6 +221,9 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	default:
 		es.add("spec.protocol", "must be tcp or udp")
 	}
+	if s.ProxyProtocolV2 && !s.ProxyProtocol {
+		es.add("spec.proxyProtocolV2", "needs proxyProtocol")
+	}
 	if s.Protocol != StreamUDP && s.Responses != nil {
 		es.add("spec.responses", "only for udp")
 	}

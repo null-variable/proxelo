@@ -1,0 +1,11 @@
+directives:
+  - ngx_stream_proxy_module/proxy_protocol
+requests:
+  # The upstream answers with the PROXY header it got: v1 text, or v2 with
+  # its addresses, TLVs and whether the CRC32C checks out.
+  - {stream: 18476, body: "x"}
+  - {stream: 18477, body: "x"}
+  # v2 over TLS: SNI as the authority, the ALPN protocol, and the session's
+  # version, cipher and server certificate algorithms.
+  - {stream: 18478, tls: example.com, alpn: [a], body: "x"}
+  - {stream: 18478, tls: "-", body: "x"}

@@ -2251,6 +2251,9 @@ type StreamSpec struct {
 	// Send a PROXY protocol v1 header to the upstream (nginx
 	// proxy_protocol on). TCP only.
 	ProxyProtocol bool `json:"proxyProtocol,omitempty"`
+	// Send PROXY protocol v2 instead, with the client's TLS details as TLVs
+	// (nginx proxy_protocol v2). Needs proxyProtocol.
+	ProxyProtocolV2 bool `json:"proxyProtocolV2,omitempty"`
 	// Sessions start with a PROXY protocol v1 or v2 header (nginx listen
 	// proxy_protocol); without a valid one the session ends with $status
 	// 400. TCP only.

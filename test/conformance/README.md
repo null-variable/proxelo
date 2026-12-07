@@ -105,6 +105,11 @@ login to the mail backend on 127.0.0.1:18498, which plays the protocol of
 the last request. The transcript, auth requests and backend lines are
 compared line by line, with APOP and CRAM-MD5 salts masked.
 
+A stream upstream on 127.0.0.1:18479 answers each connection with the
+PROXY protocol header it got: the v1 line with the client port masked, or
+the v2 command, addresses, server port and TLVs, and whether the CRC32C
+checks out.
+
 `-import` serves the nginx importer's conversion of each case's
 `nginx.conf` instead of `proxelo.json`, which tests the importer against
 nginx itself.

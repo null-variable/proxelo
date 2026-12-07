@@ -3286,3 +3286,20 @@ http {
 		}
 	}
 }
+
+func TestStreamProxyProtocolVersion(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+stream {
+    upstream db { server 127.0.0.1:5432; }
+    server { listen 9000; proxy_protocol on; proxy_pass db; }
+    server { listen 9001; proxy_protocol v2; proxy_pass db; }
+    server { listen 9002; proxy_protocol off; proxy_pass db; }
+}`})
+	got := ""
+	for _, s := range cfg.Streams {
+		got += fmt.Sprintf("%s=%t/%t ", s.Spec.Address, s.Spec.ProxyProtocol, s.Spec.ProxyProtocolV2)
+	}
+	if got != "0.0.0.0:9000=true/false 0.0.0.0:9001=true/true 0.0.0.0:9002=false/false " {
+		t.Errorf("streams: %s", got)
+	}
+}

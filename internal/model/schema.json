@@ -4240,6 +4240,10 @@
           "type": "string",
           "description": "Time to read that header. Empty: \"30s\" (nginx proxy_protocol_timeout)."
         },
+        "proxyProtocolV2": {
+          "type": "boolean",
+          "description": "Send PROXY protocol v2 instead, with the client's TLS details as TLVs (nginx proxy_protocol v2). Needs proxyProtocol."
+        },
         "realIpFrom": {
           "type": "array",
           "description": "Trusted proxies, as CIDRs or addresses, whose PROXY protocol source replaces the client address (nginx stream set_real_ip_from). Needs acceptProxyProtocol.",
@@ -4333,6 +4337,7 @@
         "routes",
         "policies",
         "proxyProtocol",
+        "proxyProtocolV2",
         "acceptProxyProtocol",
         "proxyProtocolTimeout",
         "realIpFrom",

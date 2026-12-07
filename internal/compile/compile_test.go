@@ -2073,7 +2073,7 @@ func TestStreamExtras(t *testing.T) {
 			Sets: []model.RewriteSet{{Variable: "who", Value: "$remote_addr"}},
 		}},
 		{Meta: model.Meta{ID: "st_b", Name: "b"}, Spec: model.StreamSpec{
-			Address: "127.0.0.1:9001", Pass: "127.0.0.1:8080",
+			Address: "127.0.0.1:9001", Pass: "127.0.0.1:8080", ProxyProtocol: true,
 		}},
 		{Meta: model.Meta{ID: "st_c", Name: "c"}, Spec: model.StreamSpec{
 			Address: "127.0.0.1:9002", Protocol: model.StreamUDP, Requests: 2, Bind: "$remote_addr",
@@ -2081,7 +2081,7 @@ func TestStreamExtras(t *testing.T) {
 			Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}},
 		}},
 		{Meta: model.Meta{ID: "st_d", Name: "d"}, Spec: model.StreamSpec{
-			Address: "127.0.0.1:9003", HalfClose: true,
+			Address: "127.0.0.1:9003", HalfClose: true, ProxyProtocol: true, ProxyProtocolV2: true,
 			Routes: []model.StreamRoute{{Upstream: cfg.Upstreams[0].ID}},
 		}},
 	}
@@ -2100,7 +2100,7 @@ func TestStreamExtras(t *testing.T) {
 	if st[2].GetRequests() != 2 || st[2].GetBind() != "$remote_addr" || st[2].GetUploadRate() != "1k" || st[2].GetDownloadRate() != "$rate" {
 		t.Errorf("udp = %v", st[2])
 	}
-	if !st[3].GetHalfClose() {
+	if !st[3].GetHalfClose() || !st[3].GetProxyProtocol() || !st[3].GetProxyProtocolV2() || !st[1].GetProxyProtocol() || st[1].GetProxyProtocolV2() {
 		t.Errorf("tcp = %v", st[3])
 	}
 	up := cfg.Upstreams[0].ID
@@ -2108,6 +2108,7 @@ func TestStreamExtras(t *testing.T) {
 		spec model.StreamSpec
 		want string
 	}{
+		{model.StreamSpec{Address: "127.0.0.1:9", ProxyProtocolV2: true, Routes: []model.StreamRoute{{Upstream: up}}}, "spec.proxyProtocolV2: needs proxyProtocol"},
 		{model.StreamSpec{Return: &ret, Pass: "127.0.0.1:1"}, "spec.pass: conflicts with return"},
 		{model.StreamSpec{Return: &ret, Routes: []model.StreamRoute{{Upstream: up}}}, "spec.routes: must be empty"},
 		{model.StreamSpec{}, "spec.routes: at least one route is required"},
