@@ -53,6 +53,8 @@ type converter struct {
 	// starts with.
 	httpScope    scope
 	httpPolicies []string
+	// The http level's ssl_* settings, which servers inherit.
+	httpTLS srv
 	// Upstream name to ID.
 	upstreams map[string]string
 	// Listener address to ID.
@@ -489,9 +491,12 @@ func (c *converter) http(h *Directive) {
 			top.resolver = levelResolver(top.resolver, d)
 			c.note(d, Converted, "")
 		default:
-			c.common(d, &top)
+			if !c.serverTLS(d, &c.httpTLS) && !c.common(d, &top) {
+				c.note(d, Unsupported, "")
+			}
 		}
 	}
+	c.finishTLS(h, &c.httpTLS.tls)
 	// nginx picks the first server of a listen socket as its default unless
 	// one says default_server; the converter does the same.
 	// The http level's policies, made once and shared by every site.

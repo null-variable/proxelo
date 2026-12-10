@@ -208,6 +208,61 @@ type srv struct {
 	ocsp string
 }
 
+// serverTLS takes an ssl_* directive of a server, or of http for the
+// servers to inherit, and returns whether it was one.
+func (c *converter) serverTLS(e *Directive, s *srv) bool {
+	a := e.Args
+	switch e.Name {
+	case "ssl_certificate":
+		s.cert = firstArg(a)
+	case "ssl_certificate_key":
+		s.key = firstArg(a)
+	case "ssl_stapling_file":
+		if der, ok := c.lookupFile(firstArg(a)); ok {
+			s.ocsp = der
+			c.note(e, Converted, "")
+		} else {
+			c.note(e, ConvertedWithNote, "the response file is not in the upload")
+		}
+	case "ssl_protocols", "ssl_ciphers", "ssl_prefer_server_ciphers", "ssl_ecdh_curve", "ssl_session_tickets",
+		"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth",
+		"ssl_session_timeout", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate", "ssl_conf_command",
+		"ssl_session_ticket_key", "ssl_crl", "ssl_stapling_responder", "ssl_ocsp", "ssl_ocsp_responder",
+		"ssl_ocsp_cache", "ssl_certificate_compression", "ssl_early_data", "ssl_ech_file":
+		c.tlsDirective(e, &s.tls)
+		s.tlsSet = true
+	default:
+		return false
+	}
+	return true
+}
+
+// inheritTLS gives s the http level's ssl_* settings it does not set
+// itself, as nginx merges each of them from http into server.
+func (c *converter) inheritTLS(s *srv) {
+	h := &c.httpTLS
+	if s.cert == "" {
+		s.cert = h.cert
+	}
+	if s.key == "" {
+		s.key = h.key
+	}
+	if s.ocsp == "" {
+		s.ocsp = h.ocsp
+	}
+	if !h.tlsSet {
+		return
+	}
+	// mergeTLS would turn a bare ssl_client_certificate into a required
+	// check; the server's own ssl_verify_client decides that later.
+	if s.tls.ClientAuth == nil && h.tls.ClientAuth != nil {
+		ca := *h.tls.ClientAuth
+		s.tls.ClientAuth = &ca
+	}
+	mergeTLS(&s.tls, h.tls)
+	s.tlsSet = true
+}
+
 func (c *converter) server(d *Directive, sc scope) {
 	site := &model.Site{}
 	s := &srv{site: site, named: map[string]string{}}
@@ -240,24 +295,6 @@ func (c *converter) server(d *Directive, sc scope) {
 			c.note(e, Converted, "")
 		case "location":
 			locations = append(locations, e)
-		case "ssl_certificate":
-			s.cert = firstArg(a)
-		case "ssl_certificate_key":
-			s.key = firstArg(a)
-		case "ssl_stapling_file":
-			if der, ok := c.lookupFile(firstArg(a)); ok {
-				s.ocsp = der
-				c.note(e, Converted, "")
-			} else {
-				c.note(e, ConvertedWithNote, "the response file is not in the upload")
-			}
-		case "ssl_protocols", "ssl_ciphers", "ssl_prefer_server_ciphers", "ssl_ecdh_curve", "ssl_session_tickets",
-			"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth",
-			"ssl_session_timeout", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate", "ssl_conf_command",
-			"ssl_session_ticket_key", "ssl_crl", "ssl_stapling_responder", "ssl_ocsp", "ssl_ocsp_responder",
-			"ssl_ocsp_cache", "ssl_certificate_compression", "ssl_early_data", "ssl_ech_file":
-			c.tlsDirective(e, &s.tls)
-			s.tlsSet = true
 		case "ssl_reject_handshake":
 			site.Spec.RejectHandshake = firstArg(a) == "on"
 			c.note(e, Converted, "")
@@ -307,11 +344,12 @@ func (c *converter) server(d *Directive, sc scope) {
 				site.Spec.Rewrite = append(site.Spec.Rewrite, rw)
 			}
 		default:
-			if !c.common(e, &sc) {
+			if !c.serverTLS(e, s) && !c.common(e, &sc) {
 				c.note(e, Unsupported, "")
 			}
 		}
 	}
+	c.inheritTLS(s)
 	if len(listens) == 0 {
 		// nginx: listen *:80 (or 8000 when not root).
 		listens = []listen{{addr: "0.0.0.0:80"}}

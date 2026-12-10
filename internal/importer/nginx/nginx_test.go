@@ -1198,6 +1198,58 @@ http {
 	}
 }
 
+// nginx servers inherit ssl_certificate and the other ssl_* settings from
+// http; a server's own setting wins.
+func TestHTTPLevelTLS(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    ssl_certificate /etc/nginx/cert.pem;
+    ssl_certificate_key /etc/nginx/key.pem;
+    ssl_protocols TLSv1.3;
+    ssl_session_cache shared:SSL:10m;
+    server {
+        listen 443 ssl;
+        server_name a.example;
+    }
+    server {
+        listen 8443 ssl;
+        server_name b.example;
+        ssl_protocols TLSv1.2;
+    }
+}
+`,
+		"/etc/nginx/cert.pem": testdata(t, "cert.pem"),
+		"/etc/nginx/key.pem":  testdata(t, "key.pem"),
+	})
+	for _, e := range rep.Entries {
+		if e.Class == Unsupported {
+			t.Errorf("unsupported %s:%d", e.Directive, e.Line)
+		}
+	}
+	if len(cfg.Certificates) != 1 {
+		t.Fatalf("certificates = %d", len(cfg.Certificates))
+	}
+	for _, s := range cfg.Sites {
+		if len(s.Spec.Certificates) != 1 || s.Spec.Certificates[0] != cfg.Certificates[0].ID {
+			t.Errorf("site %s certificates = %v", s.Name, s.Spec.Certificates)
+		}
+	}
+	want := map[string]string{"127.0.0.1:443": "1.3", "0.0.0.0:443": "1.3", "0.0.0.0:8443": "1.2"}
+	for _, l := range cfg.Listeners {
+		tls := l.Spec.TLS
+		if tls == nil {
+			t.Fatalf("listener %s has no tls", l.Spec.Address)
+		}
+		if v, ok := want[l.Spec.Address]; ok && tls.MinVersion != v {
+			t.Errorf("listener %s minVersion = %q, want %q", l.Spec.Address, tls.MinVersion, v)
+		}
+		if tls.SessionCacheName != "SSL" || tls.SessionCacheSize == 0 {
+			t.Errorf("listener %s session cache = %q %d", l.Spec.Address, tls.SessionCacheName, tls.SessionCacheSize)
+		}
+	}
+}
+
 func testdata(t *testing.T, name string) string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/" + name)
