@@ -325,6 +325,33 @@ To change the schema, append a migration; never edit a released one.
 `TestNewAndMigratedSchemasMatch` checks that a new database and an
 upgraded one end up identical.
 
+## Performance
+
+`proxelo-proxy` compared with nginx 1.31.10, both serving the same
+configuration with 2 workers pinned to 2 CPUs; the upstream and the load
+generator (wrk, h2load) run on separate CPUs. Each bar is the median of
+runs interleaved as nginx, proxelo, proxelo, nginx.
+
+![Saturated load: proxelo-proxy relative to nginx](docs/images/bench-throughput.png)
+
+Under saturation proxelo-proxy is level with nginx for keep-alive static
+files and small proxied responses, ahead on large proxied responses, and
+behind where per-request overhead dominates: HTTP/2 (S6, 70%), many idle
+connections (S11, 81%) and TLS (S4, S5, 87–89%). At 4096 connections it
+uses about 55 MiB against nginx's 20 MiB.
+
+![60-minute soak](docs/images/bench-soak.png)
+
+Below saturation, a 60-minute soak mixing static files, proxying, HTTP/2
+and connection churn gave no errors or restarts on either side, lower p99
+latency and slightly less CPU per request for proxelo-proxy. At fixed rates of
+200k and 300k requests per second, p99 stayed within 2 ms of nginx.
+
+These numbers come from a Docker VM on an Apple M4 (Linux aarch64) on a
+shared host. Use the ratios, not the absolute values, and measure on the
+target hardware before sizing a deployment. `test/bench` reproduces S1 and
+S3; `test/bench/charts` holds the raw results and redraws these charts.
+
 ## Run
 
 ### Docker Compose

@@ -88,3 +88,10 @@ at its last commit, h2load from Debian trixie). Every report records image IDs,
 tool versions and the commits of both repositories. Change a version on
 purpose and re-run the baseline; reports are only comparable at equal
 versions.
+
+## Charts
+
+`charts/` holds the results behind the charts in the top-level README:
+`saturated.tsv` (S1 to S13, four interleaved runs each, measured with the
+scripts the charts were made with) and the per-minute rows of the 60-minute
+soak. `python3 charts/charts.py ../../docs/images` (matplotlib) redraws them.
