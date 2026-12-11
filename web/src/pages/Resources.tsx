@@ -300,6 +300,25 @@ export function ResourceEdit({ kind, id }: { kind: Kind; id: string }) {
               {(groups.data?.items ?? []).filter((g) => g.id === doc.group || writable.includes(g)).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
             </select>
           </Field>
+          {groupOf(doc) && (
+            <Field id="res-shared" label="Shared with" error={errors.find((e) => e.path.startsWith("sharedWith"))?.message}
+              hint="Members of these groups read this resource and use it from their own; only the owning group edits it.">
+              <div className="row" id="res-shared">
+                {(groups.data?.items ?? []).filter((g) => g.id !== groupOf(doc)).map((g) => {
+                  const on = doc.sharedWith?.includes(g.id) ?? false;
+                  return (
+                    <label key={g.id} className="row small">
+                      <input type="checkbox" checked={on} disabled={!canEdit}
+                        onChange={() => {
+                          const next = on ? (doc.sharedWith ?? []).filter((x) => x !== g.id) : [...(doc.sharedWith ?? []), g.id];
+                          setDoc({ ...doc, sharedWith: next.length ? next : undefined });
+                        }} /> {g.name}
+                    </label>
+                  );
+                })}
+              </div>
+            </Field>
+          )}
         </div>
         <div className="setting-row mt">
           <div className="setting-row__text">

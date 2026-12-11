@@ -186,14 +186,16 @@ func (s *Store) UpdateGroup(ctx context.Context, g *Group) error {
 }
 
 // DeleteGroup removes a group without subgroups whose ID no resource, in
-// the head or a change set, carries.
+// the head or a change set, carries as its group or shares it with.
 func (s *Store) DeleteGroup(ctx context.Context, id string) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		var n int
 		if err := tx.QueryRowContext(ctx, `SELECT
 			(SELECT COUNT(*) FROM groups WHERE parent = ?1) +
-			(SELECT COUNT(*) FROM resources WHERE json_extract(body, '$.group') = ?1) +
-			(SELECT COUNT(*) FROM changeset_items WHERE body IS NOT NULL AND json_extract(body, '$.group') = ?1)`, id).Scan(&n); err != nil {
+			(SELECT COUNT(*) FROM resources WHERE json_extract(body, '$.group') = ?1
+				OR EXISTS (SELECT 1 FROM json_each(body, '$.sharedWith') WHERE value = ?1)) +
+			(SELECT COUNT(*) FROM changeset_items WHERE body IS NOT NULL AND (json_extract(body, '$.group') = ?1
+				OR EXISTS (SELECT 1 FROM json_each(body, '$.sharedWith') WHERE value = ?1)))`, id).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {

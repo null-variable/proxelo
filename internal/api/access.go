@@ -70,11 +70,14 @@ func (ac *access) highest() auth.Role {
 var shared = map[string]bool{model.ListenerKind.Plural: true, model.CertificateKind.Plural: true}
 
 func (ac *access) canRead(kind string, r model.Resource) bool {
-	g := r.Common().Group
-	if g == "" && shared[kind] && ac.highest().Allows(auth.Viewer) {
+	m := r.Common()
+	if m.Group == "" && shared[kind] && ac.highest().Allows(auth.Viewer) {
 		return true
 	}
-	return ac.in(g).Allows(auth.Viewer)
+	if ac.in(m.Group).Allows(auth.Viewer) {
+		return true
+	}
+	return slices.ContainsFunc(m.SharedWith, func(g string) bool { return ac.in(g).Allows(auth.Viewer) })
 }
 
 // requireIn fails unless the principal has min on resources of group.
@@ -119,6 +122,11 @@ func (ac *access) checkResource(r model.Resource) error {
 	}
 	if ac.groups[g] == nil {
 		return model.FieldErrors{{Path: "group", Message: "no such group"}}
+	}
+	for i, sg := range r.Common().SharedWith {
+		if ac.groups[sg] == nil {
+			return model.FieldErrors{{Path: "sharedWith[" + itoa(i) + "]", Message: "no such group"}}
+		}
 	}
 	site, ok := r.(*model.Site)
 	ds := ac.domains(g)

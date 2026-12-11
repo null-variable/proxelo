@@ -168,15 +168,25 @@ editor, operator or admin) that also applies in every subgroup. On a grouped
 resource a principal acts with the higher of its instance role and its group
 role; API tokens cap both. A group can list domains (`shop.example` covers
 the name and everything under it): its sites may only serve hostnames inside
-them, and a subgroup's domains stay inside its parent's. Members read the
-ungrouped listeners and certificates their sites attach to, cannot reference
-anything else outside their groups, apply only change sets whose resources
+them, and a subgroup's domains stay inside its parent's. Members read every
+ungrouped listener and certificate (never a private key), which their sites
+attach to; a resource's `sharedWith` lists further groups whose members read
+it and reference it from their own, while only its owning `group` edits it.
+They cannot reference anything else outside their groups, apply only change sets whose resources
 are all in groups where they are operators, and confirm only the revisions
 they applied. Each revision records the groups whose resources it changed:
 members list only those revisions, and change sets they opened or whose
 resources they can all read. Instance-wide views (nodes, fleet traffic) need
 an instance role. Group admins manage members up to their own role and create
 subgroups; a group's domains are changed from its parent.
+
+`POST /api/v1/groups/{id}/adopt?changeset=` moves resources into a group in
+a change set, to review and apply as usual: the listed sites, or with
+`byDomain` every site whose hostnames lie inside the group's domains, along
+with the routes, upstreams, policies and lookups they use. Anything another
+resource outside the move also uses stays where it is and is reported as
+shared, so one team's move never takes another's upstream; share it with
+`sharedWith` instead. Listeners and certificates never move.
 
 Single sign-on with an OpenID Connect provider (Google Workspace, Keycloak,
 Entra ID or any with discovery) is set by an owner in Settings or with
@@ -262,6 +272,7 @@ without a successor. Under systemd, use `Type=notify`, `NotifyAccess=all` and
 | `GET /api/v1/tap?site=&route=&cidr=&sample=&header=` | Live Tap: matching requests as server-sent events |
 | `/api/v1/users`, `GET /api/v1/audit[/verify]` | Account management and audit log (admin) |
 | `GET/POST /api/v1/groups`, `PATCH/DELETE /groups/{id}`, `PUT /groups/{id}/members`, `DELETE /groups/{id}/members/{user}` | Groups, their domains and member roles; the list returns the caller's effective role per group |
+| `POST /api/v1/groups/{id}/adopt?changeset=` | Move sites (or every site inside the group's domains) into the group with what only they use; returns what moved and what stayed shared |
 | `GET /api/v1/topology[?changeset=][&format=json\|mermaid\|dot][&traffic=5m]` | Request-flow graph (listener → site → route → upstream → target) of the resources the caller can read, as JSON or a Mermaid or Graphviz diagram; `traffic` (up to 15m) adds request and 5xx counts per node and edge |
 
 Validation errors return `422` with field paths such as

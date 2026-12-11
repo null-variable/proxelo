@@ -97,6 +97,7 @@ func Handler(st *store.Store, d Distributor, dep *deploy.Manager, sim Simulator,
 	mux.HandleFunc("DELETE /api/v1/groups/{id}", a.requireAny(adm, a.deleteGroup))
 	mux.HandleFunc("PUT /api/v1/groups/{id}/members", a.requireAny(adm, a.setMember))
 	mux.HandleFunc("DELETE /api/v1/groups/{id}/members/{user}", a.requireAny(g, a.removeMember))
+	mux.HandleFunc("POST /api/v1/groups/{id}/adopt", a.requireAny(ed, a.adopt))
 	mux.HandleFunc("GET /api/v1/directory", a.requireAny(adm, a.directory))
 	mux.HandleFunc("GET /api/v1/topology", a.requireAny(v, a.topology))
 

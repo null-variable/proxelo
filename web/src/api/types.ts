@@ -47,6 +47,13 @@ export interface Member {
   role: Role;
 }
 
+// What POST /groups/{id}/adopt moved, and what stayed because something
+// outside the move uses it.
+export interface AdoptPlan {
+  moved: { kind: Kind; id: string; name: string }[];
+  shared: { kind: Kind; id: string; name: string; usedBy?: string[] }[];
+}
+
 export interface Group {
   id: string;
   name: string;
@@ -112,6 +119,8 @@ export interface Resource {
   description?: string;
   labels?: Record<string, string>;
   group?: string;
+  // Groups that read the resource and reference it; only group edits it.
+  sharedWith?: string[];
   enabled?: boolean;
   resourceVersion: number;
   createdAt: string;

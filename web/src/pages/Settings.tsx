@@ -3,7 +3,8 @@
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
-import { GROUP_ROLES, ROLE_RANK, ROLES, type AuditEntry, type Group, type Items, type OIDCSettings, type Role, type Token, type User } from "../api/types";
+import { Link } from "@tanstack/react-router";
+import { GROUP_ROLES, KINDS, ROLE_RANK, ROLES, type AdoptPlan, type AuditEntry, type Group, type Items, type Kind, type OIDCSettings, type Resource, type Role, type Token, type User } from "../api/types";
 import { useApp } from "../app/context";
 import { Card, Dialog, Empty, ErrorBanner, Field, Loading, PageHeader, SettingRow, Status, fmtTime, timeAgo, toast, toastError } from "../components/ui";
 
@@ -510,7 +511,7 @@ function Groups() {
   return (
     <Card title="Groups" flush actions={app.can("admin") && <button className="btn btn--sm" onClick={() => setForm({ name: "", parent: "", description: "", domains: "" })}>Add group</button>}>
       <div className="card__body muted small">
-        Group members get their role (viewer, editor, operator, admin) on the group's resources and those of every subgroup. Sites of a group with domains may only serve hostnames inside them.
+        Everything about a group is here: its domains, its members and their roles (viewer, editor, operator, admin, which also apply in every subgroup), and the resources it owns. Move sites in below; their routes and upstreams follow. Users with the guest role see only their groups' resources.
       </div>
       {list.error && <div className="card__body"><ErrorBanner error={list.error} /></div>}
       {list.isPending ? <div className="card__body"><Loading /></div> : ordered.length === 0 ? <div className="card__body"><Empty title="No groups" text="Groups scope resources to teams or domains." /></div> : (
@@ -557,6 +558,7 @@ function Groups() {
                     {g.members.length === 0 && <tr><td className="muted" colSpan={3}>No direct members{g.parent ? "; members of parent groups apply" : ""}.</td></tr>}
                   </tbody>
                 </table>
+                <GroupResources group={g} />
                 {isAdmin(g.id) && (
                   <form className="row mt member-form" onSubmit={(e) => { e.preventDefault(); void act(() => api.put(`/groups/${g.id}/members`, m), `${m.user} added to ${g.name}`).then(() => setMember({ ...member, [g.id]: { user: "", role: "viewer" } })); }}>
                     <select className="input input--sm grow" aria-label={`Add member to ${g.name}`} value={m.user} onChange={(e) => setMember({ ...member, [g.id]: { ...m, user: e.target.value } })} required>
@@ -601,5 +603,97 @@ function Groups() {
           </>} />
       )}
     </Card>
+  );
+}
+
+// GroupResources lists what a group owns and what is shared with it, and
+// moves sites into it: the server takes along the routes, upstreams,
+// policies and lookups only those sites use and reports what stays shared.
+// The move goes into the active change set, to review and apply as usual.
+function GroupResources({ group }: { group: Group }) {
+  const app = useApp();
+  const kinds: Kind[] = ["sites", "routes", "upstreams", "policies", "lookups"];
+  const lists = useQuery({
+    queryKey: ["group-resources", group.id, app.changeset],
+    queryFn: async () => {
+      const q = app.changeset ? `?changeset=${app.changeset}` : "";
+      const all = await Promise.all(kinds.map((k) => api.get<Items<Resource>>(`/${k}${q}`).then((r) => r.items.map((it) => ({ kind: k, it })))));
+      return all.flat();
+    },
+  });
+  const [picking, setPicking] = useState(false);
+  const [picked, setPicked] = useState<string[]>([]);
+  const [plan, setPlan] = useState<AdoptPlan | null>(null);
+  const { busy, run } = useAction();
+  const items = lists.data ?? [];
+  const owned = items.filter(({ it }) => it.group === group.id);
+  const shared = items.filter(({ it }) => it.group !== group.id && it.sharedWith?.includes(group.id));
+  const movable = items.filter(({ kind, it }) => kind === "sites" && it.group !== group.id);
+  const editor = app.can("editor", group.id);
+
+  const adopt = (body: { resources?: string[]; byDomain?: boolean }) =>
+    app.withChangeSet((cs) =>
+      run(async () => {
+        const p = await api.post<AdoptPlan>(`/groups/${group.id}/adopt?changeset=${cs}`, body);
+        setPlan(p);
+        setPicking(false);
+        setPicked([]);
+        toast(`${p.moved.length} moved into ${group.name}; review and apply the change set`);
+        app.refresh();
+      }),
+    );
+
+  return (
+    <div className="mt">
+      <div className="row row--between">
+        <b className="small">Resources</b>
+        {editor && (
+          <div className="row">
+            {group.domains.length > 0 && <button className="btn btn--sm" disabled={busy} onClick={() => adopt({ byDomain: true })}>Move sites in {group.domains.join(", ")}</button>}
+            <button className="btn btn--sm" disabled={busy} onClick={() => setPicking(!picking)}>Move sites…</button>
+          </div>
+        )}
+      </div>
+      {lists.error && <ErrorBanner error={lists.error} />}
+      {picking && (
+        <form className="stack mt" onSubmit={(e) => { e.preventDefault(); adopt({ resources: picked }); }}>
+          <div className="muted small">Their routes, upstreams, policies and lookups come along unless another site uses them.</div>
+          <div className="row">
+            {movable.length === 0 ? <span className="muted small">No other sites.</span> : movable.map(({ it }) => (
+              <label key={it.id} className="row small">
+                <input type="checkbox" checked={picked.includes(it.id)} onChange={(e) => setPicked(e.target.checked ? [...picked, it.id] : picked.filter((x) => x !== it.id))} /> {it.name}
+              </label>
+            ))}
+          </div>
+          <div className="row"><button className="btn btn--sm btn--primary" disabled={busy || picked.length === 0}>Move {picked.length || ""}</button></div>
+        </form>
+      )}
+      {plan && plan.shared.length > 0 && (
+        <div className="banner banner--warning mt" role="status">
+          Left where they are, because other resources use them: {plan.shared.map((r) => `${r.name} (used by ${r.usedBy?.join(", ")})`).join("; ")}. Share them with this group from their editor instead.
+        </div>
+      )}
+      <table className="data-table mt">
+        <tbody>
+          {owned.map(({ kind, it }) => (
+            <tr key={it.id}>
+              <td><Link to="/$kind/$id" params={{ kind, id: it.id }}>{it.name}</Link></td>
+              <td className="muted">{KINDS[kind].one}</td>
+              <td />
+            </tr>
+          ))}
+          {shared.map(({ kind, it }) => (
+            <tr key={it.id}>
+              <td><Link to="/$kind/$id" params={{ kind, id: it.id }}>{it.name}</Link></td>
+              <td className="muted">{KINDS[kind].one}</td>
+              <td><span className="badge badge--outline">shared, read-only</span></td>
+            </tr>
+          ))}
+          {!lists.isPending && owned.length + shared.length === 0 && (
+            <tr><td className="muted" colSpan={3}>No resources yet. Members see nothing until sites are moved in.</td></tr>
+          )}
+        </tbody>
+      </table>
+    </div>
   );
 }

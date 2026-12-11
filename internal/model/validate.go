@@ -80,6 +80,19 @@ func Validate(r Resource) FieldErrors {
 	if m.Group != "" && !strings.HasPrefix(m.Group, "grp_") {
 		es.add("group", "must be a group ID")
 	}
+	for i, g := range m.SharedWith {
+		switch {
+		case !strings.HasPrefix(g, "grp_"):
+			es.add(fmt.Sprintf("sharedWith[%d]", i), "must be a group ID")
+		case g == m.Group:
+			es.add(fmt.Sprintf("sharedWith[%d]", i), "is the owning group")
+		case slices.Contains(m.SharedWith[:i], g):
+			es.add(fmt.Sprintf("sharedWith[%d]", i), "is listed twice")
+		}
+	}
+	if len(m.SharedWith) > 0 && m.Group == "" {
+		es.add("sharedWith", "needs an owning group")
+	}
 	switch r := r.(type) {
 	case *Listener:
 		r.Spec.validate(&es)

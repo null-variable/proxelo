@@ -196,7 +196,8 @@ flowchart TD
   API tokens are hashed and can be limited to networks.
 - Roles are per instance and per group. A grouped resource answers to the
   higher of the two; groups nest and members inherit downward. Group members
-  see only their groups' resources (plus shared listeners and certificates),
+  see only their groups' resources, those shared with their groups, and
+  ungrouped listeners and certificates,
   cannot reference resources outside them, and their sites stay inside the
   group's domains. Applying needs operator on every group a change set
   touches.

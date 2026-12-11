@@ -411,7 +411,8 @@ func scanRevision(row interface{ Scan(...any) error }, extra ...any) (*Revision,
 }
 
 // touchedGroups lists, sorted, the groups of resources that differ between
-// prev and next, with both the old and the new group of a moved resource.
+// prev and next, owning and shared, with both the old and the new groups of
+// a moved resource.
 func touchedGroups(prev, next model.Config) []string {
 	body := func(r model.Resource) string {
 		b, _ := json.Marshal(r)
@@ -424,8 +425,13 @@ func touchedGroups(prev, next model.Config) []string {
 		}
 	}
 	set := map[string]bool{}
+	// Readers through sharedWith see the revisions that change what they
+	// read.
 	mark := func(r model.Resource) {
 		if g := r.Common().Group; g != "" {
+			set[g] = true
+		}
+		for _, g := range r.Common().SharedWith {
 			set[g] = true
 		}
 	}

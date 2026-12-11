@@ -3,6 +3,7 @@ package api
 import (
 	"net/http"
 	"net/http/cookiejar"
+	"slices"
 	"strings"
 	"testing"
 
@@ -143,4 +144,114 @@ func TestGroups(t *testing.T) {
 	if ct := resp.Header.Get("Content-Type"); !strings.HasPrefix(ct, "text/vnd.mermaid") {
 		t.Fatalf("content type %q", ct)
 	}
+}
+
+// Moving a site into a group takes its routes and upstreams along unless
+// another site uses them; byDomain finds the sites inside the group's
+// domains. Listeners never move.
+func TestGroupAdopt(t *testing.T) {
+	c := newClient(t)
+	var cth store.Group
+	wantStatus(t, c.do("POST", "/api/v1/groups", map[string]any{"name": "cth", "domains": []string{"cth.kr"}}, nil, &cth), http.StatusCreated)
+
+	c.begin("sites")
+	lst := c.create("listeners", map[string]any{"name": "https", "spec": map[string]any{"address": "0.0.0.0:8443"}})
+	upstream := func(name string) string {
+		return c.create("upstreams", map[string]any{"name": name, "spec": map[string]any{"targets": []any{map[string]any{"address": "127.0.0.1:9000"}}}})
+	}
+	route := func(name, up string) string {
+		return c.create("routes", map[string]any{"name": name, "spec": map[string]any{
+			"match":  map[string]any{"path": map[string]any{"type": "prefix", "value": "/"}},
+			"action": map[string]any{"type": "proxy", "proxy": map[string]any{"upstream": up}},
+		}})
+	}
+	site := func(name, host string, routes ...string) string {
+		return c.create("sites", map[string]any{"name": name, "spec": map[string]any{
+			"listeners": []string{lst}, "routes": routes,
+			"hostnames": []any{map[string]any{"type": "exact", "value": host}},
+		}})
+	}
+	gitlabUp, sharedUp := upstream("gitlab"), upstream("shared")
+	gitlabRt, bibleRt, shopRt := route("gitlab", gitlabUp), route("bible", sharedUp), route("shop", sharedUp)
+	gitlab := site("gitlab", "gitlab.cth.kr", gitlabRt)
+	bible := site("bible", "bible.cth.kr", bibleRt)
+	shop := site("shop", "shop.example", shopRt)
+	c.apply("direct")
+
+	c.begin("adopt")
+	var plan adoptPlan
+	wantStatus(t, c.do("POST", "/api/v1/groups/"+cth.ID+"/adopt"+c.q(), map[string]any{"byDomain": true}, nil, &plan), http.StatusOK)
+	ids := func(rs []adoptRef) []string {
+		var out []string
+		for _, r := range rs {
+			out = append(out, r.ID)
+		}
+		slices.Sort(out)
+		return out
+	}
+	want := []string{gitlab, bible, gitlabRt, bibleRt, gitlabUp}
+	slices.Sort(want)
+	if got := ids(plan.Moved); !slices.Equal(got, want) {
+		t.Fatalf("moved = %v, want %v", plan.Moved, want)
+	}
+	if len(plan.Shared) != 1 || plan.Shared[0].ID != sharedUp || !slices.Equal(plan.Shared[0].UsedBy, []string{"shop"}) {
+		t.Fatalf("shared = %+v", plan.Shared)
+	}
+	group := func(kind, id string) string {
+		var r struct {
+			Group string `json:"group"`
+		}
+		wantStatus(t, c.do("GET", "/api/v1/"+kind+"/"+id+c.q(), nil, nil, &r), http.StatusOK)
+		return r.Group
+	}
+	for kind, id := range map[string]string{"sites": gitlab, "routes": bibleRt, "upstreams": gitlabUp} {
+		if g := group(kind, id); g != cth.ID {
+			t.Fatalf("%s %s group = %q", kind, id, g)
+		}
+	}
+	for kind, id := range map[string]string{"sites": shop, "upstreams": sharedUp, "listeners": lst} {
+		if g := group(kind, id); g != "" {
+			t.Fatalf("%s %s group = %q", kind, id, g)
+		}
+	}
+	c.apply("direct")
+
+	// Nothing left inside the domains.
+	c.begin("again")
+	wantStatus(t, c.do("POST", "/api/v1/groups/"+cth.ID+"/adopt"+c.q(), map[string]any{"byDomain": true}, nil, nil), http.StatusUnprocessableEntity)
+}
+
+// sharedWith lets another group's members read a resource and use it from
+// their own, while only the owning group edits it.
+func TestSharedWith(t *testing.T) {
+	c := newClient(t)
+	var core, team store.Group
+	wantStatus(t, c.do("POST", "/api/v1/groups", map[string]any{"name": "core"}, nil, &core), http.StatusCreated)
+	wantStatus(t, c.do("POST", "/api/v1/groups", map[string]any{"name": "team"}, nil, &team), http.StatusCreated)
+	bob := c.login("bob", "guest")
+	wantStatus(t, c.do("PUT", "/api/v1/groups/"+team.ID+"/members", map[string]any{"user": "bob", "role": "editor"}, nil, nil), http.StatusOK)
+
+	c.begin("shared upstream")
+	wantStatus(t, c.do("POST", "/api/v1/upstreams"+c.q(), map[string]any{"name": "bad", "sharedWith": []string{team.ID}, "spec": map[string]any{"targets": []any{map[string]any{"address": "127.0.0.1:9000"}}}}, nil, nil), http.StatusUnprocessableEntity)
+	up := c.create("upstreams", map[string]any{"name": "auth", "group": core.ID, "sharedWith": []string{team.ID}, "spec": map[string]any{"targets": []any{map[string]any{"address": "127.0.0.1:9000"}}}})
+	private := c.create("upstreams", map[string]any{"name": "db", "group": core.ID, "spec": map[string]any{"targets": []any{map[string]any{"address": "127.0.0.1:9001"}}}})
+	c.apply("direct")
+
+	wantStatus(t, bob.do("GET", "/api/v1/upstreams/"+up, nil, nil, nil), http.StatusOK)
+	wantStatus(t, bob.do("GET", "/api/v1/upstreams/"+private, nil, nil, nil), http.StatusNotFound)
+
+	bob.begin("team route")
+	// Reading is not editing.
+	wantStatus(t, bob.do("PATCH", "/api/v1/upstreams/"+up+bob.q(), map[string]any{"description": "mine"}, nil, nil), http.StatusForbidden)
+	route := func(upstream string) map[string]any {
+		return map[string]any{"name": "login", "group": team.ID, "spec": map[string]any{
+			"match":  map[string]any{"path": map[string]any{"type": "prefix", "value": "/"}},
+			"action": map[string]any{"type": "proxy", "proxy": map[string]any{"upstream": upstream}},
+		}}
+	}
+	wantStatus(t, bob.do("POST", "/api/v1/routes"+bob.q(), route(private), nil, nil), http.StatusUnprocessableEntity)
+	wantStatus(t, bob.do("POST", "/api/v1/routes"+bob.q(), route(up), nil, nil), http.StatusCreated)
+
+	// A group something is shared with cannot be deleted.
+	wantStatus(t, c.do("DELETE", "/api/v1/groups/"+team.ID, nil, nil, nil), http.StatusConflict)
 }

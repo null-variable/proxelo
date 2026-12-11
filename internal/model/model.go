@@ -21,8 +21,11 @@ type Meta struct {
 	Labels map[string]string `json:"labels,omitempty"`
 	// Group ID; members of the group and its ancestors get their group
 	// role on the resource. Empty: only instance roles apply.
-	Group       string `json:"group,omitempty"`
-	Description string `json:"description,omitempty"`
+	Group string `json:"group,omitempty"`
+	// Groups whose members may read the resource and reference it from their
+	// own, for example a shared upstream; only the owning group edits it.
+	SharedWith  []string `json:"sharedWith,omitempty"`
+	Description string   `json:"description,omitempty"`
 	// Enabled false keeps the resource stored but leaves it out of snapshots.
 	// Nil means enabled.
 	Enabled         *bool     `json:"enabled,omitempty"`
