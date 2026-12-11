@@ -54,13 +54,12 @@ picks it up without a reload.
 
 ## Quick start
 
-You need Docker. Compose builds both processes from checkouts side by side:
+You need Docker. The images for linux/amd64 and linux/arm64 are on GitHub's
+container registry:
 
 ```sh
-git clone https://github.com/null-variable/proxelo
-git clone https://github.com/null-variable/proxelo-proxy
-cd proxelo
-docker compose up -d --build
+curl -fsSLO https://raw.githubusercontent.com/null-variable/proxelo/main/compose.yaml
+docker compose up -d
 docker compose logs control        # prints the one-time setup token
 ```
 
@@ -234,7 +233,8 @@ S3; `test/bench/charts` holds the raw results and redraws these charts.
 
 ### Docker Compose
 
-`compose.yaml` runs the control plane and one proxy as two containers that
+`compose.yaml` runs the control plane (`ghcr.io/null-variable/proxelo`) and
+one proxy (`ghcr.io/null-variable/proxelo-proxy`) as two containers that
 share only the control socket, as the two systemd units do in production.
 Listeners you configure on ports 80 and 443 (TCP and UDP for HTTP/3) are
 published on the host; the admin API and the proxy's metrics
@@ -242,15 +242,13 @@ published on the host; the admin API and the proxy's metrics
 
 | Variable | Default | Effect |
 |---|---|---|
-| `PROXELO_PROXY_SRC` | `../proxelo-proxy` | proxelo-proxy checkout to build |
+| `PROXELO_VERSION` | `edge` | Image tag: `edge` follows main, `X.Y.Z` or `X.Y` a release |
 | `PROXELO_ADMIN_PORT` | `9443` | Host port of the admin API and console (loopback) |
 | `PROXELO_HTTP_PORT`, `PROXELO_HTTPS_PORT` | `80`, `443` | Host ports for the proxy's listeners on 80 and 443 |
 | `PROXELO_METRICS_PORT` | `9145` | Host port of the proxy's metrics (loopback) |
 | `PROXELO_ADMIN_ALLOW` | private ranges | Networks the admin API accepts besides loopback |
 | `PROXELO_ACME_EMAIL` | empty | ACME account contact |
 | `PROXELO_SECURE_COOKIES` | empty | `1` marks session cookies Secure behind a TLS front |
-| `PROXELO_FEATURES` | empty | Proxy allocator: `jemalloc` or `mimalloc` |
-| `PROXELO_VERSION` | `dev` | Version `proxelo version` prints |
 
 State lives in the volumes `control-data` (database, ACME account,
 break-glass socket) and `proxy-data` (the proxy's last-known-good snapshot
@@ -263,9 +261,20 @@ docker compose exec control proxelo admin reset-password --user owner
 docker compose down        # stop; add -v to delete the volumes
 ```
 
-The `proxelo` image alone (`docker build --build-context
-proxy=../proxelo-proxy -t proxelo .`) runs `proxelo control` and carries
+The `proxelo` image alone runs `proxelo control` and carries
 `proxelo-proxy` for dry-loads and the request simulator.
+
+To build both images from source instead, check out
+[proxelo-proxy](https://github.com/null-variable/proxelo-proxy) next to
+this repository and add `compose.build.yaml`:
+
+```sh
+docker compose -f compose.yaml -f compose.build.yaml up -d --build
+```
+
+There `PROXELO_PROXY_SRC` points at another proxelo-proxy checkout,
+`PROXELO_FEATURES` picks the proxy's allocator (`jemalloc` or `mimalloc`)
+and `PROXELO_VERSION` sets the version `proxelo version` prints.
 
 ### From source
 
@@ -351,7 +360,7 @@ development server: `PROXELO_API=127.0.0.1:9443 bun run dev`.
 | `examples` | Sample resource files |
 | `test/bench` | Benchmark harness and the charts above, see its README |
 | `test/conformance` | Differential test against nginx and the nginx directive coverage list, see its README |
-| `Dockerfile`, `compose.yaml` | Control plane image and the two-container setup |
+| `Dockerfile`, `compose.yaml`, `compose.build.yaml` | Control plane image, the two-container setup, and its build from source |
 
 ## License
 

@@ -3,7 +3,8 @@
 # proxelo-proxy next to it for dry-loads and the request simulator. The proxy
 # source comes from the build context named "proxy":
 #   docker build --build-context proxy=../proxelo-proxy -t proxelo .
-# compose.yaml passes it the same way.
+# compose.build.yaml passes it the same way; .github/workflows/image.yml
+# publishes the image to ghcr.io.
 
 FROM oven/bun:1.4 AS web
 WORKDIR /src/web

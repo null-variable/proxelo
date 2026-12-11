@@ -1,19 +1,14 @@
 # Control plane and one proxy, talking over the control socket in a shared
-# volume, as the two systemd units do in production. Expects proxelo-proxy
-# checked out next to this repository (PROXELO_PROXY_SRC to change that):
-#   docker compose up --build
+# volume, as the two systemd units do in production. Pulls the published
+# images (PROXELO_VERSION picks the tag):
+#   docker compose up -d
 #   docker compose logs control     # the one-time setup token
+# compose.build.yaml builds them from source instead.
 name: proxelo
 
 services:
   control:
-    build:
-      context: .
-      additional_contexts:
-        proxy: ${PROXELO_PROXY_SRC:-../proxelo-proxy}
-      args:
-        VERSION: ${PROXELO_VERSION:-dev}
-    image: proxelo:local
+    image: ghcr.io/null-variable/proxelo:${PROXELO_VERSION:-edge}
     environment:
       # Published on the host's loopback only (ports below); inside the
       # container the admin API listens on every address and accepts the
@@ -29,11 +24,7 @@ services:
     restart: unless-stopped
 
   proxy:
-    build:
-      context: ${PROXELO_PROXY_SRC:-../proxelo-proxy}
-      args:
-        FEATURES: ${PROXELO_FEATURES:-}
-    image: proxelo-proxy:local
+    image: ghcr.io/null-variable/proxelo-proxy:${PROXELO_VERSION:-edge}
     hostname: proxy-1
     command:
       - run

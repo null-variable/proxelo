@@ -1,0 +1,20 @@
+# Builds both images from source instead of pulling them. Expects
+# proxelo-proxy checked out next to this repository (PROXELO_PROXY_SRC to
+# change that):
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --build
+services:
+  control:
+    build:
+      context: .
+      additional_contexts:
+        proxy: ${PROXELO_PROXY_SRC:-../proxelo-proxy}
+      args:
+        VERSION: ${PROXELO_VERSION:-dev}
+    image: proxelo:local
+
+  proxy:
+    build:
+      context: ${PROXELO_PROXY_SRC:-../proxelo-proxy}
+      args:
+        FEATURES: ${PROXELO_FEATURES:-}
+    image: proxelo-proxy:local
