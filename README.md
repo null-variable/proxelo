@@ -59,7 +59,7 @@ You need Docker. The images for linux/amd64 and linux/arm64 are on GitHub's
 container registry:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/null-variable/proxelo/release/v0.1.0/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/null-variable/proxelo/release/v0.1.1/compose.yaml
 docker compose up -d
 docker compose logs control        # prints the one-time setup token
 ```
@@ -243,7 +243,7 @@ published on the host; the admin API and the proxy's metrics
 
 | Variable | Default | Effect |
 |---|---|---|
-| `PROXELO_VERSION` | `0.1` | Image tag: `X.Y.Z` pins a release, `X.Y` takes its patch releases, `latest` the newest release, `edge` follows main |
+| `PROXELO_VERSION` | `0.1.1` | Image tag: `X.Y.Z` pins a release, `X.Y` takes its patch releases, `latest` the newest release, `edge` follows main |
 | `PROXELO_ADMIN_PORT` | `9443` | Host port of the admin API and console (loopback) |
 | `PROXELO_HTTP_PORT`, `PROXELO_HTTPS_PORT` | `80`, `443` | Host ports for the proxy's listeners on 80 and 443 |
 | `PROXELO_METRICS_PORT` | `9145` | Host port of the proxy's metrics (loopback) |
