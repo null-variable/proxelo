@@ -58,7 +58,7 @@ You need Docker. The images for linux/amd64 and linux/arm64 are on GitHub's
 container registry:
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/null-variable/proxelo/main/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/null-variable/proxelo/release/v0.1.0/compose.yaml
 docker compose up -d
 docker compose logs control        # prints the one-time setup token
 ```
