@@ -30,7 +30,10 @@ address, advertised with Alt-Svc); sites pick certificates by SNI
 and can redirect plain requests to https. Certificates are uploaded as PEM
 (the key is never returned by the API) or issued and renewed by the control
 plane over ACME (HTTP-01 and TLS-ALPN-01, Let's Encrypt by default, 30 days
-before expiry); an issued certificate goes out as the next revision on its own,
+before expiry). With `dns` set (`provider: cloudflare` and an API token with
+Zone.DNS edit on the zone, never returned by the API) the certificate is
+proven with DNS-01 TXT records instead, which wildcards such as `*.example.com`
+need and which works for names no proxy serves; an issued certificate goes out as the next revision on its own,
 leaving open change sets unapplied. Upstreams balance by round robin,
 least_conn, ip_hash, hash or hash_consistent (picking the same targets as
 nginx), random or random_two. Targets can be backups, marked down, limited

@@ -1,6 +1,7 @@
 // Package acme issues and renews certificates of source "acme". The control
 // plane runs the ACME client; proxies only answer the HTTP-01 and
-// TLS-ALPN-01 challenges it hands them.
+// TLS-ALPN-01 challenges it hands them, and DNS-01 goes through a DNS
+// provider's API.
 package acme
 
 import (
@@ -16,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -48,6 +50,11 @@ type Config struct {
 	Email string
 	// Interval between renewal checks.
 	Interval time.Duration
+	// HTTPClient talks to the ACME directory; nil uses the default.
+	HTTPClient *http.Client
+	// DNS returns the DNS-01 solver for a certificate's dns settings; nil
+	// uses the provider's API.
+	DNS func(*model.ACMEDNS) acmez.Solver
 	// Applied after a certificate is issued, so proxies get it. Returns an
 	// error when the new revision cannot be made.
 	Apply func(ctx context.Context, cert *model.Certificate) error
@@ -88,6 +95,14 @@ func New(cfg Config, st *store.Store, ch Challenges, log *slog.Logger) *Manager 
 		backoff: map[string]backoff{},
 		wake:    make(chan struct{}, 1),
 	}
+}
+
+// dnsSolver is the DNS-01 solver for d; Config.DNS replaces it in tests.
+func (m *Manager) dnsSolver(d *model.ACMEDNS) acmez.Solver {
+	if m.cfg.DNS != nil {
+		return m.cfg.DNS(d)
+	}
+	return newCloudflare(d.APIToken)
 }
 
 // Kick runs a check soon, for example after a certificate was created.
@@ -221,12 +236,18 @@ func (m *Manager) account(ctx context.Context, client *acmez.Client) (acme.Accou
 func (m *Manager) issue(ctx context.Context, c *model.Certificate) error {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
 	defer cancel()
+	solvers := map[string]acmez.Solver{
+		acme.ChallengeTypeHTTP01:    httpSolver{m},
+		acme.ChallengeTypeTLSALPN01: alpnSolver{m},
+	}
+	if d := c.Spec.DNS; d != nil {
+		// DNS-01 only: the names may not reach a proxy at all, and a
+		// wildcard has no other challenge.
+		solvers = map[string]acmez.Solver{acme.ChallengeTypeDNS01: m.dnsSolver(d)}
+	}
 	client := &acmez.Client{
-		Client: &acme.Client{Directory: m.cfg.Directory, Logger: m.log},
-		ChallengeSolvers: map[string]acmez.Solver{
-			acme.ChallengeTypeHTTP01:    httpSolver{m},
-			acme.ChallengeTypeTLSALPN01: alpnSolver{m},
-		},
+		Client:           &acme.Client{Directory: m.cfg.Directory, HTTPClient: m.cfg.HTTPClient, Logger: m.log},
+		ChallengeSolvers: solvers,
 	}
 	acct, err := m.account(ctx, client)
 	if err != nil {

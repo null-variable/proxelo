@@ -683,3 +683,38 @@ func TestMergePatch(t *testing.T) {
 		t.Fatalf("got %s, want %s", got, want)
 	}
 }
+
+// A DNS-01 certificate's API token is never returned, survives an edit
+// that leaves it out, and is redacted in the diff of its creation.
+func TestACMEDNSTokenStaysSecret(t *testing.T) {
+	c := newClient(t)
+	c.begin("wildcard")
+	wantStatus(t, c.do("POST", "/api/v1/certificates"+c.q(), map[string]any{"name": "bad", "spec": map[string]any{"source": "acme", "domains": []string{"*.cth.kr"}}}, nil, nil), http.StatusUnprocessableEntity)
+	id := c.create("certificates", map[string]any{"name": "wild", "spec": map[string]any{
+		"source": "acme", "domains": []string{"*.cth.kr", "cth.kr"},
+		"dns": map[string]any{"provider": "cloudflare", "apiToken": "cf-secret-token"},
+	}})
+	var body map[string]any
+	resp := c.do("GET", "/api/v1/certificates/"+id+c.q(), nil, nil, &body)
+	wantStatus(t, resp, http.StatusOK)
+	raw, _ := json.Marshal(body)
+	if strings.Contains(string(raw), "cf-secret-token") || !strings.Contains(string(raw), `"provider":"cloudflare"`) {
+		t.Fatalf("read = %s", raw)
+	}
+	var diffOut map[string]any
+	wantStatus(t, c.do("GET", "/api/v1/changesets/"+c.cs+"/diff", nil, nil, &diffOut), http.StatusOK)
+	if raw, _ := json.Marshal(diffOut); strings.Contains(string(raw), "cf-secret-token") {
+		t.Fatalf("diff = %s", raw)
+	}
+	// PUT what was read back: the token stays.
+	spec := body["spec"].(map[string]any)
+	spec["domains"] = []string{"*.cth.kr"}
+	wantStatus(t, c.do("PUT", "/api/v1/certificates/"+id+c.q(), map[string]any{"name": "wild", "spec": spec}, nil, nil), http.StatusOK)
+	got, err := c.st.Get(context.Background(), c.cs, model.CertificateKind, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := got.(*model.Certificate).Spec.DNS; d == nil || d.APIToken != "cf-secret-token" {
+		t.Fatalf("stored dns = %+v", d)
+	}
+}

@@ -43,3 +43,23 @@ func TestMerge3(t *testing.T) {
 		t.Fatalf("conflicts %v", conflicts)
 	}
 }
+
+// A created or removed resource is one change holding the whole object;
+// its secrets are redacted inside it.
+func TestRedactNested(t *testing.T) {
+	cs := Redact([]Change{
+		{Path: "spec.keyPem", Old: "a", New: "b"},
+		{Path: "", New: map[string]any{"name": "c", "spec": map[string]any{"keyPem": "PRIVATE", "dns": map[string]any{"provider": "cloudflare", "apiToken": "TOKEN"}}}},
+		{Path: "spec.dns", Old: map[string]any{"apiToken": "OLD"}, New: nil},
+	}, "keyPem", "apiToken")
+	if cs[0].Old != "<redacted>" || cs[0].New != "<redacted>" {
+		t.Fatalf("direct = %+v", cs[0])
+	}
+	spec := cs[1].New.(map[string]any)["spec"].(map[string]any)
+	if spec["keyPem"] != "<redacted>" || spec["dns"].(map[string]any)["apiToken"] != "<redacted>" || spec["dns"].(map[string]any)["provider"] != "cloudflare" {
+		t.Fatalf("nested = %+v", cs[1].New)
+	}
+	if cs[2].Old.(map[string]any)["apiToken"] != "<redacted>" || cs[2].New != nil {
+		t.Fatalf("removed = %+v", cs[2])
+	}
+}

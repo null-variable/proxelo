@@ -126,8 +126,9 @@ func merge3(path string, base, ours, theirs any, conflicts *[]string) any {
 	return ours
 }
 
-// Redact replaces the values of changes whose last path element is one of
-// keys, for logs that must not hold secrets.
+// Redact replaces the values of keys in changes, for logs that must not
+// hold secrets: a change at such a key, and such keys inside the objects a
+// change carries, as when a whole resource is created or removed.
 func Redact(cs []Change, keys ...string) []Change {
 	for i, c := range cs {
 		last := c.Path[strings.LastIndex(c.Path, ".")+1:]
@@ -138,7 +139,34 @@ func Redact(cs []Change, keys ...string) []Change {
 			if cs[i].New != nil {
 				cs[i].New = "<redacted>"
 			}
+			continue
 		}
+		cs[i].Old = redactValue(c.Old, keys)
+		cs[i].New = redactValue(c.New, keys)
 	}
 	return cs
+}
+
+// redactValue returns v with the values of keys at any depth replaced,
+// copying what it changes.
+func redactValue(v any, keys []string) any {
+	switch v := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, x := range v {
+			if slices.Contains(keys, k) && x != nil && x != "" {
+				out[k] = "<redacted>"
+			} else {
+				out[k] = redactValue(x, keys)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, len(v))
+		for i, x := range v {
+			out[i] = redactValue(x, keys)
+		}
+		return out
+	}
+	return v
 }

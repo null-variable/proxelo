@@ -46,7 +46,8 @@ picks it up without a reload.
   filter as they finish. The simulator tells you which site, route and
   upstream a request would reach, and why, before you apply. The topology
   view draws listener → site → route → upstream with live traffic on it.
-- **Built for teams.** Roles, groups scoped by domain, API tokens, OpenID
+- **Built for teams.** Roles, groups scoped by domain that own sites and share
+  upstreams read-only with other groups, API tokens, OpenID
   Connect single sign-on, TOTP, and a hash-chained audit log.
 - **Fast.** The data plane is Rust. It matches nginx on keep-alive static
   files and proxying and runs a mixed soak with lower tail latency
@@ -192,7 +193,7 @@ path of an edit to traffic, and the security boundaries.
 | TCP, UDP and mail | nginx `stream` servers and the mail proxy (POP3, IMAP, SMTP with STARTTLS) |
 | Service discovery | Docker labels, Kubernetes EndpointSlices, Consul |
 | Health | passive failure tracking and active HTTP/TCP checks, reported per proxy |
-| TLS | SNI certificates, ACME (HTTP-01, TLS-ALPN-01) with renewal, HTTP/2, HTTP/3 over QUIC, OCSP, client certificates |
+| TLS | SNI certificates, ACME (HTTP-01, TLS-ALPN-01, DNS-01 through Cloudflare for wildcards) with renewal, HTTP/2, HTTP/3 over QUIC, OCSP, client certificates |
 | Access | rate and connection limits, IP rules, basic auth, forward auth, JWT, OpenID Connect sign-in |
 | Security | Coraza WAF with the OWASP Core Rule Set, proxy-wasm plugins |
 | Caching | `proxy_cache` semantics: lock, stale-while-revalidate, background update, purge by key, prefix or `Cache-Tag` |

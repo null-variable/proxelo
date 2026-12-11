@@ -552,6 +552,9 @@ func (s *CertificateSpec) validate(es *FieldErrors) {
 		if len(s.Domains) > 0 {
 			es.add("spec.domains", "only for source %q", CertACME)
 		}
+		if s.DNS != nil {
+			es.add("spec.dns", "only for source %q", CertACME)
+		}
 		if s.ChainPEM != "" && s.KeyPEM != "" {
 			if _, err := ParseCertificate(s.ChainPEM, s.KeyPEM, s.KeyPasswords); err != nil {
 				es.add("spec.chainPem", "%v", err)
@@ -567,8 +570,20 @@ func (s *CertificateSpec) validate(es *FieldErrors) {
 			es.add("spec.domains", "at least one domain is required")
 		}
 		for i, d := range s.Domains {
-			if !IsHostname(d) || strings.HasPrefix(d, ".") {
-				es.add(fmt.Sprintf("spec.domains[%d]", i), "must be a lowercase hostname")
+			name, wild := strings.CutPrefix(d, "*.")
+			switch {
+			case !IsHostname(name) || strings.HasPrefix(name, "."):
+				es.add(fmt.Sprintf("spec.domains[%d]", i), "must be a lowercase hostname or *.hostname")
+			case wild && s.DNS == nil:
+				es.add(fmt.Sprintf("spec.domains[%d]", i), "a wildcard needs dns: only DNS-01 issues wildcards")
+			}
+		}
+		if d := s.DNS; d != nil {
+			if d.Provider != DNSCloudflare {
+				es.add("spec.dns.provider", "must be %q", DNSCloudflare)
+			}
+			if d.APIToken == "" {
+				es.add("spec.dns.apiToken", "is required")
 			}
 		}
 	default:

@@ -1,6 +1,30 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$defs": {
+    "ACMEDNS": {
+      "type": "object",
+      "description": "ACMEDNS is the DNS provider an ACME certificate answers DNS-01 with.",
+      "properties": {
+        "apiToken": {
+          "type": "string",
+          "description": "API token allowed to edit the DNS records of the domains' zones (Cloudflare: Zone.DNS edit). Never returned by the API."
+        },
+        "provider": {
+          "type": "string",
+          "description": "\"cloudflare\".",
+          "enum": [
+            "cloudflare"
+          ]
+        }
+      },
+      "x-order": [
+        "provider",
+        "apiToken"
+      ],
+      "required": [
+        "provider"
+      ]
+    },
     "AccessLogPolicy": {
       "type": "object",
       "description": "AccessLogPolicy is nginx access_log with log_format. One applies: the closest to the route.",
@@ -510,9 +534,14 @@
           "type": "string",
           "description": "PEM, leaf first. For acme, filled in when issued."
         },
+        "dns": {
+          "$ref": "#/$defs/ACMEDNS",
+          "description": "For acme: prove control of the names with DNS-01 TXT records through a DNS provider's API instead of HTTP-01 or TLS-ALPN-01 on a proxy.",
+          "x-nullable": true
+        },
         "domains": {
           "type": "array",
-          "description": "For acme: the names to issue for.",
+          "description": "For acme: the names to issue for. A wildcard such as \"*.example.com\" needs dns.",
           "items": {
             "type": "string"
           }
@@ -552,6 +581,7 @@
         "keyPem",
         "keyPasswords",
         "domains",
+        "dns",
         "ocspResponse",
         "status"
       ]

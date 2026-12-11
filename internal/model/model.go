@@ -1578,14 +1578,31 @@ type CertificateSpec struct {
 	// Passphrases tried in order when keyPem is encrypted (nginx
 	// ssl_password_file). Never returned by the API.
 	KeyPasswords []string `json:"keyPasswords,omitempty"`
-	// For acme: the names to issue for.
+	// For acme: the names to issue for. A wildcard such as "*.example.com"
+	// needs dns.
 	Domains []string `json:"domains,omitempty"`
+	// For acme: prove control of the names with DNS-01 TXT records through
+	// a DNS provider's API instead of HTTP-01 or TLS-ALPN-01 on a proxy.
+	DNS *ACMEDNS `json:"dns,omitempty"`
 	// Base64 DER OCSP response stapled when a client asks for status (nginx
 	// ssl_stapling with ssl_stapling_file). Empty: none.
 	OCSPResponse string `json:"ocspResponse,omitempty"`
 	// Set by the control plane.
 	Status CertStatus `json:"status,omitzero"`
 }
+
+// ACMEDNS is the DNS provider an ACME certificate answers DNS-01 with.
+type ACMEDNS struct {
+	// "cloudflare".
+	Provider DNSProvider `json:"provider"`
+	// API token allowed to edit the DNS records of the domains' zones
+	// (Cloudflare: Zone.DNS edit). Never returned by the API.
+	APIToken string `json:"apiToken,omitempty"`
+}
+
+type DNSProvider string
+
+const DNSCloudflare DNSProvider = "cloudflare"
 
 type CertSource string
 

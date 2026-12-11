@@ -57,16 +57,19 @@ func Prepare(r Resource) {
 }
 
 // SecretFields are the JSON names of fields the API never returns.
-var SecretFields = []string{"keyPem", "keyPasswords", "clientSecret", "sessionTicketKeys", "echKeys"}
+var SecretFields = []string{"keyPem", "keyPasswords", "clientSecret", "sessionTicketKeys", "echKeys", "apiToken"}
 
 // Redacted returns r as the API shows it: private keys and client secrets
 // are never returned.
 func Redacted(r Resource) Resource {
 	switch v := r.(type) {
 	case *Certificate:
-		if v.Spec.KeyPEM != "" || len(v.Spec.KeyPasswords) > 0 {
+		if v.Spec.KeyPEM != "" || len(v.Spec.KeyPasswords) > 0 || (v.Spec.DNS != nil && v.Spec.DNS.APIToken != "") {
 			out := *v
 			out.Spec.KeyPEM, out.Spec.KeyPasswords = "", nil
+			if d := v.Spec.DNS; d != nil {
+				out.Spec.DNS = &ACMEDNS{Provider: d.Provider}
+			}
 			return &out
 		}
 	case *Policy:
@@ -104,11 +107,15 @@ func Redacted(r Resource) Resource {
 func KeepSecrets(r, cur Resource) {
 	switch v := r.(type) {
 	case *Certificate:
-		if c, ok := cur.(*Certificate); ok && v.Spec.KeyPEM == "" {
+		c, ok := cur.(*Certificate)
+		if ok && v.Spec.KeyPEM == "" {
 			v.Spec.KeyPEM = c.Spec.KeyPEM
 			if len(v.Spec.KeyPasswords) == 0 {
 				v.Spec.KeyPasswords = c.Spec.KeyPasswords
 			}
+		}
+		if ok && v.Spec.DNS != nil && v.Spec.DNS.APIToken == "" && c.Spec.DNS != nil && c.Spec.DNS.Provider == v.Spec.DNS.Provider {
+			v.Spec.DNS.APIToken = c.Spec.DNS.APIToken
 		}
 	case *Policy:
 		if c, ok := cur.(*Policy); ok && v.Spec.OIDC != nil && v.Spec.OIDC.ClientSecret == "" && c.Spec.OIDC != nil {
