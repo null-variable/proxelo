@@ -1,6 +1,6 @@
 # Control plane and one proxy, talking over the control socket in a shared
 # volume, as the two systemd units do in production. Pulls the published
-# images (PROXELO_VERSION picks the tag):
+# release images (PROXELO_VERSION picks the tag; edge follows main):
 #   docker compose up -d
 #   docker compose logs control     # the one-time setup token
 # compose.build.yaml builds them from source instead.
@@ -8,7 +8,7 @@ name: proxelo
 
 services:
   control:
-    image: ghcr.io/null-variable/proxelo:${PROXELO_VERSION:-edge}
+    image: ghcr.io/null-variable/proxelo:${PROXELO_VERSION:-0.1}
     environment:
       # Published on the host's loopback only (ports below); inside the
       # container the admin API listens on every address and accepts the
@@ -24,7 +24,7 @@ services:
     restart: unless-stopped
 
   proxy:
-    image: ghcr.io/null-variable/proxelo-proxy:${PROXELO_VERSION:-edge}
+    image: ghcr.io/null-variable/proxelo-proxy:${PROXELO_VERSION:-0.1}
     hostname: proxy-1
     command:
       - run
