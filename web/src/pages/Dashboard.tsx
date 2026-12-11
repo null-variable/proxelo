@@ -92,7 +92,7 @@ export function Dashboard() {
         </Card>
       </div>
       <Card title="Recent changes" flush actions={<Link className="btn btn--ghost btn--sm" to="/changes">Changes</Link>}>
-        {revs.isPending ? <div className="card__body"><Loading /></div> : <RevisionTable items={(revs.data?.items ?? []).slice(0, 5)} actions={false} />}
+        {revs.isPending ? <div className="card__body"><Loading /></div> : <div className="data-table-wrap"><RevisionTable items={(revs.data?.items ?? []).slice(0, 5)} actions={false} /></div>}
       </Card>
     </div>
   );
