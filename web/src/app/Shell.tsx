@@ -4,12 +4,14 @@
 import { useEffect, useState } from "react";
 import { Link, Outlet, useRouterState } from "@tanstack/react-router";
 import { KINDS, type Kind } from "../api/types";
+import { Icon, type IconName } from "../components/icons";
 import { Logo, Toasts, timeAgo } from "../components/ui";
 import { useApp } from "./context";
 
 interface NavItem {
   to: string;
   label: string;
+  icon: IconName;
   badge?: boolean;
   // Instance-wide pages hidden from group-only accounts.
   instance?: boolean;
@@ -18,10 +20,10 @@ interface NavItem {
 const RESOURCE_NAV: Kind[] = ["sites", "routes", "upstreams", "certificates", "policies", "lookups", "listeners", "streams"];
 
 const NAV: { group: string; items: NavItem[] }[] = [
-  { group: "Overview", items: [{ to: "/", label: "Dashboard" }, { to: "/nodes", label: "Nodes", instance: true }] },
-  { group: "Configuration", items: [{ to: "/topology", label: "Topology" }, ...RESOURCE_NAV.map((k) => ({ to: `/${k}`, label: KINDS[k].label })), { to: "/wasm", label: "WASM modules", instance: true }] },
-  { group: "Operate", items: [{ to: "/changes", label: "Changes", badge: true }, { to: "/tap", label: "Live Tap" }, { to: "/simulator", label: "Simulator" }] },
-  { group: "Settings", items: [{ to: "/settings", label: "Settings" }] },
+  { group: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }, { to: "/nodes", label: "Nodes", icon: "nodes", instance: true }] },
+  { group: "Configuration", items: [{ to: "/topology", label: "Topology", icon: "topology" }, ...RESOURCE_NAV.map((k): NavItem => ({ to: `/${k}`, label: KINDS[k].label, icon: k })), { to: "/wasm", label: "WASM modules", icon: "wasm", instance: true }] },
+  { group: "Operate", items: [{ to: "/changes", label: "Changes", icon: "changes", badge: true }, { to: "/tap", label: "Live Tap", icon: "tap" }, { to: "/simulator", label: "Simulator", icon: "simulator" }] },
+  { group: "Settings", items: [{ to: "/settings", label: "Settings", icon: "settings" }] },
 ];
 
 function ModeToggle() {
@@ -89,7 +91,7 @@ export function Shell() {
             <div className="sidenav__group">{g.group}</div>
             {g.items.filter((it) => !it.instance || app.can("viewer")).map((it) => (
               <Link key={it.to} className="sidenav__item" to={it.to} aria-current={current(it.to) ? "page" : undefined}>
-                <i className="sidenav__icon" aria-hidden="true" />
+                <Icon name={it.icon} />
                 {it.label}
                 {it.badge && app.changesets.length > 0 && <span className="badge sidenav__badge">{app.changesets.length}</span>}
               </Link>
@@ -98,7 +100,7 @@ export function Shell() {
         ))}
         <div className="sidenav__group sidenav__narrow">{app.me.user.name} · {app.me.role}</div>
         <button className="sidenav__item sidenav__narrow" onClick={app.logout}>
-          <i className="sidenav__icon" aria-hidden="true" />
+          <Icon name="logout" />
           Log out
         </button>
       </nav>

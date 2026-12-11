@@ -244,6 +244,7 @@ function Users() {
   const list = useQuery({ queryKey: ["users"], queryFn: () => api.get<Items<User>>("/users") });
   const [form, setForm] = useState<{ name: string; password: string; role: Role } | null>(null);
   const [deleting, setDeleting] = useState<User | null>(null);
+  const [resetting, setResetting] = useState<{ user: User; password: string; resetTotp: boolean } | null>(null);
   const { busy, run } = useAction();
   const items = list.data?.items ?? [];
   // Only owners manage owners.
@@ -281,6 +282,7 @@ function Users() {
                     <td>{u.totpEnabled ? <Status tone="success">On</Status> : <Status tone="warning">Off</Status>}</td>
                     <td className="muted">{timeAgo(u.createdAt)}</td>
                     <td className="row-actions">
+                      {u.id !== app.me.user.id && !locked && !u.sso && <button className="btn btn--ghost btn--sm" onClick={() => setResetting({ user: u, password: "", resetTotp: false })}>Reset password</button>}
                       {u.id !== app.me.user.id && !locked && <button className="btn btn--danger-text btn--sm" onClick={() => setDeleting(u)}>Delete</button>}
                     </td>
                   </tr>
@@ -307,6 +309,27 @@ function Users() {
             <div className="dialog__actions">
               <button type="button" className="btn" onClick={() => setForm(null)}>Cancel</button>
               <button className="btn btn--primary" disabled={busy}>Add</button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+      {resetting && (
+        <Dialog title={`Reset password of ${resetting.user.name}`} text="Their sessions end and a failed-login lock is lifted. API tokens keep working." onClose={() => setResetting(null)}>
+          <form className="stack" onSubmit={(e) => {
+            e.preventDefault();
+            void act(() => api.patch(`/users/${resetting.user.id}`, { password: resetting.password, resetTotp: resetting.resetTotp }), `Password of ${resetting.user.name} reset`).then(() => setResetting(null));
+          }}>
+            <Field id="us-rp" label="New password" hint="At least 12 characters. Tell it to them over a separate channel.">
+              <input id="us-rp" className="input" type="password" autoComplete="new-password" minLength={12} value={resetting.password} onChange={(e) => setResetting({ ...resetting, password: e.target.value })} required />
+            </Field>
+            {resetting.user.totpEnabled && (
+              <label className="row small">
+                <input type="checkbox" checked={resetting.resetTotp} onChange={(e) => setResetting({ ...resetting, resetTotp: e.target.checked })} /> Also turn off two-factor (they lost their device)
+              </label>
+            )}
+            <div className="dialog__actions">
+              <button type="button" className="btn" onClick={() => setResetting(null)}>Cancel</button>
+              <button className="btn btn--primary" disabled={busy}>Reset password</button>
             </div>
           </form>
         </Dialog>

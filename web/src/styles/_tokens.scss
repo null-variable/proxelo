@@ -167,8 +167,9 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .sidenav__item { display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px; border-radius: var(--radius-md); color: var(--px-text-default); font-size: var(--text-base); text-decoration: none; }
 .sidenav__item:hover { background: var(--px-tint); text-decoration: none; }
 .sidenav__item[aria-current="page"] { background: var(--px-tint); font-weight: 600; color: var(--px-text-strong); }
-.sidenav__icon { width: 16px; height: 16px; border-radius: var(--radius-sm); background: var(--px-interact); flex: none; }
-.sidenav__item[aria-current="page"] .sidenav__icon { background: var(--brand); }
+.sidenav__item .icon { flex: none; color: var(--px-text-subtle); }
+.sidenav__item:hover .icon { color: var(--px-text-default); }
+.sidenav__item[aria-current="page"] .icon { color: var(--brand); }
 .main { padding: 24px 32px 40px; min-width: 0; }
 .menu-btn { display: none; }
 

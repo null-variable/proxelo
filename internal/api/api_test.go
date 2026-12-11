@@ -612,6 +612,59 @@ func TestAuth(t *testing.T) {
 	}
 }
 
+// An admin resets another account's password from Settings → Users: the
+// old password and the user's sessions stop working, a failed-login lock
+// is lifted, and only owners reset owners.
+func TestAdminResetsPassword(t *testing.T) {
+	c := newClient(t)
+	login := func(name, password string) (*client, int) {
+		u := &client{t: t, srv: c.srv, http: &http.Client{}}
+		jar, _ := cookiejar.New(nil)
+		u.http.Jar = jar
+		var out struct {
+			CSRF string `json:"csrfToken"`
+		}
+		resp := u.do("POST", "/api/v1/auth/login", map[string]any{"name": name, "password": password}, nil, &out)
+		u.csrf = out.CSRF
+		return u, resp.StatusCode
+	}
+	var eve, ada struct {
+		ID string `json:"id"`
+	}
+	wantStatus(t, c.do("POST", "/api/v1/users", map[string]any{"name": "eve", "password": "eve-password-1", "role": "viewer"}, nil, &eve), http.StatusCreated)
+	wantStatus(t, c.do("POST", "/api/v1/users", map[string]any{"name": "ada", "password": "ada-password-1", "role": "admin"}, nil, &ada), http.StatusCreated)
+
+	session, code := login("eve", "eve-password-1")
+	if code != http.StatusOK {
+		t.Fatalf("eve login = %d", code)
+	}
+	for range 5 {
+		login("eve", "not-her-password")
+	}
+	if _, code := login("eve", "eve-password-1"); code != http.StatusTooManyRequests {
+		t.Fatalf("locked eve login = %d", code)
+	}
+
+	admin, code := login("ada", "ada-password-1")
+	if code != http.StatusOK {
+		t.Fatalf("ada login = %d", code)
+	}
+	wantStatus(t, admin.do("PATCH", "/api/v1/users/"+eve.ID, map[string]any{"password": "short"}, nil, nil), http.StatusUnprocessableEntity)
+	wantStatus(t, admin.do("PATCH", "/api/v1/users/"+eve.ID, map[string]any{"password": "eve-new-password"}, nil, nil), http.StatusOK)
+	wantStatus(t, session.do("GET", "/api/v1/revisions", nil, nil, nil), http.StatusUnauthorized)
+	if _, code := login("eve", "eve-password-1"); code != http.StatusUnauthorized {
+		t.Fatalf("old password login = %d", code)
+	}
+	if _, code := login("eve", "eve-new-password"); code != http.StatusOK {
+		t.Fatalf("new password login = %d", code)
+	}
+
+	// An admin does not reset an owner; an owner does.
+	owner := mustOwnerID(t, c)
+	wantStatus(t, admin.do("PATCH", "/api/v1/users/"+owner, map[string]any{"password": "taken-over-pass"}, nil, nil), http.StatusForbidden)
+	wantStatus(t, c.do("PATCH", "/api/v1/users/"+ada.ID, map[string]any{"password": "ada-new-password"}, nil, nil), http.StatusOK)
+}
+
 func mustOwnerID(t *testing.T, c *client) string {
 	t.Helper()
 	u, err := c.st.UserByName(context.Background(), "owner")
