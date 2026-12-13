@@ -25,9 +25,10 @@ picks it up without a reload.
 
 ## Why Proxelo
 
-- **Bring your nginx config.** `POST /api/v1/import/nginx` turns `nginx -T`
-  output (or a tarball of `/etc/nginx`) into resources, with a report naming
-  every directive, its file and line, and how it was converted. 597 of
+- **Bring your nginx or Caddy config.** `POST /api/v1/import/nginx` turns
+  `nginx -T` output (or a tarball of `/etc/nginx`) into resources, and
+  `POST /api/v1/import/caddy` does the same for a Caddyfile, each with a
+  report naming every directive, its file and line, and how it was converted. 597 of
   nginx's 783 directives are implemented, 19 partly; a
   [differential test](test/conformance) runs the same requests against
   nginx and Proxelo in CI.
@@ -149,6 +150,17 @@ replaced by a built-in behavior, or unsupported, with its file and line.
 Drop `?dryRun=true` to get a change set holding the converted resources,
 then validate, diff and apply it as above. A tarball of the configuration
 directory also brings certificates, htpasswd files and map/geo includes.
+
+### Coming from Caddy
+
+```sh
+curl -s -H "$H" -X POST "$A/import/caddy?dryRun=true" --data-binary @Caddyfile
+```
+
+Each site block becomes a site with Caddy's automatic HTTPS kept: an ACME
+certificate for its names and HTTP redirected to HTTPS. To bring imported
+files and a DNS token along, upload a tarball of the Caddy directory with a
+`.env` next to the Caddyfile (`CF_API_KEY=...` fills `{env.CF_API_KEY}`).
 
 ## How it works
 
@@ -355,7 +367,9 @@ development server: `PROXELO_API=127.0.0.1:9443 bun run dev`.
 | `internal/acme` | ACME issuance and renewal |
 | `internal/topology` | Request-flow graph of a configuration, its traffic overlay and its Mermaid and DOT rendering |
 | `internal/simulate` | Resident `proxelo-proxy sim` helper for dry-loads and simulation |
+| `internal/importer` | Conversion report and archive reading shared by the importers |
 | `internal/importer/nginx` | nginx configuration parser and converter, with the conversion report |
+| `internal/importer/caddy` | Caddyfile parser and converter, with the conversion report |
 | `internal/ui` | Serves the embedded web console build |
 | `web` | Web console source (Vite + React + TypeScript, bun) |
 | `examples` | Sample resource files |

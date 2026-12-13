@@ -152,6 +152,32 @@ converted with a note, replaced by a built-in behavior, or unsupported.
 `?dryRun=true` returns the report and the resources without a change set.
 The console's Changes page uploads and previews the report.
 
+## Importing from Caddy
+
+`POST /api/v1/import/caddy` takes a Caddyfile, or a `.tar`, `.tar.gz` or `.zip`
+of the Caddy directory whose Caddyfile nearest the top is the main one, with
+the files its `import` and `tls` lines name. It answers like the nginx import,
+with the same report classes and `?dryRun=true`.
+
+Site blocks become sites on listeners for their ports, with Caddy's
+automatic HTTPS: a site with a public name gets an ACME certificate (one
+certificate covers the names a wildcard site already covers) and plain HTTP
+redirected to HTTPS; `http://`, `localhost`, IP addresses and `auto_https`
+change that as in Caddy. `tls { dns cloudflare <token> }` issues over DNS-01;
+a `{env.NAME}` token is read from a `.env` next to the Caddyfile, and without
+it a wildcard site gets no certificate and the report says so. Snippets and
+imports with `{args[N]}` are expanded. Handlers (`reverse_proxy`,
+`file_server` with `try_files`, `respond`, `redir`, `abort`, `error`,
+`handle`, `handle_path`, `route`) become routes, in Caddy's directive order,
+for path, method and header matchers; `reverse_proxy` passes the client's
+Host and the `X-Forwarded-*` headers as Caddy does and leaves upstream
+redirects alone. `encode`, `header`, `request_header`, `header_up` and
+`header_down`, `basic_auth`, `log` and the `rate_limit` plugin become
+policies; a rate limit's events per window become a rate with that many
+requests of burst. WebSocket upgrades through `reverse_proxy`, `php_fastcgi`,
+`forward_auth`, `templates`, matchers on non-handling directives and other
+matchers than path, method and header are reported unsupported.
+
 ## Admin access
 
 On first start, with no account, the control plane prints a one-time setup
@@ -261,6 +287,7 @@ without a successor. Under systemd, use `Type=notify`, `NotifyAccess=all` and
 | `POST /api/v1/changesets/{id}/apply` | `{"mode": "confirm"\|"direct", "confirmTimeout": 120}` |
 | `POST /api/v1/changesets/{id}/import`, `GET /api/v1/export` | YAML or JSON bundle |
 | `POST /api/v1/import/nginx` | nginx configuration into a new change set, with the conversion report |
+| `POST /api/v1/import/caddy` | Caddyfile into a new change set, with the conversion report |
 | `GET /api/v1/revisions[/{rev}]` | Revision history (status, author, guard), or one revision with its resources |
 | `POST /api/v1/revisions/{rev}/confirm`, `/rollback`, `PUT .../tag` | Commit-confirm, rollback (`0` empties), retention tag |
 | `GET /api/v1/revisions/{rev}/snapshot` | Compiled snapshot (protobuf, includes keys; admin) |

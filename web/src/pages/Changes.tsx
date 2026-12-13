@@ -37,7 +37,7 @@ function ChangeSetList() {
         <div className="row row--between">
           <span />
           <div className="row">
-            <button className="btn" onClick={() => setImporting(true)}>Import nginx config</button>
+            <button className="btn" onClick={() => setImporting(true)}>Import nginx or Caddy config</button>
             <button className="btn btn--primary" onClick={() => setCreating(true)}>New change set</button>
           </div>
         </div>
@@ -70,7 +70,7 @@ function ChangeSetList() {
         </div>
       )}
       {importing && (
-        <NginxImport
+        <ConfigImport
           onClose={() => setImporting(false)}
           onCreated={(c) => {
             app.setChangeSet(c.id);
@@ -113,11 +113,32 @@ const reportClasses: { id: ReportEntry["class"]; label: string; tone: Tone }[] =
   { id: "unsupported", label: "Unsupported", tone: "danger" },
 ];
 
-// NginxImport uploads nginx -T output or an archive of the configuration
-// directory. The preview converts only; Import opens a change set holding
-// the converted resources.
-function NginxImport({ onClose, onCreated }: { onClose: () => void; onCreated: (c: ChangeSet) => void }) {
+type ImportSource = "nginx" | "caddy";
+
+// accept undefined: a Caddyfile has no extension to filter on.
+const importSources: Record<ImportSource, { label: string; text: string; accept?: string; placeholder: string; pasteLabel: string }> = {
+  nginx: {
+    label: "nginx",
+    text: "Upload nginx -T output or a .tar, .tar.gz or .zip of the configuration directory.",
+    accept: ".conf,.txt,.tar,.tgz,.gz,.zip",
+    placeholder: "# configuration file /etc/nginx/nginx.conf:\nevents {}\nhttp { ... }",
+    pasteLabel: "nginx -T output",
+  },
+  caddy: {
+    label: "Caddy",
+    text: "Upload a Caddyfile, or a .tar, .tar.gz or .zip of the Caddy directory with its imports; a .env next to the Caddyfile fills {env.NAME} values such as a DNS token.",
+    placeholder: "example.com {\n\treverse_proxy app:8080\n}",
+    pasteLabel: "Caddyfile",
+  },
+};
+
+// ConfigImport uploads an nginx or Caddy configuration. The preview
+// converts only; Import opens a change set holding the converted
+// resources.
+function ConfigImport({ onClose, onCreated }: { onClose: () => void; onCreated: (c: ChangeSet) => void }) {
   const navigate = useNavigate();
+  const [source, setSource] = useState<ImportSource>("nginx");
+  const src = importSources[source];
   const [file, setFile] = useState<Blob | null>(null);
   const [text, setText] = useState("");
   const [msg, setMsg] = useState("");
@@ -132,10 +153,10 @@ function NginxImport({ onClose, onCreated }: { onClose: () => void; onCreated: (
     setErr(null);
     try {
       const q = dryRun ? "?dryRun=true" : `?message=${encodeURIComponent(msg)}`;
-      const out = await request<{ report: ImportReport; changeSet?: ChangeSet }>("POST", `/import/nginx${q}`, body);
+      const out = await request<{ report: ImportReport; changeSet?: ChangeSet }>("POST", `/import/${source}${q}`, body);
       setReport(out.report);
       if (out.changeSet) {
-        toast("nginx configuration imported");
+        toast(`${src.label} configuration imported`);
         onCreated(out.changeSet);
         void navigate({ to: "/changes/$id", params: { id: out.changeSet.id } });
         onClose();
@@ -148,8 +169,8 @@ function NginxImport({ onClose, onCreated }: { onClose: () => void; onCreated: (
   };
   const entries = (report?.entries ?? []).filter((e) => shown === "notes" ? e.class !== "converted" : e.class === shown);
   return (
-    <Dialog title="Import nginx configuration" wide onClose={onClose}
-      text="Upload nginx -T output or a .tar, .tar.gz or .zip of the configuration directory. The import opens a new change set that replaces the configuration; review its diff before applying."
+    <Dialog title="Import configuration" wide onClose={onClose}
+      text={`${src.text} The import opens a new change set that replaces the configuration; review its diff before applying.`}
       actions={<>
         <button className="btn" onClick={onClose}>Cancel</button>
         <button className="btn" disabled={busy || !body} onClick={() => run(true)}>Preview report</button>
@@ -157,19 +178,21 @@ function NginxImport({ onClose, onCreated }: { onClose: () => void; onCreated: (
       </>}>
       <div className="stack">
         <ErrorBanner error={err} />
-        <input type="file" accept=".conf,.txt,.tar,.tgz,.gz,.zip" aria-label="nginx configuration file" onChange={(e) => {
+        <Tabs tabs={[{ id: "nginx", label: "nginx" }, { id: "caddy", label: "Caddy" }]} value={source}
+          onChange={(v) => { setSource(v); setReport(null); setErr(null); }} />
+        <input key={source} type="file" accept={src.accept} aria-label={`${src.label} configuration file`} onChange={(e) => {
           const f = e.target.files?.[0] ?? null;
           setFile(f);
           setReport(null);
           if (f) setText("");
         }} />
         {!file && (
-          <textarea className="code" aria-label="nginx -T output" spellCheck={false} value={text}
+          <textarea className="code" aria-label={src.pasteLabel} spellCheck={false} value={text}
             onChange={(e) => { setText(e.target.value); setReport(null); }}
-            placeholder={"# configuration file /etc/nginx/nginx.conf:\nevents {}\nhttp { ... }"} />
+            placeholder={src.placeholder} />
         )}
         <Field id="imp-msg" label="Change set message" hint="Defaults to the imported file name.">
-          <input id="imp-msg" className="input" value={msg} onChange={(e) => setMsg(e.target.value)} placeholder="Import from nginx" />
+          <input id="imp-msg" className="input" value={msg} onChange={(e) => setMsg(e.target.value)} placeholder={`Import from ${src.label}`} />
         </Field>
         {report && (
           <div className="stack">

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -717,4 +718,53 @@ func TestACMEDNSTokenStaysSecret(t *testing.T) {
 	if d := got.(*model.Certificate).Spec.DNS; d == nil || d.APIToken != "cf-secret-token" {
 		t.Fatalf("stored dns = %+v", d)
 	}
+}
+
+// TestImportCaddy converts a Caddyfile with a .env for its DNS token:
+// the dry run returns the report with the token redacted, the import opens
+// a change set that validates.
+func TestImportCaddy(t *testing.T) {
+	c := newClient(t)
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for name, body := range map[string]string{
+		"caddy/Caddyfile": "*.example.com {\n\ttls {\n\t\tdns cloudflare {env.CF_TOKEN}\n\t}\n\treverse_proxy app:8080\n}\n",
+		"caddy/.env":      "CF_TOKEN=secret-token\n",
+	} {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write([]byte(body))
+	}
+	_ = tw.Close()
+
+	var dry struct {
+		Report struct {
+			Counts map[string]int `json:"counts"`
+		} `json:"report"`
+		Resources model.Config `json:"resources"`
+	}
+	wantStatus(t, c.do("POST", "/api/v1/import/caddy?dryRun=true", buf.String(), nil, &dry), http.StatusOK)
+	if dry.Report.Counts["unsupported"] != 0 || len(dry.Resources.Sites) != 1 || len(dry.Resources.Certificates) != 1 {
+		t.Fatalf("dry run: %+v", dry)
+	}
+	if tok := dry.Resources.Certificates[0].Spec.DNS.APIToken; tok == "secret-token" {
+		t.Error("the dry run shows the DNS token")
+	}
+
+	var out struct {
+		ChangeSet store.ChangeSet `json:"changeSet"`
+		Resources int             `json:"resources"`
+	}
+	wantStatus(t, c.do("POST", "/api/v1/import/caddy?message=from+caddy", buf.String(), nil, &out), http.StatusCreated)
+	if out.ChangeSet.Message != "from caddy" || out.Resources != 7 {
+		t.Fatalf("import: %+v", out)
+	}
+	var v struct {
+		Valid bool `json:"valid"`
+	}
+	wantStatus(t, c.do("POST", "/api/v1/changesets/"+out.ChangeSet.ID+"/validate", nil, nil, &v), http.StatusOK)
+	if !v.Valid {
+		t.Error("the imported change set does not validate")
+	}
+
+	wantStatus(t, c.do("POST", "/api/v1/import/caddy", "a.example {", nil, nil), http.StatusUnprocessableEntity)
 }
