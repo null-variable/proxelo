@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/null-variable/proxelo/internal/compile"
+	"github.com/null-variable/proxelo/internal/importer"
 )
 
 func TestXSLT(t *testing.T) {
@@ -35,7 +36,7 @@ http {
 }`})
 	for _, e := range rep.Entries {
 		bad := e.Directive == "xml_entities" && e.Line == 22
-		if (e.Class == Unsupported) != bad && (strings.HasPrefix(e.Directive, "xslt") || strings.HasPrefix(e.Directive, "xml_")) {
+		if (e.Class == importer.Unsupported) != bad && (strings.HasPrefix(e.Directive, "xslt") || strings.HasPrefix(e.Directive, "xml_")) {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}

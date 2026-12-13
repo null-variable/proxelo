@@ -10,12 +10,13 @@ import (
 	"testing"
 
 	snapshotv1 "github.com/null-variable/proxelo-api/gen/go/proxelo/snapshot/v1"
+	"github.com/null-variable/proxelo/internal/importer"
 
 	"github.com/null-variable/proxelo/internal/compile"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
-func convert(t *testing.T, files Files) (model.Config, Report) {
+func convert(t *testing.T, files Files) (model.Config, importer.Report) {
 	t.Helper()
 	tree, err := Parse(files, "/etc/nginx/nginx.conf")
 	if err != nil {
@@ -69,7 +70,7 @@ server {
 	if len(cfg.Sites) != 1 || len(cfg.Routes) != 2 || len(cfg.Upstreams) != 1 {
 		t.Fatalf("sites %d routes %d upstreams %d", len(cfg.Sites), len(cfg.Routes), len(cfg.Upstreams))
 	}
-	if rep.Counts[Unsupported] != 0 {
+	if rep.Counts[importer.Unsupported] != 0 {
 		t.Errorf("unsupported: %+v", rep.Entries)
 	}
 	// proxy_set_header in /b/ drops the inherited X-A, as in nginx.
@@ -116,7 +117,7 @@ func TestLoadModule(t *testing.T) {
 	_, rep := convert(t, Files{"/etc/nginx/nginx.conf": "load_module modules/x.so;\nload_module /usr/lib/nginx/modules/ngx_http_xslt_filter_module.so;\nload_module modules/ngx_http_geoip_module.so;\nevents {}\n"})
 	// A third-party module is not loaded; the packaged ones the proxy
 	// implements are built in.
-	if rep.Counts[Unsupported] != 1 || rep.Entries[0].Line != 1 || rep.Entries[1].Class != Replaced || rep.Entries[2].Class != Replaced {
+	if rep.Counts[importer.Unsupported] != 1 || rep.Entries[0].Line != 1 || rep.Entries[1].Class != importer.Replaced || rep.Entries[2].Class != importer.Replaced {
 		t.Errorf("report: %+v", rep)
 	}
 }
@@ -252,14 +253,14 @@ http {
 		line int
 		d    string
 	}
-	classes := map[at]Class{}
+	classes := map[at]importer.Class{}
 	for _, e := range rep.Entries {
 		classes[at{e.Line, e.Directive}] = e.Class
 	}
-	for k, c := range map[at]Class{
-		{6, "quic_host_key"}: Converted, {6, "http3_stream_buffer_size"}: Converted,
-		{8, "quic_host_key"}: ConvertedWithNote, {8, "http3_stream_buffer_size"}: Unsupported,
-		{9, "quic_host_key"}: Unsupported,
+	for k, c := range map[at]importer.Class{
+		{6, "quic_host_key"}: importer.Converted, {6, "http3_stream_buffer_size"}: importer.Converted,
+		{8, "quic_host_key"}: importer.ConvertedWithNote, {8, "http3_stream_buffer_size"}: importer.Unsupported,
+		{9, "quic_host_key"}: importer.Unsupported,
 	} {
 		if classes[k] != c {
 			t.Errorf("%v: %s, want %s", k, classes[k], c)
@@ -346,7 +347,7 @@ http {
 	}
 	for _, e := range rep.Entries {
 		if strings.HasPrefix(e.Directive, "autoindex") || strings.HasPrefix(e.Directive, "dav_") || e.Directive == "flv" || e.Directive == "random_index" {
-			if e.Class != Converted {
+			if e.Class != importer.Converted {
 				t.Errorf("%s: %s", e.Directive, e.Class)
 			}
 		}
@@ -394,7 +395,7 @@ http {
 	}
 	for _, e := range rep.Entries {
 		if strings.HasPrefix(e.Directive, "ssi") || strings.HasPrefix(e.Directive, "mirror") || e.Directive == "add_after_body" || e.Directive == "internal" {
-			if e.Class != Converted && e.Directive != "ssi_min_file_chunk" {
+			if e.Class != importer.Converted && e.Directive != "ssi_min_file_chunk" {
 				t.Errorf("%s: %s", e.Directive, e.Class)
 			}
 		}
@@ -447,7 +448,7 @@ http {
 	}
 	for _, e := range rep.Entries {
 		if strings.HasPrefix(e.Directive, "sub_filter") || strings.HasPrefix(e.Directive, "userid") {
-			if e.Class != Converted {
+			if e.Class != importer.Converted {
 				t.Errorf("%s: %s", e.Directive, e.Class)
 			}
 		}
@@ -497,7 +498,7 @@ http {
 		t.Errorf("off or html: %v %v", by["/off/"], by["/html/"])
 	}
 	for _, e := range rep.Entries {
-		if strings.Contains(e.Directive, "charset") && e.Class != Converted {
+		if strings.Contains(e.Directive, "charset") && e.Class != importer.Converted {
 			t.Errorf("%s: %s", e.Directive, e.Class)
 		}
 	}
@@ -525,7 +526,7 @@ http {
 }`})
 	for _, e := range rep.Entries {
 		if strings.HasPrefix(e.Directive, "proxy_redirect") || strings.HasPrefix(e.Directive, "proxy_cookie") || strings.HasPrefix(e.Directive, "proxy_intercept") {
-			if e.Class != Converted {
+			if e.Class != importer.Converted {
 				t.Errorf("%s: %s %s", e.Directive, e.Class, e.Note)
 			}
 		}
@@ -588,16 +589,16 @@ http {
     }
 }`})
 	// By directive and line.
-	class := map[string]Class{}
+	class := map[string]importer.Class{}
 	for _, e := range rep.Entries {
 		class[fmt.Sprintf("%s:%d", e.Directive, e.Line)] = e.Class
 	}
-	for d, want := range map[string]Class{
-		"proxy_pass_header:4":           Converted,
-		"proxy_method:12":               Converted,
-		"proxy_pass_request_headers:14": Converted,
-		"fastcgi_bind:20":               Converted,
-		"proxy_bind:23":                 Unsupported,
+	for d, want := range map[string]importer.Class{
+		"proxy_pass_header:4":           importer.Converted,
+		"proxy_method:12":               importer.Converted,
+		"proxy_pass_request_headers:14": importer.Converted,
+		"fastcgi_bind:20":               importer.Converted,
+		"proxy_bind:23":                 importer.Unsupported,
 	} {
 		if class[d] != want {
 			t.Errorf("%s: %s, want %s", d, class[d], want)
@@ -671,7 +672,7 @@ http {
     }
 }`})
 	for _, e := range rep.Entries {
-		if e.Class == Unsupported {
+		if e.Class == importer.Unsupported {
 			t.Errorf("unsupported %s:%d %s", e.Directive, e.Line, e.Note)
 		}
 	}
@@ -686,7 +687,7 @@ http {
 		t.Errorf("head = %+v", head)
 	}
 	for _, e := range rep.Entries {
-		if (e.Directive == "large_client_header_buffers" || e.Directive == "max_headers" || e.Directive == "gzip_disable") && e.Class != Converted {
+		if (e.Directive == "large_client_header_buffers" || e.Directive == "max_headers" || e.Directive == "gzip_disable") && e.Class != importer.Converted {
 			t.Errorf("%s: %s %s", e.Directive, e.Class, e.Note)
 		}
 	}
@@ -739,7 +740,7 @@ http {
     }
 }`})
 	for _, e := range rep.Entries {
-		if e.Class == Unsupported {
+		if e.Class == importer.Unsupported {
 			t.Errorf("unsupported %s:%d %s", e.Directive, e.Line, e.Note)
 		}
 	}
@@ -818,7 +819,7 @@ stream {
     server { listen 5432; proxy_next_upstream_timeout 3s; proxy_socket_keepalive on; proxy_pass db; }
 }`})
 	for _, e := range rep.Entries {
-		if e.Class != Converted && strings.Contains(e.Directive, "_") &&
+		if e.Class != importer.Converted && strings.Contains(e.Directive, "_") &&
 			(strings.HasSuffix(e.Directive, "buffering") || strings.HasSuffix(e.Directive, "abort") ||
 				strings.HasSuffix(e.Directive, "ranges") || strings.HasSuffix(e.Directive, "keepalive") ||
 				strings.HasSuffix(e.Directive, "upstream_timeout")) {
@@ -909,7 +910,7 @@ stream {
 		if e.Directive == "listen" && e.Line == 4 && !strings.Contains(e.Note, "setfib ignored") {
 			t.Errorf("listen :80 note = %q", e.Note)
 		}
-		if (e.Directive == "set_real_ip_from" || e.Directive == "proxy_protocol_timeout") && e.Class != Converted {
+		if (e.Directive == "set_real_ip_from" || e.Directive == "proxy_protocol_timeout") && e.Class != importer.Converted {
 			t.Errorf("%s:%d %s", e.Directive, e.Line, e.Class)
 		}
 	}
@@ -987,14 +988,14 @@ http {
 	if h := cfg.Sites[0].Spec.HTTP; h == nil || h.SatisfyAny == nil || !*h.SatisfyAny || h.AuthDelay != "1s" {
 		t.Errorf("site http = %+v", h)
 	}
-	class := map[string]Class{}
+	class := map[string]importer.Class{}
 	for _, e := range rep.Entries {
 		class[fmt.Sprintf("%s:%d", e.Directive, e.Line)] = e.Class
 	}
-	for k, want := range map[string]Class{
-		"alias:7": Converted, "alias:8": Converted, "limit_except:10": Converted,
-		"allow:11": Converted, "auth_basic_user_file:14": Converted, "proxy_pass:15": Unsupported,
-		"satisfy:5": Converted, "auth_delay:6": Converted,
+	for k, want := range map[string]importer.Class{
+		"alias:7": importer.Converted, "alias:8": importer.Converted, "limit_except:10": importer.Converted,
+		"allow:11": importer.Converted, "auth_basic_user_file:14": importer.Converted, "proxy_pass:15": importer.Unsupported,
+		"satisfy:5": importer.Converted, "auth_delay:6": importer.Converted,
 	} {
 		if class[k] != want {
 			t.Errorf("%s = %s, want %s", k, class[k], want)
@@ -1037,7 +1038,7 @@ http {
 		}
 	}
 	for _, e := range rep.Entries {
-		if e.Directive == "expires" && e.Class != Converted {
+		if e.Directive == "expires" && e.Class != importer.Converted {
 			t.Errorf("expires:%d = %s", e.Line, e.Class)
 		}
 	}
@@ -1109,13 +1110,13 @@ http {
 			t.Errorf("if route %s listed on the site", rt)
 		}
 	}
-	class := map[string]Class{}
+	class := map[string]importer.Class{}
 	for _, e := range rep.Entries {
 		class[fmt.Sprintf("%s:%d", e.Directive, e.Line)] = e.Class
 	}
-	for k, want := range map[string]Class{
-		"if:8": Converted, "add_header:9": Converted, "proxy_pass:10": Converted,
-		"root:13": Converted, "expires:14": Converted, "deny:17": Unsupported,
+	for k, want := range map[string]importer.Class{
+		"if:8": importer.Converted, "add_header:9": importer.Converted, "proxy_pass:10": importer.Converted,
+		"root:13": importer.Converted, "expires:14": importer.Converted, "deny:17": importer.Unsupported,
 	} {
 		if class[k] != want {
 			t.Errorf("%s = %s, want %s", k, class[k], want)
@@ -1183,14 +1184,14 @@ http {
 	if got := cfg.Certificates[0].Spec.OCSPResponse; got != base64.StdEncoding.EncodeToString([]byte(testdata(t, "ocsp.der"))) {
 		t.Errorf("ocsp = %q", got)
 	}
-	class := map[string]Class{}
+	class := map[string]importer.Class{}
 	for _, e := range rep.Entries {
 		class[e.Directive] = e.Class
 	}
-	for d, want := range map[string]Class{
-		"ssl_reject_handshake": Converted, "ssl_session_timeout": Converted, "ssl_session_ticket_key": Converted,
-		"ssl_crl": Converted, "ssl_stapling_file": Converted, "ssl_stapling": Converted,
-		"ssl_trusted_certificate": Converted,
+	for d, want := range map[string]importer.Class{
+		"ssl_reject_handshake": importer.Converted, "ssl_session_timeout": importer.Converted, "ssl_session_ticket_key": importer.Converted,
+		"ssl_crl": importer.Converted, "ssl_stapling_file": importer.Converted, "ssl_stapling": importer.Converted,
+		"ssl_trusted_certificate": importer.Converted,
 	} {
 		if class[d] != want {
 			t.Errorf("%s = %s, want %s", d, class[d], want)
@@ -1223,7 +1224,7 @@ http {
 		"/etc/nginx/key.pem":  testdata(t, "key.pem"),
 	})
 	for _, e := range rep.Entries {
-		if e.Class == Unsupported {
+		if e.Class == importer.Unsupported {
 			t.Errorf("unsupported %s:%d", e.Directive, e.Line)
 		}
 	}
@@ -1314,7 +1315,7 @@ http {
     }
 }`})
 	for _, e := range rep.Entries {
-		if e.Class == Unsupported {
+		if e.Class == importer.Unsupported {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -1413,8 +1414,8 @@ http {
 	}
 	for _, e := range rep.Entries {
 		switch {
-		case e.Directive == "log_format" && e.Class != Converted,
-			e.Directive == "access_log" && e.Class != Converted:
+		case e.Directive == "log_format" && e.Class != importer.Converted,
+			e.Directive == "access_log" && e.Class != importer.Converted:
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -1490,9 +1491,9 @@ stream {
 	}
 	for _, e := range rep.Entries {
 		switch {
-		case e.Directive == "resolver" && e.Line == 6 && (e.Class != ConvertedWithNote || !strings.Contains(e.Note, "status_zone")),
-			e.Directive == "resolver" && e.Line == 11 && e.Class != Replaced,
-			(e.Directive == "resolver" || e.Directive == "resolver_timeout") && (e.Line < 6 || e.Line == 7 || e.Line == 19) && e.Class != Converted:
+		case e.Directive == "resolver" && e.Line == 6 && (e.Class != importer.ConvertedWithNote || !strings.Contains(e.Note, "status_zone")),
+			e.Directive == "resolver" && e.Line == 11 && e.Class != importer.Replaced,
+			(e.Directive == "resolver" || e.Directive == "resolver_timeout") && (e.Line < 6 || e.Line == 7 || e.Line == 19) && e.Class != importer.Converted:
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -1569,11 +1570,11 @@ http {
 	for _, e := range rep.Entries {
 		switch e.Directive {
 		case "http2_push_preload", "http2_idle_timeout":
-			if e.Class != Replaced {
+			if e.Class != importer.Replaced {
 				t.Errorf("%s: %s", e.Directive, e.Class)
 			}
 		case "stub_status", "valid_referers", "http2_max_concurrent_streams":
-			if e.Class != Converted {
+			if e.Class != importer.Converted {
 				t.Errorf("%s: %s %s", e.Directive, e.Class, e.Note)
 			}
 		}
@@ -1653,9 +1654,9 @@ http {
 		}
 	}
 	for _, e := range rep.Entries {
-		want := Converted
+		want := importer.Converted
 		if e.Directive == "grpc_pass_trailers" {
-			want = Unsupported
+			want = importer.Unsupported
 		}
 		if strings.Contains(e.Directive, "trailer") || strings.HasSuffix(e.Directive, "_inherit") {
 			if e.Class != want {
@@ -1751,10 +1752,10 @@ http {
 		}
 	}
 	for _, e := range rep.Entries {
-		want := Replaced
+		want := importer.Replaced
 		if e.Directive == "disable_symlinks" || e.Directive == "http" || e.Directive == "server" ||
 			e.Directive == "listen" || e.Directive == "server_name" || e.Directive == "root" || e.Directive == "location" {
-			want = Converted
+			want = importer.Converted
 		}
 		if e.Class != want {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
@@ -1780,7 +1781,7 @@ http {
     }
 }`})
 	for _, e := range rep.Entries {
-		if e.Class != Converted && e.Directive != "events" {
+		if e.Class != importer.Converted && e.Directive != "events" {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -1838,7 +1839,7 @@ stream {
     server { listen 5432 sndbuf=1m; proxy_socket_rcvbuf 256k; proxy_pass db; }
 }`})
 	for _, e := range rep.Entries {
-		if e.Class != Converted && e.Directive != "events" {
+		if e.Class != importer.Converted && e.Directive != "events" {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -1909,19 +1910,19 @@ http {
         location /c2/ { proxy_cache z; location /c2/s/ { proxy_store on; proxy_pass http://app; } }
     }
 }`})
-	class := map[string]Class{}
+	class := map[string]importer.Class{}
 	notes := map[string]string{}
 	for _, e := range rep.Entries {
 		k := fmt.Sprintf("%s:%d", e.Directive, e.Line)
 		class[k], notes[k] = e.Class, notes[k]+e.Note
 	}
-	for d, want := range map[string]Class{
-		"proxy_store_access:5":    Converted,
-		"proxy_store:11":          Converted,
-		"proxy_store:12":          Converted,
-		"fastcgi_store:15":        Converted,
-		"fastcgi_store_access:15": Converted,
-		"proxy_store_access:17":   Unsupported,
+	for d, want := range map[string]importer.Class{
+		"proxy_store_access:5":    importer.Converted,
+		"proxy_store:11":          importer.Converted,
+		"proxy_store:12":          importer.Converted,
+		"fastcgi_store:15":        importer.Converted,
+		"fastcgi_store_access:15": importer.Converted,
+		"proxy_store_access:17":   importer.Unsupported,
 	} {
 		if class[d] != want {
 			t.Errorf("%s: %s, want %s", d, class[d], want)
@@ -1959,7 +1960,7 @@ http {
 	// on with alias cannot be a template: reported where it is set.
 	found := false
 	for _, e := range rep.Entries {
-		if e.Directive == "proxy_store" && e.Class == Unsupported && strings.Contains(e.Note, "alias") {
+		if e.Directive == "proxy_store" && e.Class == importer.Unsupported && strings.Contains(e.Note, "alias") {
 			found = true
 		}
 	}
@@ -1998,7 +1999,7 @@ http {
     server { listen 81; location / { client_body_in_file_only off; return 200 $request_body; } }
 }`})
 	for _, e := range rep.Entries {
-		if strings.HasPrefix(e.Directive, "client_body") && e.Class != Converted {
+		if strings.HasPrefix(e.Directive, "client_body") && e.Class != importer.Converted {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -2062,7 +2063,7 @@ http {
 		t.Errorf("server early_hints = %+v", h)
 	}
 	for _, e := range rep.Entries {
-		if e.Directive == "early_hints" && e.Class != Converted {
+		if e.Directive == "early_hints" && e.Class != importer.Converted {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -2098,7 +2099,7 @@ http {
 }`})
 	var unsupported int
 	for _, e := range rep.Entries {
-		if e.Directive == "post_action" && e.Class != Converted {
+		if e.Directive == "post_action" && e.Class != importer.Converted {
 			unsupported++
 		}
 	}
@@ -2187,7 +2188,7 @@ stream {
 		t.Errorf("missing %v", want)
 	}
 	for _, e := range rep.Entries {
-		if e.Directive == "least_time" && e.Class != Converted {
+		if e.Directive == "least_time" && e.Class != importer.Converted {
 			t.Errorf("%s: %s", e.Directive, e.Class)
 		}
 	}
@@ -2217,7 +2218,7 @@ http {
     server { listen 80; location / { return 200 "$r $x"; } }
 }`, "/etc/nginx/ranges.conf": "10.0.0.0-10.0.0.255 ten;\n127.0.0.1-127.0.0.1 lo;\n"})
 	for _, e := range rep.Entries {
-		if e.Directive == "geo" && e.Class != Converted {
+		if e.Directive == "geo" && e.Class != importer.Converted {
 			t.Errorf("geo: %s %s", e.Class, e.Note)
 		}
 	}
@@ -2395,7 +2396,7 @@ stream {
 	}
 	cfg, rep := convert(t, files)
 	for _, e := range rep.Entries {
-		if strings.Contains(e.Directive, "ssl") && e.Class != Converted && e.Class != Replaced {
+		if strings.Contains(e.Directive, "ssl") && e.Class != importer.Converted && e.Class != importer.Replaced {
 			t.Errorf("%s: %s %q", e.Directive, e.Class, e.Note)
 		}
 	}
@@ -2490,7 +2491,7 @@ stream {
 		"/etc/nginx/pw2":   "pw2",
 	})
 	for _, e := range rep.Entries {
-		if strings.HasPrefix(e.Directive, "ssl") && e.Class != Converted && e.Class != Replaced {
+		if strings.HasPrefix(e.Directive, "ssl") && e.Class != importer.Converted && e.Class != importer.Replaced {
 			t.Errorf("%s: %s %q", e.Directive, e.Class, e.Note)
 		}
 	}
@@ -2631,7 +2632,7 @@ stream {
 }`})
 	notes := map[string]string{}
 	for _, e := range rep.Entries {
-		if e.Class != Converted {
+		if e.Class != importer.Converted {
 			notes[e.Directive] = string(e.Class) + " " + e.Note
 		}
 	}
@@ -2710,10 +2711,10 @@ stream {
 		notes[e.Directive] += string(e.Class) + " " + e.Note + ";"
 	}
 	if !strings.Contains(notes["listen"], "accept_filter ignored") || strings.Contains(notes["listen"], "bind") ||
-		strings.Contains(notes["grpc_bind"], string(Unsupported)) || !strings.Contains(notes["grpc_ignore_headers"], string(Replaced)) ||
-		!strings.Contains(notes["uwsgi_string"], string(Converted)) || !strings.Contains(notes["scgi_string"], string(Unsupported)) ||
+		strings.Contains(notes["grpc_bind"], string(importer.Unsupported)) || !strings.Contains(notes["grpc_ignore_headers"], string(importer.Replaced)) ||
+		!strings.Contains(notes["uwsgi_string"], string(importer.Converted)) || !strings.Contains(notes["scgi_string"], string(importer.Unsupported)) ||
 		strings.Contains(notes["server"], "certificate") ||
-		notes["set_real_ip_from"] != strings.Repeat(string(Replaced)+" "+unixRealIP+";", 2) {
+		notes["set_real_ip_from"] != strings.Repeat(string(importer.Replaced)+" "+unixRealIP+";", 2) {
 		t.Errorf("notes = %v", notes)
 	}
 	l := cfg.Listeners[0].Spec
@@ -2829,7 +2830,7 @@ stream {
 	for _, e := range rep.Entries {
 		notes[e.Directive] += string(e.Class) + " " + e.Note + ";"
 	}
-	if strings.Count(notes["ssl_ocsp_cache"], string(Unsupported)) != 2 || !strings.Contains(notes["return"]+notes["server"], "ssl_ocsp is ignored without ssl_verify_client") {
+	if strings.Count(notes["ssl_ocsp_cache"], string(importer.Unsupported)) != 2 || !strings.Contains(notes["return"]+notes["server"], "ssl_ocsp is ignored without ssl_verify_client") {
 		t.Errorf("notes = %v", notes)
 	}
 	if _, err := compile.Compile(cfg, 1); err != nil {
@@ -3012,7 +3013,7 @@ http {
     }
 }`})
 	for _, e := range rep.Entries {
-		if e.Directive == "proxy_pass" && (e.Class != ConvertedWithNote || !strings.Contains(e.Note, "without a resolver")) {
+		if e.Directive == "proxy_pass" && (e.Class != importer.ConvertedWithNote || !strings.Contains(e.Note, "without a resolver")) {
 			t.Errorf("%s %s", e.Class, e.Note)
 		}
 	}
@@ -3260,10 +3261,10 @@ http {
     }
 }`})
 	for _, e := range rep.Entries {
-		if strings.HasPrefix(e.Directive, "image_filter") && e.Class != Converted && e.Line != 27 {
+		if strings.HasPrefix(e.Directive, "image_filter") && e.Class != importer.Converted && e.Line != 27 {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
-		if e.Line == 27 && e.Directive == "image_filter" && e.Class != Unsupported {
+		if e.Line == 27 && e.Directive == "image_filter" && e.Class != importer.Unsupported {
 			t.Errorf("bad: %s", e.Class)
 		}
 	}
@@ -3319,7 +3320,7 @@ http {
     }
 }`})
 	for _, e := range rep.Entries {
-		if strings.HasPrefix(e.Directive, "mp4") && e.Class != Converted {
+		if strings.HasPrefix(e.Directive, "mp4") && e.Class != importer.Converted {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}
@@ -3376,7 +3377,7 @@ stream {
     server { listen 9002; proxy_bind 10.0.0.1; proxy_pass db; }
 }`})
 	for _, e := range rep.Entries {
-		if strings.HasSuffix(e.Directive, "_bind") && e.Class != Converted {
+		if strings.HasSuffix(e.Directive, "_bind") && e.Class != importer.Converted {
 			t.Errorf("%s:%d %s %s", e.Directive, e.Line, e.Class, e.Note)
 		}
 	}

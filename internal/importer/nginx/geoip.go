@@ -1,6 +1,7 @@
 package nginx
 
 import (
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
@@ -47,16 +48,16 @@ func (c *converter) geoipDirective(g *geoipBlock, d *Directive, stream bool) boo
 	switch d.Name {
 	case "geoip_country", "geoip_org", "geoip_city":
 		if len(d.Args) == 2 && d.Args[1] != "utf8" {
-			c.note(d, Unsupported, "the only charset is utf8")
+			c.note(d, importer.Unsupported, "the only charset is utf8")
 			return true
 		}
 		g.dbs = append(g.dbs, d)
 	case "geoip_proxy":
 		g.proxies = append(g.proxies, firstArg(d.Args))
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 	case "geoip_proxy_recursive":
 		g.recursive = firstArg(d.Args) == "on"
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 	default:
 		return false
 	}
@@ -96,10 +97,10 @@ func (c *converter) geoipLookups(g *geoipBlock, stream bool) {
 			c.addLookup(model.LookupSpec{Type: model.LookupGeoIP, GeoIP: spec}, v.name)
 		}
 		if conflict {
-			c.note(d, Unsupported, "http and stream must load a geoip database from the same file")
+			c.note(d, importer.Unsupported, "http and stream must load a geoip database from the same file")
 			continue
 		}
-		c.note(d, Converted, "MaxMind DB (.mmdb) files only; $geoip_area_code is always empty")
+		c.note(d, importer.Converted, "MaxMind DB (.mmdb) files only; $geoip_area_code is always empty")
 	}
 }
 

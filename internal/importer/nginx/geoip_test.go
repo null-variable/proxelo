@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
@@ -59,7 +60,7 @@ stream {
 	}
 	// The stream geoip_country names the same file: it shares the http
 	// lookups, whose proxies streams ignore.
-	if rep.Counts[Unsupported] != 0 {
+	if rep.Counts[importer.Unsupported] != 0 {
 		t.Errorf("report: %+v", rep.Entries)
 	}
 	area := 0
@@ -101,7 +102,7 @@ stream {
 	}
 	var bad []string
 	for _, e := range rep.Entries {
-		if e.Class == Unsupported {
+		if e.Class == importer.Unsupported {
 			bad = append(bad, fmt.Sprintf("%d:%s", e.Line, e.Directive))
 		} else if e.Line == 9 {
 			t.Errorf("stream geoip_proxy: %+v", e)

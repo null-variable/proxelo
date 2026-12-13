@@ -5,12 +5,13 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
 // stream converts a stream block: upstreams, maps and servers.
 func (c *converter) stream(st *Directive) {
-	c.note(st, Converted, "")
+	c.note(st, importer.Converted, "")
 	var log *model.AccessLogPolicy
 	var rules []model.IPRule
 	var servers []*Directive
@@ -50,26 +51,26 @@ func (c *converter) stream(st *Directive) {
 			if firstArg(d.Args) != "off" {
 				log = c.streamLog(d)
 			}
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		case "allow", "deny":
 			rules = append(rules, model.IPRule{Action: d.Name, From: firstArg(d.Args)})
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		case "error_log", "open_log_file_cache":
-			c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
+			c.note(d, importer.Replaced, "the proxy logs errors to stderr and keeps access log files open")
 		case "proxy_timeout", "proxy_connect_timeout", "preread_timeout", "tcp_nodelay", "proxy_buffer_size",
 			"proxy_bind", "proxy_upload_rate", "proxy_download_rate", "proxy_requests", "proxy_half_close":
-			c.note(d, ConvertedWithNote, "set it on each stream")
+			c.note(d, importer.ConvertedWithNote, "set it on each stream")
 		case "resolver", "resolver_timeout":
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		default:
-			c.note(d, Unsupported, "")
+			c.note(d, importer.Unsupported, "")
 		}
 	}
 	for _, d := range servers {
 		c.streamServer(d, log, rules, sniMaps, blockResolver(st))
 	}
 	for _, m := range sniMaps {
-		c.note(m, Replaced, "routes of the streams that use it")
+		c.note(m, importer.Replaced, "routes of the streams that use it")
 	}
 }
 
@@ -110,7 +111,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		case "listen":
 			l, note := parseListen(a)
 			if l.addr == "" {
-				c.note(e, Unsupported, note)
+				c.note(e, importer.Unsupported, note)
 				continue
 			}
 			listens = append(listens, l)
@@ -119,63 +120,63 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			target := firstArg(a)
 			if m, ok := sniMaps[target]; ok {
 				c.sniRoutes(m, &sp)
-				c.note(e, Converted, "")
+				c.note(e, importer.Converted, "")
 				continue
 			}
 			pass = e
 		case "ssl_preread":
 			sp.SSLPreread = firstArg(a) == "on"
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_protocol":
 			v := firstArg(a)
 			sp.ProxyProtocol = v == "on" || v == "v2"
 			sp.ProxyProtocolV2 = v == "v2"
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_protocol_timeout":
 			sp.ProxyProtocolTimeout = duration(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "set_real_ip_from":
 			if firstArg(a) == "unix:" {
-				c.note(e, Replaced, unixRealIP)
+				c.note(e, importer.Replaced, unixRealIP)
 				continue
 			}
 			sp.RealIPFrom = append(sp.RealIPFrom, firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_timeout":
 			sp.Timeout = duration(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_connect_timeout":
 			sp.ConnectTimeout = duration(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_responses":
 			n := atou(firstArg(a))
 			sp.Responses = &n
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_next_upstream":
 			sp.NoNextUpstream = firstArg(a) == "off"
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_next_upstream_tries":
 			sp.Tries = atou(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_next_upstream_timeout":
 			sp.NextUpstreamTimeout = zeroOff(duration(firstArg(a)))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_socket_keepalive":
 			sp.SocketKeepalive = firstArg(a) == "on"
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_socket_rcvbuf", "proxy_socket_sndbuf":
 			sp.Socket = socketBuffer(sp.Socket, e.Name, firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_bind":
 			switch {
 			case len(a) > 2 || len(a) == 2 && a[1] != "transparent":
-				c.note(e, Unsupported, "takes an address and optionally transparent")
+				c.note(e, importer.Unsupported, "takes an address and optionally transparent")
 			case firstArg(a) == "off":
 				sp.Bind, sp.BindTransparent = "", false
-				c.note(e, Converted, "")
+				c.note(e, importer.Converted, "")
 			default:
 				sp.Bind, sp.BindTransparent = firstArg(a), len(a) == 2
-				c.note(e, Converted, "")
+				c.note(e, importer.Converted, "")
 			}
 		case "proxy_upload_rate", "proxy_download_rate":
 			v := firstArg(a)
@@ -187,50 +188,50 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			} else {
 				sp.DownloadRate = v
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_requests":
 			sp.Requests = atou(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "proxy_half_close":
 			sp.HalfClose = firstArg(a) == "on"
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "set":
 			if len(a) != 2 || !strings.HasPrefix(a[0], "$") {
-				c.note(e, Unsupported, "needs a $variable and a value")
+				c.note(e, importer.Unsupported, "needs a $variable and a value")
 				continue
 			}
 			sp.Sets = append(sp.Sets, model.RewriteSet{Variable: a[0][1:], Value: a[1]})
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "return":
 			v := firstArg(a)
 			sp.Return = &v
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "pass":
 			sp.Pass = firstArg(a)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "allow", "deny":
 			rules = append(rules[:len(rules):len(rules)], model.IPRule{Action: e.Name, From: firstArg(a)})
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "limit_conn":
 			if _, ok := c.connZones[firstArg(a)]; !ok {
-				c.note(e, Unsupported, "zone is not defined")
+				c.note(e, importer.Unsupported, "zone is not defined")
 				continue
 			}
 			limits = append(limits, limitConn{firstArg(a), atou(a[len(a)-1])})
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "access_log":
 			if firstArg(a) == "off" {
 				log = nil
 			} else {
 				log = c.streamLog(e)
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "ssl_certificate":
 			cert = firstArg(a)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "ssl_certificate_key":
 			key = firstArg(a)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "ssl_protocols", "ssl_ciphers", "ssl_prefer_server_ciphers", "ssl_ecdh_curve", "ssl_session_tickets",
 			"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth", "ssl_conf_command",
 			"ssl_session_timeout", "ssl_session_ticket_key", "ssl_crl", "ssl_stapling", "ssl_stapling_verify", "ssl_trusted_certificate",
@@ -239,33 +240,33 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			c.tlsDirective(e, &tls)
 		case "ssl_alpn":
 			sp.ALPN = slices.Clone(a)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "ssl_reject_handshake":
 			sp.RejectHandshake = firstArg(a) == "on"
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "ssl_stapling_file":
 			if der, ok := c.lookupFile(firstArg(a)); ok {
 				ocsp = der
-				c.note(e, Converted, "")
+				c.note(e, importer.Converted, "")
 			} else {
-				c.note(e, ConvertedWithNote, "the response file is not in the upload")
+				c.note(e, importer.ConvertedWithNote, "the response file is not in the upload")
 			}
 		case "error_log", "open_log_file_cache":
-			c.note(e, Replaced, "the proxy logs errors to stderr and keeps access log files open")
+			c.note(e, importer.Replaced, "the proxy logs errors to stderr and keeps access log files open")
 		case "ssl_password_file":
 			passwords = c.passwordFile(e)
 		case "ssl_certificate_cache":
-			c.note(e, Replaced, "certificates are read once per snapshot")
+			c.note(e, importer.Replaced, "certificates are read once per snapshot")
 		case "resolver", "resolver_timeout":
 			res = levelResolver(res, e)
-			c.note(e, Replaced, "only for proxy_pass with variables; upstream resolve targets use the stream block's resolver or their own")
+			c.note(e, importer.Replaced, "only for proxy_pass with variables; upstream resolve targets use the stream block's resolver or their own")
 		case "tcp_nodelay", "proxy_buffer_size", "preread_buffer_size", "preread_timeout",
 			"proxy_downstream_buffer", "proxy_upstream_buffer", "variables_hash_max_size", "variables_hash_bucket_size",
 			"server_names_hash_max_size", "server_names_hash_bucket_size", "map_hash_max_size", "map_hash_bucket_size":
-			c.note(e, Replaced, "fixed in the proxy")
+			c.note(e, importer.Replaced, "fixed in the proxy")
 		default:
 			if !strings.HasPrefix(e.Name, "proxy_ssl") {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 			}
 		}
 	}
@@ -273,7 +274,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		// nginx refuses two content handlers in one server.
 		for _, e := range d.Block {
 			if e.Name == "proxy_pass" {
-				c.note(e, Unsupported, "a server with return or pass cannot also proxy_pass")
+				c.note(e, importer.Unsupported, "a server with return or pass cannot also proxy_pass")
 			}
 		}
 		pass, sp.Routes = nil, nil
@@ -286,7 +287,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			note = "without a resolver only upstream names and IP addresses work, as in nginx"
 		}
 		if strings.HasPrefix(target, "unix:") {
-			c.note(pass, Unsupported, "unix sockets are not supported")
+			c.note(pass, importer.Unsupported, "unix sockets are not supported")
 			break
 		}
 		up, tlsNote := c.dynamicUpstream(res, ssl.on, &ssl)
@@ -294,9 +295,9 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			note = strings.TrimPrefix(note+"; "+tlsNote, "; ")
 		}
 		if note == "" {
-			c.note(pass, Converted, "")
+			c.note(pass, importer.Converted, "")
 		} else {
-			c.note(pass, ConvertedWithNote, note)
+			c.note(pass, importer.ConvertedWithNote, note)
 		}
 		sp.Routes = append(sp.Routes, model.StreamRoute{Upstream: up, Target: target})
 	case pass != nil:
@@ -327,7 +328,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 			s.Spec.Protocol = model.StreamUDP
 			s.Spec.HalfClose = false
 			if s.Spec.Pass != "" {
-				c.note(d, ConvertedWithNote, "pass is only for TCP; the UDP listen "+l.addr+" is dropped")
+				c.note(d, importer.ConvertedWithNote, "pass is only for TCP; the UDP listen "+l.addr+" is dropped")
 				continue
 			}
 		} else if s.Spec.Responses != nil || s.Spec.Requests != 0 {
@@ -350,7 +351,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 					c.certByID(id).Spec.OCSPResponse = base64.StdEncoding.EncodeToString([]byte(ocsp))
 				}
 			} else {
-				c.note(d, ConvertedWithNote, note)
+				c.note(d, importer.ConvertedWithNote, note)
 			}
 			s.Spec.TLS = &t
 		}
@@ -368,7 +369,7 @@ func (c *converter) streamServer(d *Directive, log *model.AccessLogPolicy, rules
 		}
 		c.cfg.Streams = append(c.cfg.Streams, s)
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 // sniRoutes turns map $ssl_preread_server_name $x { name upstream; }
@@ -387,7 +388,7 @@ func (c *converter) sniRoutes(m *Directive, sp *model.StreamSpec) {
 		}
 		up, ok := c.upstreams[e.Args[0]]
 		if !ok {
-			c.note(e, Unsupported, "map value "+e.Args[0]+" is not an upstream")
+			c.note(e, importer.Unsupported, "map value "+e.Args[0]+" is not an upstream")
 			continue
 		}
 		if e.Name == "default" {

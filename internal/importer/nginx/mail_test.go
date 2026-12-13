@@ -4,6 +4,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
@@ -56,10 +57,10 @@ mail {
 	}
 	var unsupported []string
 	for _, e := range rep.Entries {
-		if e.Class == Unsupported {
+		if e.Class == importer.Unsupported {
 			unsupported = append(unsupported, e.Directive)
 		}
-		if e.Directive == "proxy" && e.Class != Replaced {
+		if e.Directive == "proxy" && e.Class != importer.Replaced {
 			t.Errorf("proxy: %+v", e)
 		}
 	}

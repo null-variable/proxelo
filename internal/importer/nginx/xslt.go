@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
@@ -21,7 +22,7 @@ func (c *converter) xslt(d *Directive, s *scope) {
 	switch d.Name {
 	case "xslt_stylesheet":
 		if len(a) == 0 {
-			c.note(d, Unsupported, "needs a stylesheet")
+			c.note(d, importer.Unsupported, "needs a stylesheet")
 			return
 		}
 		p := a[0]
@@ -31,7 +32,7 @@ func (c *converter) xslt(d *Directive, s *scope) {
 		x.Sheets = append(slices.Clip(fresh(s, "xslt_stylesheet", x.Sheets)), model.XSLTSheet{Path: p, Params: a[1:]})
 	case "xslt_param", "xslt_string_param":
 		if len(a) != 2 {
-			c.note(d, Unsupported, "needs a name and a value")
+			c.note(d, importer.Unsupported, "needs a name and a value")
 			return
 		}
 		x.Params = append(slices.Clip(fresh(s, "xslt_param", x.Params)), model.XSLTParam{
@@ -41,7 +42,7 @@ func (c *converter) xslt(d *Directive, s *scope) {
 		x.Types = append(slices.Clip(fresh(s, "xslt_types", x.Types)), a...)
 	case "xml_entities":
 		if len(a) != 1 || !strings.HasPrefix(a[0], "/") {
-			c.note(d, Unsupported, "takes an absolute path; nginx reads a relative one from its working directory")
+			c.note(d, importer.Unsupported, "takes an absolute path; nginx reads a relative one from its working directory")
 			return
 		}
 		x.Entities = a[0]
@@ -50,5 +51,5 @@ func (c *converter) xslt(d *Directive, s *scope) {
 	case "xslt_last_modified":
 		x.LastModified = firstArg(a) == "on"
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }

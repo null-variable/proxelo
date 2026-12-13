@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
@@ -51,7 +52,7 @@ func cloneMap[V any](m map[model.MailProtocol]V) map[model.MailProtocol]V {
 }
 
 func (c *converter) mail(b *Directive) {
-	c.note(b, Converted, "")
+	c.note(b, importer.Converted, "")
 	lvl := mailLevel{caps: map[model.MailProtocol][]string{}, auth: map[model.MailProtocol][]string{}, buffers: map[model.MailProtocol]string{}}
 	var servers []*Directive
 	for _, d := range b.Block {
@@ -73,7 +74,7 @@ func (c *converter) mailDirective(e *Directive, l *mailLevel) {
 	sp := &l.spec
 	v := firstArg(a)
 	on := v == "on"
-	ok := func() { c.note(e, Converted, "") }
+	ok := func() { c.note(e, importer.Converted, "") }
 	switch e.Name {
 	case "server_name":
 		sp.ServerName = v
@@ -86,7 +87,7 @@ func (c *converter) mailDirective(e *Directive, l *mailLevel) {
 		ok()
 	case "auth_http_header":
 		if len(a) != 2 {
-			c.note(e, Unsupported, "needs a name and a value")
+			c.note(e, importer.Unsupported, "needs a name and a value")
 			return
 		}
 		sp.AuthHTTPHeaders = append(sp.AuthHTTPHeaders, model.HeaderValue{Name: a[0], Value: a[1]})
@@ -102,7 +103,7 @@ func (c *converter) mailDirective(e *Directive, l *mailLevel) {
 		ok()
 	case "proxy":
 		// nginx parses it and never reads it: proxying is always on.
-		c.note(e, Replaced, "mail servers always proxy")
+		c.note(e, importer.Replaced, "mail servers always proxy")
 	case "proxy_buffer":
 		sp.ProxyBuffer = v
 		ok()
@@ -123,7 +124,7 @@ func (c *converter) mailDirective(e *Directive, l *mailLevel) {
 		ok()
 	case "set_real_ip_from":
 		if v == "unix:" {
-			c.note(e, Replaced, unixRealIP)
+			c.note(e, importer.Replaced, unixRealIP)
 			return
 		}
 		sp.RealIPFrom = append(sp.RealIPFrom, v)
@@ -136,7 +137,7 @@ func (c *converter) mailDirective(e *Directive, l *mailLevel) {
 		}
 		sp.Resolver = levelResolver(sp.Resolver, e)
 		if note := resolverNote(a); note != "" {
-			c.note(e, ConvertedWithNote, note)
+			c.note(e, importer.ConvertedWithNote, note)
 		} else {
 			ok()
 		}
@@ -179,9 +180,9 @@ func (c *converter) mailDirective(e *Directive, l *mailLevel) {
 		"ssl_certificate_compression":
 		c.tlsDirective(e, &l.tls)
 	case "error_log":
-		c.note(e, Replaced, "the proxy logs errors to stderr")
+		c.note(e, importer.Replaced, "the proxy logs errors to stderr")
 	default:
-		c.note(e, Unsupported, "")
+		c.note(e, importer.Unsupported, "")
 	}
 }
 
@@ -202,20 +203,20 @@ func (c *converter) mailServer(d *Directive, lvl mailLevel) {
 				if note == "" {
 					note = "mail listens on TCP only"
 				}
-				c.note(e, Unsupported, note)
+				c.note(e, importer.Unsupported, note)
 				continue
 			}
 			listens = append(listens, l)
 			c.noteOr(e, note)
 		case "protocol":
 			protocol = model.MailProtocol(firstArg(e.Args))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		default:
 			c.mailDirective(e, &lvl)
 		}
 	}
 	if len(listens) == 0 {
-		c.note(d, Unsupported, "a mail server needs a listen")
+		c.note(d, importer.Unsupported, "a mail server needs a listen")
 		return
 	}
 	if protocol == "" {
@@ -224,7 +225,7 @@ func (c *converter) mailServer(d *Directive, lvl mailLevel) {
 		protocol = mailDefaultPorts[port]
 	}
 	if protocol == "" {
-		c.note(d, Unsupported, "protocol is not set and the port names none")
+		c.note(d, importer.Unsupported, "protocol is not set and the port names none")
 		return
 	}
 	sp := lvl.spec
@@ -244,7 +245,7 @@ func (c *converter) mailServer(d *Directive, lvl mailLevel) {
 	if needTLS {
 		id, note := c.certificate(lvl.cert, lvl.key)
 		if id == "" {
-			c.note(d, Unsupported, note)
+			c.note(d, importer.Unsupported, note)
 			return
 		}
 		certID = id
@@ -274,7 +275,7 @@ func (c *converter) mailServer(d *Directive, lvl mailLevel) {
 		}
 		c.cfg.Mails = append(c.cfg.Mails, m)
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 // mailAuthMethods turns nginx's pop3_auth/imap_auth/smtp_auth values into

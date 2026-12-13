@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/null-variable/proxelo/internal/compile"
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
@@ -180,7 +181,7 @@ func same(a, b any) bool {
 // oidcProvider reads an nginx Plus oidc_provider block.
 func (c *converter) oidcProvider(d *Directive) {
 	if len(d.Args) != 1 {
-		c.note(d, Unsupported, "needs a name")
+		c.note(d, importer.Unsupported, "needs a name")
 		return
 	}
 	o := &model.OIDCPolicy{}
@@ -210,16 +211,16 @@ func (c *converter) oidcProvider(d *Directive) {
 		case "post_logout_uri":
 			o.PostLogoutURI = v
 		default:
-			c.note(x, Unsupported, "")
+			c.note(x, importer.Unsupported, "")
 			continue
 		}
-		c.note(x, Converted, "")
+		c.note(x, importer.Converted, "")
 	}
 	if strings.Contains(o.ClientSecret, "$") {
-		c.note(d, ConvertedWithNote, "client_secret from a variable; set it in the oidc policy")
+		c.note(d, importer.ConvertedWithNote, "client_secret from a variable; set it in the oidc policy")
 		o.ClientSecret = ""
 	} else {
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 	}
 	if c.oidcProviders == nil {
 		c.oidcProviders = map[string]*model.OIDCPolicy{}
@@ -231,7 +232,7 @@ func (c *converter) oidcProvider(d *Directive) {
 // proxy_cache directives start from.
 func (c *converter) cachePath(d *Directive) {
 	if len(d.Args) < 2 {
-		c.note(d, Unsupported, "needs a path and keys_zone=")
+		c.note(d, importer.Unsupported, "needs a path and keys_zone=")
 		return
 	}
 	z := &model.CachePolicy{Path: d.Args[0]}
@@ -263,7 +264,7 @@ func (c *converter) cachePath(d *Directive) {
 		}
 	}
 	if name == "" {
-		c.note(d, Unsupported, "needs keys_zone=")
+		c.note(d, importer.Unsupported, "needs keys_zone=")
 		return
 	}
 	c.cacheZones[name] = z
@@ -283,7 +284,7 @@ func (c *converter) cacheDirective(d *Directive, u *upstreamSettings, rest strin
 		case firstArg(a) == "off":
 			u.cacheZone = ""
 		case c.cacheZones[firstArg(a)] == nil:
-			c.note(d, Unsupported, "zone "+firstArg(a)+" not defined, or named by a variable")
+			c.note(d, importer.Unsupported, "zone "+firstArg(a)+" not defined, or named by a variable")
 			return
 		default:
 			// As in nginx, a level's cache turns off the inherited store.
@@ -317,7 +318,7 @@ func (c *converter) cacheDirective(d *Directive, u *upstreamSettings, rest strin
 	case "cache_bypass", "no_cache":
 		expr := varsExpr(a)
 		if expr == "" {
-			c.note(d, Unsupported, "only $arg_ and $http_ variables become conditions")
+			c.note(d, importer.Unsupported, "only $arg_ and $http_ variables become conditions")
 			return
 		}
 		if rest == "cache_bypass" {

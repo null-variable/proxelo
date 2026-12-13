@@ -11,44 +11,16 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
-
-// Class is how a directive was carried over.
-type Class string
-
-const (
-	// Same meaning in Proxelo.
-	Converted Class = "converted"
-	// Converted; the operator should check something.
-	ConvertedWithNote Class = "convertedWithNote"
-	// Expressed another way, or replaced by Proxelo's own mechanism.
-	Replaced Class = "replaced"
-	// Not carried over; the configuration behaves differently without it.
-	Unsupported Class = "unsupported"
-)
-
-// Entry is one line of the conversion report.
-type Entry struct {
-	File      string `json:"file"`
-	Line      int    `json:"line"`
-	Directive string `json:"directive"`
-	Class     Class  `json:"class"`
-	Note      string `json:"note,omitempty"`
-}
-
-// Report lists every directive by class, in file order.
-type Report struct {
-	Entries []Entry       `json:"entries"`
-	Counts  map[Class]int `json:"counts"`
-}
 
 // converter holds what one conversion has made so far. Files the
 // configuration names (certificates, user files) are read from the upload.
 type converter struct {
 	files  Files
 	cfg    model.Config
-	report Report
+	report importer.Report
 	// The http block's scope and the policies it sets, which every site
 	// starts with.
 	httpScope    scope
@@ -64,7 +36,7 @@ type converter struct {
 	// Certificate (cert, key path) to ID.
 	certs map[[2]string]string
 	// Names taken per kind, for unique resource names.
-	names map[string]map[string]bool
+	names importer.Names
 	// Zones by name (limit_req_zone, limit_conn_zone).
 	reqZones  map[string]*model.RateLimitPolicy
 	connZones map[string]*model.ConnLimitPolicy
@@ -98,7 +70,7 @@ type logFormat struct {
 // Convert turns a parsed configuration into resources. Resources get fresh
 // IDs. The report classifies every directive; a nil error with Unsupported
 // entries means the conversion is partial.
-func Convert(tree []*Directive, files Files) (model.Config, Report) {
+func Convert(tree []*Directive, files Files) (model.Config, importer.Report) {
 	c := &converter{
 		files:      files,
 		upstreams:  map[string]string{},
@@ -107,14 +79,14 @@ func Convert(tree []*Directive, files Files) (model.Config, Report) {
 		certs:      map[[2]string]string{},
 		upTLS:      map[string][]tlsVariant{},
 		dynamics:   map[string]string{},
-		names:      map[string]map[string]bool{},
+		names:      importer.Names{},
 		reqZones:   map[string]*model.RateLimitPolicy{},
 		connZones:  map[string]*model.ConnLimitPolicy{},
 		cacheZones: map[string]*model.CachePolicy{},
 		policies:   map[string]string{},
 		formats:    map[string]logFormat{},
 	}
-	c.report.Counts = map[Class]int{}
+	c.report.Counts = map[importer.Class]int{}
 	for _, d := range tree {
 		switch d.Name {
 		case "http":
@@ -122,48 +94,47 @@ func Convert(tree []*Directive, files Files) (model.Config, Report) {
 		case "stream":
 			c.stream(d)
 		case "events":
-			c.note(d, Replaced, "the proxy sizes its event loop itself")
+			c.note(d, importer.Replaced, "the proxy sizes its event loop itself")
 			for _, e := range d.Block {
 				switch e.Name {
 				case "worker_connections":
-					c.note(e, Replaced, "proxelo-proxy run --connections limits client connections for the whole process")
+					c.note(e, importer.Replaced, "proxelo-proxy run --connections limits client connections for the whole process")
 				case "debug_connection":
-					c.note(e, Replaced, "the proxy has no debug log")
+					c.note(e, importer.Replaced, "the proxy has no debug log")
 				default:
-					c.note(e, Replaced, "the proxy sizes its event loop itself")
-					c.skipAll(e.Block, Replaced, "the proxy sizes its event loop itself")
+					c.note(e, importer.Replaced, "the proxy sizes its event loop itself")
+					c.skipAll(e.Block, importer.Replaced, "the proxy sizes its event loop itself")
 				}
 			}
 		case "load_module":
 			if builtinModules[path.Base(firstArg(d.Args))] {
-				c.note(d, Replaced, "the proxy has this module built in")
+				c.note(d, importer.Replaced, "the proxy has this module built in")
 			} else {
-				c.note(d, Unsupported, "third-party C modules are not loaded; port the logic to a WASM plugin")
+				c.note(d, importer.Unsupported, "third-party C modules are not loaded; port the logic to a WASM plugin")
 			}
 		case "worker_processes", "worker_cpu_affinity", "worker_rlimit_nofile", "worker_priority",
 			"user", "pid", "daemon", "master_process", "lock_file",
 			"working_directory", "env", "thread_pool", "pcre_jit", "timer_resolution", "ssl_engine",
 			"worker_rlimit_core", "debug_points":
-			c.note(d, Replaced, "process settings belong to the proxelo up service and the systemd unit")
+			c.note(d, importer.Replaced, "process settings belong to the proxelo up service and the systemd unit")
 		case "worker_shutdown_timeout":
-			c.note(d, Replaced, "proxelo-proxy run --drain sets how long open connections may finish")
+			c.note(d, importer.Replaced, "proxelo-proxy run --drain sets how long open connections may finish")
 		case "error_log":
-			c.note(d, Replaced, "the proxy logs errors to stderr")
+			c.note(d, importer.Replaced, "the proxy logs errors to stderr")
 		case "mail":
 			c.mail(d)
 		default:
-			c.note(d, Unsupported, "")
+			c.note(d, importer.Unsupported, "")
 		}
 	}
 	return c.cfg, c.report
 }
 
-func (c *converter) note(d *Directive, class Class, note string) {
-	c.report.Entries = append(c.report.Entries, Entry{File: d.File, Line: d.Line, Directive: d.Name, Class: class, Note: note})
-	c.report.Counts[class]++
+func (c *converter) note(d *Directive, class importer.Class, note string) {
+	c.report.Add(importer.Entry{File: d.File, Line: d.Line, Directive: d.Name, Class: class, Note: note})
 }
 
-func (c *converter) skipAll(ds []*Directive, class Class, note string) {
+func (c *converter) skipAll(ds []*Directive, class importer.Class, note string) {
 	for _, d := range ds {
 		c.note(d, class, note)
 		c.skipAll(d.Block, class, note)
@@ -171,41 +142,7 @@ func (c *converter) skipAll(ds []*Directive, class Class, note string) {
 }
 
 // name returns a unique resource name for kind based on s.
-func (c *converter) name(kind, s string) string {
-	s = strings.ToLower(s)
-	var b strings.Builder
-	dash := false
-	for _, r := range s {
-		switch {
-		case r >= 'a' && r <= 'z' || r >= '0' && r <= '9':
-			b.WriteRune(r)
-			dash = false
-		default:
-			if b.Len() > 0 && !dash {
-				b.WriteByte('-')
-				dash = true
-			}
-		}
-	}
-	n := strings.Trim(b.String(), "-")
-	if len(n) > 55 {
-		n = strings.Trim(n[:55], "-")
-	}
-	if n == "" {
-		n = kind
-	}
-	taken := c.names[kind]
-	if taken == nil {
-		taken = map[string]bool{}
-		c.names[kind] = taken
-	}
-	out := n
-	for i := 2; taken[out]; i++ {
-		out = fmt.Sprintf("%s-%d", n, i)
-	}
-	taken[out] = true
-	return out
-}
+func (c *converter) name(kind, s string) string { return c.names.Unique(kind, s) }
 
 func meta(k model.Kind, name string) model.Meta {
 	return model.Meta{ID: k.NewID(), Name: name}
@@ -445,7 +382,7 @@ func cloneCache(c model.CachePolicy) model.CachePolicy {
 }
 
 func (c *converter) http(h *Directive) {
-	c.note(h, Converted, "")
+	c.note(h, importer.Converted, "")
 	top := scope{set: map[string]bool{}}
 	var servers []*Directive
 	var geoip geoipBlock
@@ -474,7 +411,7 @@ func (c *converter) http(h *Directive) {
 		case "json_set":
 			c.jsonSet(d, h)
 		case "json_max_depth":
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		}
 	}
 	c.geoipLookups(&geoip, false)
@@ -489,10 +426,10 @@ func (c *converter) http(h *Directive) {
 		case "resolver", "resolver_timeout":
 			// blockResolver hands it to the upstreams.
 			top.resolver = levelResolver(top.resolver, d)
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		default:
 			if !c.serverTLS(d, &c.httpTLS) && !c.common(d, &top) {
-				c.note(d, Unsupported, "")
+				c.note(d, importer.Unsupported, "")
 			}
 		}
 	}
@@ -531,7 +468,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.sslPasswords = c.passwordFile(d)
 		return true
 	case "ssl_certificate_cache":
-		c.note(d, Replaced, "certificates are read once per snapshot")
+		c.note(d, importer.Replaced, "certificates are read once per snapshot")
 		return true
 	case "root":
 		s.root, s.alias = arg(0), ""
@@ -565,11 +502,11 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "ssi_last_modified":
 		s.ssi.LastModified = arg(0) == "on"
 	case "ssi_min_file_chunk", "ssi_ignore_recycled_buffers":
-		c.note(d, Replaced, "buffers are handled by the proxy")
+		c.note(d, importer.Replaced, "buffers are handled by the proxy")
 		return true
 	case "charset", "source_charset":
 		if strings.Contains(arg(0), "$") {
-			c.note(d, Unsupported, "a charset from a variable")
+			c.note(d, importer.Unsupported, "a charset from a variable")
 			return true
 		}
 		if d.Name == "charset" {
@@ -692,7 +629,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		case "dav_access":
 			acc, ok := davAccess(a)
 			if !ok {
-				c.note(d, Unsupported, "could not read the permissions")
+				c.note(d, importer.Unsupported, "could not read the permissions")
 				return true
 			}
 			dv.Access = acc
@@ -713,7 +650,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		}
 	case "proxy_set_header", "grpc_set_header":
 		if slices.Contains(model.ReservedHeaders, strings.ToLower(arg(0))) {
-			c.note(d, Replaced, arg(0)+" is set by the proxy")
+			c.note(d, importer.Replaced, arg(0)+" is set by the proxy")
 			return true
 		}
 		// One list for both: a location passes to one of them.
@@ -721,7 +658,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "error_page":
 		ep, ok := errorPage(a)
 		if !ok {
-			c.note(d, Unsupported, "could not read the codes and target")
+			c.note(d, importer.Unsupported, "could not read the codes and target")
 			return true
 		}
 		s.errorPages = append(slices.Clip(fresh(s, "error_page", s.errorPages)), ep)
@@ -742,13 +679,13 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			}
 		}
 		if _, ok := c.reqZones[lr.zone]; !ok {
-			c.note(d, Unsupported, "zone "+lr.zone+" is not defined")
+			c.note(d, importer.Unsupported, "zone "+lr.zone+" is not defined")
 			return true
 		}
 		s.limitReq = append(slices.Clip(fresh(s, "limit_req", s.limitReq)), lr)
 	case "limit_conn":
 		if _, ok := c.connZones[arg(0)]; !ok {
-			c.note(d, Unsupported, "zone "+arg(0)+" is not defined")
+			c.note(d, importer.Unsupported, "zone "+arg(0)+" is not defined")
 			return true
 		}
 		s.limitConn = append(slices.Clip(fresh(s, "limit_conn", s.limitConn)), limitConn{arg(0), atou(arg(1))})
@@ -769,7 +706,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		c.limitNote(d, s, "limit_conn")
 		return true
 	case "limit_req_log_level", "limit_conn_log_level":
-		c.note(d, Replaced, "rejections are not written to an error log; the access log has their status")
+		c.note(d, importer.Replaced, "rejections are not written to an error log; the access log has their status")
 		return true
 	case "auth_basic":
 		if arg(0) == "off" {
@@ -780,7 +717,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "auth_basic_user_file":
 		users, err := c.htpasswd(arg(0))
 		if err != "" {
-			c.note(d, ConvertedWithNote, err+"; add the users to the basicAuth policy")
+			c.note(d, importer.ConvertedWithNote, err+"; add the users to the basicAuth policy")
 			return true
 		}
 		s.basicUsers = users
@@ -792,7 +729,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			if arg(1) != "" {
 				tok, ok := strings.CutPrefix(arg(1), "token=")
 				if !ok {
-					c.note(d, Unsupported, "expected token=$variable")
+					c.note(d, importer.Unsupported, "expected token=$variable")
 					return true
 				}
 				s.jwt.Token = tok
@@ -801,23 +738,23 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "auth_jwt_key_file":
 		src, ok := c.lookupFile(arg(0))
 		if !ok {
-			c.note(d, ConvertedWithNote, "key file "+arg(0)+" is not in the upload; add the keys to the jwt policy")
+			c.note(d, importer.ConvertedWithNote, "key file "+arg(0)+" is not in the upload; add the keys to the jwt policy")
 			return true
 		}
 		s.jwt.JWKS = src
 	case "auth_jwt_key_request":
-		c.note(d, ConvertedWithNote, "set jwt.jwksUrl to the URL the location fetches")
+		c.note(d, importer.ConvertedWithNote, "set jwt.jwksUrl to the URL the location fetches")
 		return true
 	case "auth_jwt_key_cache":
 		s.jwt.KeyCache = duration(arg(0))
 	case "auth_jwt_leeway":
 		s.jwt.Leeway = duration(arg(0))
 	case "auth_jwt_require", "auth_jwt_claim_set", "auth_jwt_header_set":
-		c.note(d, Replaced, "claims are variables $jwt_claim_<name>; issuer and audiences are jwt policy settings")
+		c.note(d, importer.Replaced, "claims are variables $jwt_claim_<name>; issuer and audiences are jwt policy settings")
 		return true
 	case "auth_jwt_type":
 		if arg(0) != "" && arg(0) != "signed" {
-			c.note(d, Unsupported, "only signed tokens (JWS) are verified")
+			c.note(d, importer.Unsupported, "only signed tokens (JWS) are verified")
 			return true
 		}
 	case "auth_oidc":
@@ -826,7 +763,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		} else if _, ok := c.oidcProviders[arg(0)]; ok {
 			s.oidc = arg(0)
 		} else {
-			c.note(d, Unsupported, "oidc_provider "+arg(0)+" is not defined")
+			c.note(d, importer.Unsupported, "oidc_provider "+arg(0)+" is not defined")
 			return true
 		}
 	case "auth_request":
@@ -835,10 +772,10 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		} else {
 			s.authRequest = arg(0)
 		}
-		c.note(d, ConvertedWithNote, "the check location's proxy_pass becomes a forwardAuth policy")
+		c.note(d, importer.ConvertedWithNote, "the check location's proxy_pass becomes a forwardAuth policy")
 		return true
 	case "auth_request_set":
-		c.note(d, Replaced, "copied response headers are available as $auth_resp_<name>; list them in forwardAuth.copyHeaders")
+		c.note(d, importer.Replaced, "copied response headers are available as $auth_resp_<name>; list them in forwardAuth.copyHeaders")
 		return true
 	case "access_log":
 		if arg(0) == "off" {
@@ -856,14 +793,14 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		} else if f, ok := c.formats[arg(1)]; ok {
 			l.Format, l.EscapeJSON, l.EscapeNone = f.format, f.json, f.none
 		} else if arg(1) != "" && arg(1) != "combined" {
-			c.note(d, ConvertedWithNote, "log format "+arg(1)+" is not defined; combined is used")
+			c.note(d, importer.ConvertedWithNote, "log format "+arg(1)+" is not defined; combined is used")
 			s.accessLog, s.logOff = l, false
 			return true
 		}
 		if !strings.HasPrefix(l.Path, "/") && l.Path != "stdout" && l.Path != "stderr" {
 			l.Path = "/var/log/nginx/" + l.Path
 			s.accessLog, s.logOff = l, false
-			c.note(d, ConvertedWithNote, "relative path resolved against /var/log/nginx")
+			c.note(d, importer.ConvertedWithNote, "relative path resolved against /var/log/nginx")
 			return true
 		}
 		logParams(l, a[min(len(a), opts):])
@@ -914,7 +851,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			g.Disable = strings.Join(res, "|")
 		}
 	case "gzip_buffers", "gzip_window", "gzip_hash":
-		c.note(d, Replaced, "buffers are sized by the proxy")
+		c.note(d, importer.Replaced, "buffers are sized by the proxy")
 		return true
 	case "slice":
 		if arg(0) == "0" {
@@ -922,7 +859,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		} else {
 			s.up[modProxy].cache.Slice = arg(0)
 		}
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 		return true
 	case "limit_rate":
 		s.rate = arg(0)
@@ -952,7 +889,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		case len(a) == 2:
 			r.Rules = append(r.Rules, headerRewrite(a[0], a[1], true))
 		default:
-			c.note(d, Unsupported, "")
+			c.note(d, importer.Unsupported, "")
 			return true
 		}
 		// Rules without "default" drop the default rule, as in nginx.
@@ -970,7 +907,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			// A domain regex is ~ only, caseless.
 			*list = append(*list, headerRewrite(a[0], a[1], d.Name == "proxy_cookie_path"))
 		default:
-			c.note(d, Unsupported, "")
+			c.note(d, importer.Unsupported, "")
 			return true
 		}
 	case "proxy_cookie_flags":
@@ -985,7 +922,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			}
 			s.cookies.Flags = append(s.cookies.Flags, f)
 		default:
-			c.note(d, Unsupported, "")
+			c.note(d, importer.Unsupported, "")
 			return true
 		}
 	case "fastcgi_param", "uwsgi_param", "scgi_param":
@@ -997,7 +934,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.splitPath = arg(0)
 	case "set_real_ip_from":
 		if arg(0) == "unix:" {
-			c.note(d, Replaced, unixRealIP)
+			c.note(d, importer.Replaced, unixRealIP)
 			return true
 		}
 		if s.realIP == nil {
@@ -1060,7 +997,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		for _, x := range a[1:] {
 			from, ok := strings.CutPrefix(x, "from=")
 			if !ok || ds.Mode == "off" {
-				c.note(d, Unsupported, "could not read "+x)
+				c.note(d, importer.Unsupported, "could not read "+x)
 				return true
 			}
 			ds.From = from
@@ -1106,7 +1043,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		case strings.HasPrefix(v, "/"):
 			s.http.PostAction = &model.PostAction{URI: v}
 		default:
-			c.note(d, Unsupported, "not a path or a named location")
+			c.note(d, importer.Unsupported, "not a path or a named location")
 			return true
 		}
 	case "early_hints":
@@ -1131,45 +1068,45 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		return true
 	case "http2_max_concurrent_streams":
 		s.h2Streams = atou(arg(0))
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 		return true
 	case "http3_hq":
 		s.quic.HQ = arg(0) == "on"
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 		return true
 	case "quic_retry":
 		s.quic.Retry = arg(0) == "on"
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 		return true
 	case "quic_gso":
 		s.quic.GSO = arg(0) == "on"
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 		return true
 	case "http3_stream_buffer_size":
 		if n, err := model.ParseSize(arg(0)); err != nil || n == 0 {
-			c.note(d, Unsupported, "takes a nonzero size")
+			c.note(d, importer.Unsupported, "takes a nonzero size")
 			return true
 		}
 		s.quic.StreamBufferSize = arg(0)
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 		return true
 	case "quic_host_key":
 		key, ok := c.lookupFile(arg(0))
 		switch {
 		case !ok:
-			c.note(d, ConvertedWithNote, "the key file is not in the upload; the key is random")
+			c.note(d, importer.ConvertedWithNote, "the key file is not in the upload; the key is random")
 		case key == "":
-			c.note(d, Unsupported, "the key file is empty")
+			c.note(d, importer.Unsupported, "the key file is empty")
 		default:
 			s.quic.HostKey = base64.StdEncoding.EncodeToString([]byte(key))
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		}
 		return true
 	case "http2_push", "http2_push_preload", "http2_max_concurrent_pushes":
-		c.note(d, Replaced, "obsolete in nginx; server push is not supported")
+		c.note(d, importer.Replaced, "obsolete in nginx; server push is not supported")
 		return true
 	case "http2_recv_timeout", "http2_idle_timeout", "http2_max_requests":
-		c.note(d, Replaced, "obsolete in nginx; client_header_timeout, keepalive_timeout and keepalive_requests apply")
+		c.note(d, importer.Replaced, "obsolete in nginx; client_header_timeout, keepalive_timeout and keepalive_requests apply")
 		return true
 	case "large_client_header_buffers":
 		// n buffers of size: each line fits one, the head n of them.
@@ -1204,30 +1141,30 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		"scgi_buffers", "scgi_buffer_size", "scgi_busy_buffers_size", "scgi_max_temp_file_size", "scgi_temp_file_write_size",
 		"grpc_buffer_size", "memcached_buffer_size", "tunnel_buffer_size", "http2_recv_buffer_size", "http2_pool_size", "http2_chunk_size",
 		"http2_body_preread_size", "http2_streams_index_size", "http2_max_field_size", "http2_max_header_size":
-		c.note(d, Replaced, "the proxy uses fixed buffers, timeouts and HTTP/1.1 upstream connections")
+		c.note(d, importer.Replaced, "the proxy uses fixed buffers, timeouts and HTTP/1.1 upstream connections")
 		return true
 	case "send_lowat":
-		c.note(d, Replaced, lowatNote)
+		c.note(d, importer.Replaced, lowatNote)
 		return true
 	case "resolver", "resolver_timeout":
 		// In server and location nginx uses it only for proxy_pass and
 		// tunnel_pass with variables, whose dynamic upstream gets it.
 		s.resolver = levelResolver(s.resolver, d)
-		c.note(d, Replaced, "only for proxy_pass and tunnel_pass with variables; upstream resolve targets use the http or upstream resolver")
+		c.note(d, importer.Replaced, "only for proxy_pass and tunnel_pass with variables; upstream resolve targets use the http or upstream resolver")
 		return true
 	case "error_log", "log_not_found", "open_log_file_cache":
-		c.note(d, Replaced, "the proxy logs errors to stderr and keeps access log files open")
+		c.note(d, importer.Replaced, "the proxy logs errors to stderr and keeps access log files open")
 		return true
 	case "log_subrequest":
 		if arg(0) == "on" {
-			c.note(d, Replaced, "the proxy does not log subrequests")
+			c.note(d, importer.Replaced, "the proxy does not log subrequests")
 		}
 		return true
 	case "include":
 		if strings.HasSuffix(firstArg(a), "mime.types") {
-			c.note(d, Replaced, "the proxy has nginx's mime.types built in")
+			c.note(d, importer.Replaced, "the proxy has nginx's mime.types built in")
 		} else {
-			c.note(d, Unsupported, "include target not in the upload")
+			c.note(d, importer.Unsupported, "include target not in the upload")
 		}
 		return true
 	case "types":
@@ -1249,7 +1186,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	default:
 		return false
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 	return true
 }
 
@@ -1329,19 +1266,19 @@ func davAccess(a []string) (string, bool) {
 // charsetMap reads an nginx charset_map block.
 func (c *converter) charsetMap(d *Directive) {
 	if len(d.Args) != 2 {
-		c.note(d, Unsupported, "needs two charsets")
+		c.note(d, importer.Unsupported, "needs two charsets")
 		return
 	}
 	m := &model.CharsetMap{From: d.Args[0], To: d.Args[1], Bytes: map[string]string{}}
 	for _, e := range d.Block {
 		if len(e.Args) != 1 {
-			c.note(e, Unsupported, "needs a byte and its value")
+			c.note(e, importer.Unsupported, "needs a byte and its value")
 			continue
 		}
 		m.Bytes[strings.ToUpper(e.Name)] = strings.ToUpper(e.Args[0])
 	}
 	c.charsetMaps = append(c.charsetMaps, m)
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 // charsetFilter is the charset filter of s with the charset_map it needs.
@@ -1539,7 +1476,7 @@ func (c *converter) lookupFile(name string) (string, bool) {
 
 func (c *converter) logFormat(d *Directive) {
 	if len(d.Args) < 2 {
-		c.note(d, Unsupported, "needs a name and a format")
+		c.note(d, importer.Unsupported, "needs a name and a format")
 		return
 	}
 	f := logFormat{}
@@ -1550,7 +1487,7 @@ func (c *converter) logFormat(d *Directive) {
 	}
 	f.format = strings.Join(parts, "")
 	c.formats[d.Args[0]] = f
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 func (c *converter) limitReqZone(d *Directive) {
@@ -1567,21 +1504,21 @@ func (c *converter) limitReqZone(d *Directive) {
 		}
 	}
 	if name == "" || z.Rate == "" {
-		c.note(d, Unsupported, "needs zone= and rate=")
+		c.note(d, importer.Unsupported, "needs zone= and rate=")
 		return
 	}
 	c.reqZones[name] = z
-	c.note(d, ConvertedWithNote, "becomes a rateLimit policy per limit_req; the zone size is a key count (maxKeys)")
+	c.note(d, importer.ConvertedWithNote, "becomes a rateLimit policy per limit_req; the zone size is a key count (maxKeys)")
 }
 
 func (c *converter) limitConnZone(d *Directive) {
 	if len(d.Args) < 2 || !strings.HasPrefix(d.Args[1], "zone=") {
-		c.note(d, Unsupported, "needs a key and zone=")
+		c.note(d, importer.Unsupported, "needs a key and zone=")
 		return
 	}
 	name, _, _ := strings.Cut(d.Args[1][5:], ":")
 	c.connZones[name] = &model.ConnLimitPolicy{Key: d.Args[0]}
-	c.note(d, ConvertedWithNote, "becomes a connLimit policy per limit_conn; the zone size is a key count (maxKeys)")
+	c.note(d, importer.ConvertedWithNote, "becomes a connLimit policy per limit_conn; the zone size is a key count (maxKeys)")
 }
 
 var mapVar = regexp.MustCompile(`^\$[a-z0-9_]+$`)
@@ -1601,7 +1538,7 @@ func (c *converter) lookup(d *Directive) {
 	switch d.Name {
 	case "map":
 		if len(d.Args) != 2 || !mapVar.MatchString(d.Args[1]) {
-			c.note(d, Unsupported, "needs a source and a $variable")
+			c.note(d, importer.Unsupported, "needs a source and a $variable")
 			return
 		}
 		t := &model.MapTable{}
@@ -1644,7 +1581,7 @@ func (c *converter) lookup(d *Directive) {
 			src, v = d.Args[0], d.Args[1]
 		}
 		if !mapVar.MatchString(v) {
-			c.note(d, Unsupported, "needs a $variable")
+			c.note(d, importer.Unsupported, "needs a $variable")
 			return
 		}
 		t := &model.GeoTable{}
@@ -1677,7 +1614,7 @@ func (c *converter) lookup(d *Directive) {
 		c.noteOr(d, note)
 	case "split_clients":
 		if len(d.Args) != 2 || !mapVar.MatchString(d.Args[1]) {
-			c.note(d, Unsupported, "needs a source and a $variable")
+			c.note(d, importer.Unsupported, "needs a source and a $variable")
 			return
 		}
 		t := &model.SplitClients{}
@@ -1689,7 +1626,7 @@ func (c *converter) lookup(d *Directive) {
 			t.Buckets = append(t.Buckets, model.SplitBucket{Percent: e.Name, Value: v})
 		}
 		add(model.LookupSpec{Type: model.LookupSplit, Source: d.Args[0], Split: t}, d.Args[1])
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 	}
 }
 
@@ -1697,11 +1634,11 @@ func (c *converter) lookup(d *Directive) {
 // json_max_depth.
 func (c *converter) jsonSet(d *Directive, h *Directive) {
 	if len(d.Args) != 3 || !mapVar.MatchString(d.Args[0]) || !mapVar.MatchString(d.Args[1]) {
-		c.note(d, Unsupported, "needs a $variable, a $source and a path")
+		c.note(d, importer.Unsupported, "needs a $variable, a $source and a path")
 		return
 	}
 	if _, err := model.ParseJSONPath(d.Args[2]); err != nil {
-		c.note(d, Unsupported, "path "+err.Error())
+		c.note(d, importer.Unsupported, "path "+err.Error())
 		return
 	}
 	j := &model.JSONPath{Path: d.Args[2]}
@@ -1711,14 +1648,14 @@ func (c *converter) jsonSet(d *Directive, h *Directive) {
 		}
 	}
 	c.addLookup(model.LookupSpec{Type: model.LookupJSON, Source: d.Args[1], JSON: j}, d.Args[0])
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 func (c *converter) noteOr(d *Directive, note string) {
 	if note != "" {
-		c.note(d, ConvertedWithNote, note)
+		c.note(d, importer.ConvertedWithNote, note)
 	} else {
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 	}
 }
 
@@ -1793,7 +1730,7 @@ func resolver(a []string) *model.Resolver {
 
 func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 	if len(d.Args) != 1 {
-		c.note(d, Unsupported, "needs a name")
+		c.note(d, importer.Unsupported, "needs a name")
 		return
 	}
 	u := &model.Upstream{Meta: meta(model.UpstreamKind, c.name("upstreams", d.Args[0]))}
@@ -1804,7 +1741,7 @@ func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 		switch e.Name {
 		case "server":
 			if len(a) == 0 || strings.HasPrefix(a[0], "unix:") {
-				c.note(e, Unsupported, "unix sockets are not supported")
+				c.note(e, importer.Unsupported, "unix sockets are not supported")
 				continue
 			}
 			t := model.Target{Address: hostPort(a[0], "80")}
@@ -1835,10 +1772,10 @@ func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 				}
 			}
 			sp.Targets = append(sp.Targets, t)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "least_conn":
 			sp.Balancing.Algorithm = model.LeastConn
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "least_time":
 			// nginx takes one of header or last_byte in http and connect,
 			// first_byte or last_byte in stream, then optionally inflight.
@@ -1846,34 +1783,34 @@ func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 			if len(a) > 1 && a[1] == "inflight" {
 				sp.Balancing.Inflight = true
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "ip_hash":
 			sp.Balancing.Algorithm = model.IPHash
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "hash":
 			sp.Balancing = model.Balancing{Algorithm: model.Hash, Key: firstArg(a)}
 			if len(a) > 1 && a[1] == "consistent" {
 				sp.Balancing.Algorithm = model.HashConsistent
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "random":
 			sp.Balancing.Algorithm = model.Random
 			if len(a) > 0 && a[0] == "two" {
 				sp.Balancing.Algorithm = model.RandomTwo
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "keepalive":
 			sp.Keepalive.Idle = atou(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "keepalive_timeout":
 			sp.Keepalive.Timeout = duration(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "keepalive_requests":
 			sp.Keepalive.MaxRequests = atou(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "keepalive_time":
 			sp.Keepalive.MaxAge = duration(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "queue":
 			sp.Queue.Size = atou(firstArg(a))
 			for _, x := range a[1:] {
@@ -1881,9 +1818,9 @@ func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 					sp.Queue.Timeout = duration(v)
 				}
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "zone":
-			c.note(e, Replaced, "upstream state is kept by the proxy")
+			c.note(e, importer.Replaced, "upstream state is kept by the proxy")
 		case "resolver":
 			timeout := ""
 			if sp.Resolver != nil {
@@ -1897,17 +1834,17 @@ func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 				sp.Resolver = &model.Resolver{}
 			}
 			sp.Resolver.Timeout = duration(firstArg(a))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "sticky":
 			st, note := sticky(a)
 			if st == nil {
-				c.note(e, Unsupported, note)
+				c.note(e, importer.Unsupported, note)
 				continue
 			}
 			sp.Sticky = st
 			c.noteOr(e, note)
 		default:
-			c.note(e, Unsupported, "")
+			c.note(e, importer.Unsupported, "")
 		}
 	}
 	// The upstream's own resolver, else the block's; its timeout falls
@@ -1932,9 +1869,9 @@ func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 	c.upstreams[d.Args[0]] = u.ID
 	c.cfg.Upstreams = append(c.cfg.Upstreams, u)
 	if len(notes) > 0 {
-		c.note(d, ConvertedWithNote, strings.Join(notes, "; "))
+		c.note(d, importer.ConvertedWithNote, strings.Join(notes, "; "))
 	} else {
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 	}
 }
 
@@ -2015,9 +1952,9 @@ func hostPort(addr, port string) string {
 // the limits this level declares (or later, nested ones), not inherited ones.
 func (c *converter) limitNote(d *Directive, s *scope, family string) {
 	if s.set[family] {
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 	} else {
-		c.note(d, ConvertedWithNote, "applies to "+family+" in this block and nested ones; repeat "+family+" here for the inherited limits")
+		c.note(d, importer.ConvertedWithNote, "applies to "+family+" in this block and nested ones; repeat "+family+" here for the inherited limits")
 	}
 }
 
@@ -2072,7 +2009,7 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		if m != modProxy && m != modFastCGI && m != modTunnel {
 			return false, true
 		}
-		c.note(d, Replaced, lowatNote)
+		c.note(d, importer.Replaced, lowatNote)
 		return true, true
 	case "socket_rcvbuf", "socket_sndbuf":
 		u.socket = socketBuffer(u.socket, rest, arg(0))
@@ -2115,7 +2052,7 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 	case "bind":
 		switch {
 		case len(a) > 2 || len(a) == 2 && a[1] != "transparent":
-			c.note(d, Unsupported, "takes an address and optionally transparent")
+			c.note(d, importer.Unsupported, "takes an address and optionally transparent")
 			return true, true
 		case arg(0) == "off":
 			u.bind, u.bindTransp = "", false
@@ -2144,7 +2081,7 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		if rest == "store_access" {
 			acc, ok := davAccess(a)
 			if !ok {
-				c.note(d, Unsupported, "could not read the permissions")
+				c.note(d, importer.Unsupported, "could not read the permissions")
 				return true, true
 			}
 			u.storeAccess = acc
@@ -2174,7 +2111,7 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		if m == modGrpc && rest == "ignore_headers" {
 			// grpc has no cache, and proxelo acts on no X-Accel-* header a
 			// grpc response could carry.
-			c.note(d, Replaced, "X-Accel-Redirect, X-Accel-Limit-Rate and X-Accel-Charset are always ignored")
+			c.note(d, importer.Replaced, "X-Accel-Redirect, X-Accel-Limit-Rate and X-Accel-Charset are always ignored")
 			return true, true
 		}
 		if m != modProxy && !gateway || rest == "cache_convert_head" && m != modProxy {
@@ -2187,10 +2124,10 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 			return false, false
 		}
 		if arg(0) != map[string]string{"keep_conn": "off", "pass_request_body": "on"}[rest] {
-			c.note(d, Unsupported, "only the default, "+map[string]string{"keep_conn": "off", "pass_request_body": "on"}[rest])
+			c.note(d, importer.Unsupported, "only the default, "+map[string]string{"keep_conn": "off", "pass_request_body": "on"}[rest])
 			return true, true
 		}
-		c.note(d, Replaced, "the default")
+		c.note(d, importer.Replaced, "the default")
 		return true, true
 	case "ssl_server_name", "ssl_name", "ssl_verify", "ssl_verify_depth", "ssl_trusted_certificate", "ssl_crl",
 		"ssl_protocols", "ssl_ciphers", "ssl_session_reuse", "ssl_certificate", "ssl_certificate_key",
@@ -2204,12 +2141,12 @@ func (c *converter) upstreamDirective(d *Directive, s *scope, m upstreamModule, 
 		if m != modProxy && !gateway {
 			return false, true
 		}
-		c.note(d, Replaced, "the lock lasts as long as the request that holds it; ranges are served from whole entries")
+		c.note(d, importer.Replaced, "the lock lasts as long as the request that holds it; ranges are served from whole entries")
 		return true, true
 	default:
 		return false, false
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 	return true, true
 }
 
@@ -2232,7 +2169,7 @@ func (c *converter) secureLink(d *Directive, s *scope) {
 	}
 	s.secureLink = l
 	s.http.SecureLink = &l
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 // browser converts the browser module's directives; within a level they
@@ -2243,7 +2180,7 @@ func (c *converter) secureLink(d *Directive, s *scope) {
 func (c *converter) imageFilter(d *Directive, s *scope) {
 	a := d.Args
 	if !(len(a) == 1 && (a[0] == "off" || a[0] == "test" || a[0] == "size") || len(a) == 2 && a[0] == "rotate" || len(a) == 3 && (a[0] == "resize" || a[0] == "crop")) {
-		c.note(d, Unsupported, "takes off, test, size, rotate with an angle, or resize or crop with a width and height")
+		c.note(d, importer.Unsupported, "takes off, test, size, rotate with an angle, or resize or crop with a width and height")
 		return
 	}
 	// The first image_filter of a level replaces the inherited one.
@@ -2263,7 +2200,7 @@ func (c *converter) imageFilter(d *Directive, s *scope) {
 		s.image.Mode = model.ImageMode(a[0])
 		s.image.Width, s.image.Height = a[1], a[2]
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 func (c *converter) browser(d *Directive, s *scope) {
@@ -2280,12 +2217,12 @@ func (c *converter) browser(d *Directive, s *scope) {
 		case len(d.Args) == 2:
 			name := strings.ToLower(d.Args[0])
 			if v, ok := model.BrowserVersion(d.Args[1]); !ok || v > math.MaxUint32 || !slices.Contains(model.BrowserNames, name) {
-				c.note(d, Unsupported, "needs a known browser and a version")
+				c.note(d, importer.Unsupported, "needs a known browser and a version")
 				return
 			}
 			b.Modern = append(slices.Clip(b.Modern), model.ModernBrowser{Name: name, Version: d.Args[1]})
 		default:
-			c.note(d, Unsupported, "needs a browser and a version, or unlisted")
+			c.note(d, importer.Unsupported, "needs a browser and a version, or unlisted")
 			return
 		}
 	case "ancient_browser":
@@ -2304,7 +2241,7 @@ func (c *converter) browser(d *Directive, s *scope) {
 		b.AncientValue = &v
 	}
 	s.http.Browsers = b
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 func (c *converter) validReferers(d *Directive, s *scope) *model.Referers {
@@ -2337,6 +2274,6 @@ func (c *converter) validReferers(d *Directive, s *scope) *model.Referers {
 			r.Hosts = append(r.Hosts, a)
 		}
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 	return r
 }

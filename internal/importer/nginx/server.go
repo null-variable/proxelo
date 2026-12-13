@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
 )
 
@@ -220,9 +221,9 @@ func (c *converter) serverTLS(e *Directive, s *srv) bool {
 	case "ssl_stapling_file":
 		if der, ok := c.lookupFile(firstArg(a)); ok {
 			s.ocsp = der
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		} else {
-			c.note(e, ConvertedWithNote, "the response file is not in the upload")
+			c.note(e, importer.ConvertedWithNote, "the response file is not in the upload")
 		}
 	case "ssl_protocols", "ssl_ciphers", "ssl_prefer_server_ciphers", "ssl_ecdh_curve", "ssl_session_tickets",
 		"ssl_session_cache", "ssl_dhparam", "ssl_verify_client", "ssl_client_certificate", "ssl_verify_depth",
@@ -283,7 +284,7 @@ func (c *converter) server(d *Directive, sc scope) {
 		case "listen":
 			l, note := parseListen(a)
 			if l.addr == "" {
-				c.note(e, Unsupported, note)
+				c.note(e, importer.Unsupported, note)
 				continue
 			}
 			listens = append(listens, l)
@@ -292,14 +293,14 @@ func (c *converter) server(d *Directive, sc scope) {
 			// "_" is an ordinary name to nginx: Host: _ selects it and it is
 			// $server_name when first. "" takes requests without a Host.
 			names = append(names, a...)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "location":
 			locations = append(locations, e)
 		case "ssl_reject_handshake":
 			site.Spec.RejectHandshake = firstArg(a) == "on"
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "ssl":
-			c.note(e, ConvertedWithNote, "use listen ... ssl")
+			c.note(e, importer.ConvertedWithNote, "use listen ... ssl")
 			for i := range listens {
 				listens[i].ssl = true
 			}
@@ -309,7 +310,7 @@ func (c *converter) server(d *Directive, sc scope) {
 					listens[i].http2 = true
 				}
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "http3":
 			// On by default for quic listens; off drops HTTP/3.
 			if firstArg(a) == "off" {
@@ -317,35 +318,35 @@ func (c *converter) server(d *Directive, sc scope) {
 					listens[i].quic = false
 				}
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "return":
 			r, ok := returnAction(a)
 			if !ok {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 				continue
 			}
 			if r.Status == 301 && strings.HasPrefix(r.Text, "https://$host$request_uri") || strings.HasPrefix(r.Text, "https://$server_name$request_uri") {
 				site.Spec.RedirectHTTPToHTTPS = true
-				c.note(e, Replaced, "redirectHttpToHttps")
+				c.note(e, importer.Replaced, "redirectHttpToHttps")
 				continue
 			}
 			site.Spec.Return = r
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "rewrite":
 			rw, ok := rewrite(a)
 			if !ok {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 				continue
 			}
 			site.Spec.Rewrite = append(site.Spec.Rewrite, rw)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "if", "set", "break":
 			if rw, ok := c.rewriteStep(e, nil); ok {
 				site.Spec.Rewrite = append(site.Spec.Rewrite, rw)
 			}
 		default:
 			if !c.serverTLS(e, s) && !c.common(e, &sc) {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 			}
 		}
 	}
@@ -370,7 +371,7 @@ func (c *converter) server(d *Directive, sc scope) {
 				c.certByID(id).Spec.OCSPResponse = base64.StdEncoding.EncodeToString([]byte(s.ocsp))
 			}
 		} else {
-			c.note(d, ConvertedWithNote, note)
+			c.note(d, importer.ConvertedWithNote, note)
 		}
 	}
 	c.finishTLS(d, &s.tls)
@@ -436,7 +437,7 @@ func (c *converter) server(d *Directive, sc scope) {
 		s.resolveNamed(&site.Spec.ErrorPages[i].Route)
 	}
 	c.cfg.Sites = append(c.cfg.Sites, site)
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 // http is the core settings sc sets, nil for none; a post_action's named
@@ -486,21 +487,21 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 	switch e.Name {
 	case "ssl_protocols":
 		t.MinVersion, t.MaxVersion = tlsVersionRange(a)
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_ciphers":
 		t.Ciphers = firstArg(a)
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_prefer_server_ciphers":
 		t.PreferServerCiphers = firstArg(a) == "on"
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_ecdh_curve":
 		if v := firstArg(a); v != "auto" {
 			t.Groups = v
 		}
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_session_tickets":
 		t.NoSessionTickets = firstArg(a) == "off"
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_session_cache":
 		// nginx: off, none, builtin[:size] and shared:name:size, the shared
 		// cache used when both are given.
@@ -523,24 +524,24 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 		if t.SessionCacheName == "" {
 			t.SessionCacheSize = builtin
 		}
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_early_data":
 		t.EarlyData = firstArg(a) == "on"
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_ech_file":
 		pem, ok := c.lookupFile(firstArg(a))
 		if !ok {
-			c.note(e, ConvertedWithNote, "the ECH file is not in the upload")
+			c.note(e, importer.ConvertedWithNote, "the ECH file is not in the upload")
 			return
 		}
 		t.ECHKeys = append(t.ECHKeys, pem)
-		c.note(e, ConvertedWithNote, "needs OpenSSL 4.0 or newer in the proxy; ignored with a warning otherwise")
+		c.note(e, importer.ConvertedWithNote, "needs OpenSSL 4.0 or newer in the proxy; ignored with a warning otherwise")
 	case "ssl_dhparam":
 		if pem, ok := c.lookupFile(firstArg(a)); ok {
 			t.DHParams = pem
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		} else {
-			c.note(e, ConvertedWithNote, "the DH file is not in the upload")
+			c.note(e, importer.ConvertedWithNote, "the DH file is not in the upload")
 		}
 	case "ssl_verify_client":
 		mode := map[string]model.ClientAuthMode{"on": model.ClientAuthRequire, "optional": model.ClientAuthOptional, "optional_no_ca": model.ClientAuthOptionalNoCA}[firstArg(a)]
@@ -552,11 +553,11 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 			}
 			t.ClientAuth.Mode = mode
 		}
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_client_certificate", "ssl_trusted_certificate":
 		pem, ok := c.lookupFile(firstArg(a))
 		if !ok {
-			c.note(e, ConvertedWithNote, "the CA file is not in the upload")
+			c.note(e, importer.ConvertedWithNote, "the CA file is not in the upload")
 			return
 		}
 		if t.ClientAuth == nil {
@@ -570,83 +571,83 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 		} else {
 			t.ClientAuth.CA = pem
 		}
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_verify_depth":
 		if t.ClientAuth == nil {
 			t.ClientAuth = &model.ClientAuth{}
 		}
 		t.ClientAuth.Depth = atou(firstArg(a))
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_session_timeout":
 		t.SessionTimeout = duration(firstArg(a))
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_session_ticket_key":
 		key, ok := c.lookupFile(firstArg(a))
 		switch {
 		case !ok:
-			c.note(e, ConvertedWithNote, "the key file is not in the upload")
+			c.note(e, importer.ConvertedWithNote, "the key file is not in the upload")
 		case len(key) != 48 && len(key) != 80:
-			c.note(e, Unsupported, "a key file has 48 or 80 bytes")
+			c.note(e, importer.Unsupported, "a key file has 48 or 80 bytes")
 		default:
 			t.SessionTicketKeys = append(t.SessionTicketKeys, base64.StdEncoding.EncodeToString([]byte(key)))
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		}
 	case "ssl_crl":
 		pem, ok := c.lookupFile(firstArg(a))
 		if !ok {
-			c.note(e, ConvertedWithNote, "the CRL file is not in the upload")
+			c.note(e, importer.ConvertedWithNote, "the CRL file is not in the upload")
 			return
 		}
 		if t.ClientAuth == nil {
 			t.ClientAuth = &model.ClientAuth{}
 		}
 		t.ClientAuth.CRL = pem
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_stapling":
 		c.draft(t).staplingOn = firstArg(a) == "on"
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_stapling_responder":
 		c.draft(t).stapling.Responder = firstArg(a)
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_stapling_verify":
 		c.draft(t).stapling.Verify = firstArg(a) == "on"
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_ocsp":
 		v := firstArg(a)
 		c.draft(t).ocspOn = v == "on" || v == "leaf"
 		c.draft(t).ocsp.Leaf = v == "leaf"
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_ocsp_responder":
 		c.draft(t).ocsp.Responder = firstArg(a)
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_ocsp_cache":
 		v := firstArg(a)
 		if v == "off" {
 			c.draft(t).ocsp.Cache, c.draft(t).ocsp.CacheSize = "", 0
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 			return
 		}
 		name, size, ok := strings.Cut(strings.TrimPrefix(v, "shared:"), ":")
 		b, err := model.ParseSize(size)
 		if !strings.HasPrefix(v, "shared:") || !ok || err != nil {
-			c.note(e, Unsupported, "want off or shared:name:size")
+			c.note(e, importer.Unsupported, "want off or shared:name:size")
 			return
 		}
 		// nginx keeps about 4000 answers per megabyte.
 		c.draft(t).ocsp.Cache, c.draft(t).ocsp.CacheSize = name, uint32(max(b/256, 1))
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_certificate_compression":
 		t.CertificateCompression = firstArg(a) == "on"
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	case "ssl_conf_command":
 		if len(a) != 2 {
-			c.note(e, Unsupported, "needs a name and a value")
+			c.note(e, importer.Unsupported, "needs a name and a value")
 			return
 		}
 		t.ConfCommands = append(t.ConfCommands, model.ConfCommand{Name: a[0], Value: a[1]})
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 	default:
-		c.note(e, Unsupported, "")
+		c.note(e, importer.Unsupported, "")
 	}
 }
 
@@ -683,7 +684,7 @@ func (c *converter) finishTLS(d *Directive, t *model.ListenerTLS) {
 	}
 	if dr.ocspOn {
 		if t.ClientAuth == nil {
-			c.note(d, ConvertedWithNote, "ssl_ocsp is ignored without ssl_verify_client")
+			c.note(d, importer.ConvertedWithNote, "ssl_ocsp is ignored without ssl_verify_client")
 			return
 		}
 		o := dr.ocsp
@@ -766,19 +767,19 @@ func (c *converter) rewriteStep(e *Directive, block func([]*Directive) string) (
 	switch e.Name {
 	case "set":
 		if len(a) != 2 || !strings.HasPrefix(a[0], "$") {
-			c.note(e, Unsupported, "")
+			c.note(e, importer.Unsupported, "")
 			return model.Rewrite{}, false
 		}
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 		return model.Rewrite{Set: &model.RewriteSet{Variable: a[0][1:], Value: a[1]}}, true
 	case "break":
-		c.note(e, Converted, "")
+		c.note(e, importer.Converted, "")
 		return model.Rewrite{Break: true}, true
 	}
 	cond, ok := ifCondition(a)
 	if !ok {
-		c.note(e, Unsupported, "")
-		c.skipAll(e.Block, Unsupported, "inside an unsupported if")
+		c.note(e, importer.Unsupported, "")
+		c.skipAll(e.Block, importer.Unsupported, "inside an unsupported if")
 		return model.Rewrite{}, false
 	}
 	var rest []*Directive
@@ -791,23 +792,23 @@ func (c *converter) rewriteStep(e *Directive, block func([]*Directive) string) (
 		case "rewrite":
 			rw, ok := rewrite(d.Args)
 			if !ok {
-				c.note(d, Unsupported, "")
+				c.note(d, importer.Unsupported, "")
 				continue
 			}
 			cond.Then = append(cond.Then, rw)
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		case "return":
 			rv, ok := returnAction(d.Args)
 			if !ok {
-				c.note(d, Unsupported, "")
+				c.note(d, importer.Unsupported, "")
 				continue
 			}
 			cond.Then = append(cond.Then, model.Rewrite{Return: rv})
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		default:
 			if block == nil || !ifDirective(d.Name) {
-				c.note(d, Unsupported, "not allowed inside if, or not supported there")
-				c.skipAll(d.Block, Unsupported, "inside if")
+				c.note(d, importer.Unsupported, "not allowed inside if, or not supported there")
+				c.skipAll(d.Block, importer.Unsupported, "inside if")
 				continue
 			}
 			rest = append(rest, d)
@@ -816,7 +817,7 @@ func (c *converter) rewriteStep(e *Directive, block func([]*Directive) string) (
 	if len(rest) > 0 {
 		cond.Route = block(rest)
 	}
-	c.note(e, Converted, "")
+	c.note(e, importer.Converted, "")
 	return model.Rewrite{If: &cond}, true
 }
 
@@ -954,7 +955,7 @@ func pathMatch(a []string) (model.PathMatch, string, bool) {
 func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	m, named, ok := pathMatch(d.Args)
 	if !ok {
-		c.note(d, Unsupported, "unknown location modifier")
+		c.note(d, importer.Unsupported, "unknown location modifier")
 		return ""
 	}
 	sc := parentScope.clone()
@@ -1002,17 +1003,17 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			memcachedPass = e
 		case "stub_status":
 			stubStatus = true
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "empty_gif":
 			emptyGif = true
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "try_files":
 			tryFiles = a
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "return":
 			rv, ok := returnAction(a)
 			if !ok {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 				continue
 			}
 			// nginx return runs among the rewrite module directives: after
@@ -1023,18 +1024,18 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			} else {
 				action = &model.Action{Type: model.ActionReturn, Return: rv}
 			}
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "rewrite":
 			rw, ok := rewrite(a)
 			if !ok {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 				continue
 			}
 			r.Spec.Rewrite = append(r.Spec.Rewrite, rw)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "internal":
 			r.Spec.Internal = true
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "if", "set", "break":
 			ifs++
 			n := ifs
@@ -1047,13 +1048,13 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			c.limitExcept(e, r, sc)
 		case "alias":
 			sc.alias = firstArg(a)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		case "memcached_key":
 			memcachedKey = firstArg(a)
-			c.note(e, Converted, "")
+			c.note(e, importer.Converted, "")
 		default:
 			if !c.common(e, &sc) {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 			}
 		}
 	}
@@ -1127,14 +1128,14 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	}
 	for _, ch := range children {
 		if m.Type != model.PathPrefix && m.Type != model.PathPrefixPriority {
-			c.note(ch, Unsupported, "nested locations only under prefix locations")
+			c.note(ch, importer.Unsupported, "nested locations only under prefix locations")
 			continue
 		}
 		if id := c.location(s, ch, sc); id != "" {
 			r.Spec.Children = append(r.Spec.Children, id)
 		}
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 	if named != "" {
 		// Reached only from error_page and try_files.
 		return ""
@@ -1158,14 +1159,14 @@ func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.
 			pass = e
 		default:
 			if !c.common(e, &sc) {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 			}
 		}
 	}
 	var action *model.Action
 	// nginx: a *_pass inside if cannot have a URI part.
 	if pass != nil && strings.Contains(strings.TrimPrefix(strings.TrimPrefix(firstArg(pass.Args), "https://"), "http://"), "/") {
-		c.note(pass, Unsupported, "a URI part is not allowed inside if")
+		c.note(pass, importer.Unsupported, "a URI part is not allowed inside if")
 		pass = nil
 	}
 	if pass != nil {
@@ -1179,7 +1180,7 @@ func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.
 		case "scgi_pass":
 			action = c.gatewayPass(pass, model.GatewaySCGI, sc)
 		default:
-			c.note(pass, Unsupported, "inside if")
+			c.note(pass, importer.Unsupported, "inside if")
 		}
 	}
 	r.Spec.HTTP = s.http(sc)
@@ -1241,11 +1242,11 @@ func (c *converter) passUpstream(d *Directive, ssl *upstreamTLS, schemes ...stri
 		}
 	}
 	if strings.Contains(target, "$") {
-		c.note(d, Unsupported, "a target with variables is only for proxy_pass")
+		c.note(d, importer.Unsupported, "a target with variables is only for proxy_pass")
 		return "", false
 	}
 	if strings.HasPrefix(target, "unix:") {
-		c.note(d, Unsupported, "unix sockets are not supported")
+		c.note(d, importer.Unsupported, "unix sockets are not supported")
 		return "", false
 	}
 	host := target
@@ -1305,7 +1306,7 @@ func (c *converter) proxyBase(up string, sc scope, m upstreamModule) model.Proxy
 		p.Buffering = &b
 	}
 	if u.storeOn && sc.alias != "" {
-		c.note(u.storeDir, Unsupported, "on with alias; give the path instead")
+		c.note(u.storeDir, importer.Unsupported, "on with alias; give the path instead")
 	} else if path := storePath(u, sc); path != "" {
 		p.Store = &model.UpstreamStore{Path: path, Access: u.storeAccess}
 	}
@@ -1365,9 +1366,9 @@ func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Act
 			if u := sc.up[modProxy]; u.storeOn || u.storePath != "" {
 				note += "; the store path sees the rewritten $uri"
 			}
-			c.note(d, ConvertedWithNote, note)
+			c.note(d, importer.ConvertedWithNote, note)
 		} else {
-			c.note(d, Unsupported, "a URI part in a regex location is not allowed")
+			c.note(d, importer.Unsupported, "a URI part in a regex location is not allowed")
 		}
 	}
 	p := c.proxyBase(up, sc, modProxy)
@@ -1393,12 +1394,12 @@ func (c *converter) variablePass(d *Directive, sc scope) *model.Action {
 	case strings.HasPrefix(target, "http://"):
 	default:
 		// nginx checks the scheme per request and answers 500.
-		c.note(d, Unsupported, "the scheme of a target with variables must be http:// or https://")
+		c.note(d, importer.Unsupported, "the scheme of a target with variables must be http:// or https://")
 		return nil
 	}
 	_, rest, _ := strings.Cut(target, "://")
 	if host, _, _ := strings.Cut(rest, "/"); strings.HasPrefix(host, "unix:") {
-		c.note(d, Unsupported, "unix sockets are not supported")
+		c.note(d, importer.Unsupported, "unix sockets are not supported")
 		return nil
 	}
 	notes := []string{}
@@ -1414,9 +1415,9 @@ func (c *converter) variablePass(d *Directive, sc scope) *model.Action {
 		notes = append(notes, note)
 	}
 	if len(notes) == 0 {
-		c.note(d, Converted, "")
+		c.note(d, importer.Converted, "")
 	} else {
-		c.note(d, ConvertedWithNote, strings.Join(notes, "; "))
+		c.note(d, importer.ConvertedWithNote, strings.Join(notes, "; "))
 	}
 	p := c.proxyBase(id, sc, modProxy)
 	p.Target = rest
@@ -1448,9 +1449,9 @@ func (c *converter) tunnelPass(d *Directive, sc scope) *model.Action {
 		p = c.proxyBase(id, sc, modTunnel)
 		p.Target = target
 		if sc.resolver == nil {
-			c.note(d, ConvertedWithNote, "without a resolver only upstream names and IP addresses work, as in nginx")
+			c.note(d, importer.ConvertedWithNote, "without a resolver only upstream names and IP addresses work, as in nginx")
 		} else {
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		}
 	} else {
 		// passUpstream refuses unix: sockets.
@@ -1594,10 +1595,10 @@ func (c *converter) limitExcept(d *Directive, r *model.Route, parent scope) {
 		case "allow", "deny", "auth_basic", "auth_basic_user_file", "auth_jwt", "auth_jwt_key_file",
 			"limit_req", "limit_conn":
 			if !c.common(e, &inner) {
-				c.note(e, Unsupported, "")
+				c.note(e, importer.Unsupported, "")
 			}
 		default:
-			c.note(e, Unsupported, "only access directives are converted inside limit_except")
+			c.note(e, importer.Unsupported, "only access directives are converted inside limit_except")
 		}
 	}
 	methods := make([]string, 0, len(d.Args))
@@ -1618,7 +1619,7 @@ func (c *converter) limitExcept(d *Directive, r *model.Route, parent scope) {
 		return true
 	})
 	r.Spec.LimitExcept = &model.LimitExcept{Methods: methods, Policies: pols}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 // tlsVersionRange is the lowest and highest of nginx *ssl_protocols names.
@@ -1643,7 +1644,7 @@ func tlsVersionRange(a []string) (lo, hi string) {
 func (c *converter) passwordFile(d *Directive) []string {
 	body, ok := c.lookupFile(firstArg(d.Args))
 	if !ok {
-		c.note(d, ConvertedWithNote, "the password file is not in the upload")
+		c.note(d, importer.ConvertedWithNote, "the password file is not in the upload")
 		return nil
 	}
 	var out []string
@@ -1652,7 +1653,7 @@ func (c *converter) passwordFile(d *Directive) []string {
 			out = append(out, line)
 		}
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 	return out
 }
 
@@ -1663,9 +1664,9 @@ func (c *converter) upstreamSSL(d *Directive, s *scope, family, rest string, t *
 	file := func(dst *string) {
 		if pem, ok := c.lookupFile(firstArg(a)); ok {
 			*dst = pem
-			c.note(d, Converted, "")
+			c.note(d, importer.Converted, "")
 		} else {
-			c.note(d, ConvertedWithNote, "the file is not in the upload")
+			c.note(d, importer.ConvertedWithNote, "the file is not in the upload")
 		}
 	}
 	switch rest {
@@ -1673,7 +1674,7 @@ func (c *converter) upstreamSSL(d *Directive, s *scope, family, rest string, t *
 		t.tls.SNI = firstArg(a) == "on"
 	case "ssl_name":
 		if strings.Contains(firstArg(a), "$") {
-			c.note(d, Unsupported, "a name with variables is not supported; the default is the upstream's name")
+			c.note(d, importer.Unsupported, "a name with variables is not supported; the default is the upstream's name")
 			return
 		}
 		t.tls.ServerName = firstArg(a)
@@ -1702,7 +1703,7 @@ func (c *converter) upstreamSSL(d *Directive, s *scope, family, rest string, t *
 		return
 	case "ssl_conf_command":
 		if len(a) != 2 {
-			c.note(d, Unsupported, "needs a name and a value")
+			c.note(d, importer.Unsupported, "needs a name and a value")
 			return
 		}
 		t.tls.ConfCommands = append(slices.Clip(fresh(s, family+"ssl_conf_command", t.tls.ConfCommands)), model.ConfCommand{Name: a[0], Value: a[1]})
@@ -1711,10 +1712,10 @@ func (c *converter) upstreamSSL(d *Directive, s *scope, family, rest string, t *
 	case "ssl":
 		t.on = firstArg(a) == "on"
 	case "ssl_certificate_cache":
-		c.note(d, Replaced, "certificates are read once per snapshot")
+		c.note(d, importer.Replaced, "certificates are read once per snapshot")
 		return
 	}
-	c.note(d, Converted, "")
+	c.note(d, importer.Converted, "")
 }
 
 // withUpstreamTLS returns the upstream to pass to for id with the TLS
