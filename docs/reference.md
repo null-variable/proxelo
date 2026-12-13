@@ -174,7 +174,8 @@ Host and the `X-Forwarded-*` headers as Caddy does and leaves upstream
 redirects alone. `encode`, `header`, `request_header`, `header_up` and
 `header_down`, `basic_auth`, `log` and the `rate_limit` plugin become
 policies; a rate limit's events per window become a rate with that many
-requests of burst. WebSocket upgrades through `reverse_proxy`, `php_fastcgi`,
+requests of burst. WebSocket and other Upgrade requests pass through
+`reverse_proxy`. `php_fastcgi`,
 `forward_auth`, `templates`, matchers on non-handling directives and other
 matchers than path, method and header are reported unsupported.
 

@@ -227,7 +227,7 @@ func TestServerCaddyfile(t *testing.T) {
 		t.Errorf("shared rate policy: %+v", pp)
 	}
 	cl := classes(rep)
-	if cl["order"] != importer.Replaced || cl["dns"] != importer.Converted || cl["reverse_proxy"] != importer.ConvertedWithNote {
+	if cl["order"] != importer.Replaced || cl["dns"] != importer.Converted || cl["reverse_proxy"] != importer.Converted {
 		t.Errorf("classes: %v", cl)
 	}
 }

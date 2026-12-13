@@ -1451,9 +1451,12 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 	if hs.set["headers"] {
 		sc.mark("headers")
 	}
-	notes = append(notes, "WebSocket and other Upgrade requests are not proxied")
 	if own {
-		c.note(d, importer.ConvertedWithNote, strings.Join(notes, "; "))
+		if len(notes) > 0 {
+			c.note(d, importer.ConvertedWithNote, strings.Join(notes, "; "))
+		} else {
+			c.note(d, importer.Converted, "")
+		}
 	}
 	return true
 }

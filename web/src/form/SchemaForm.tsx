@@ -45,7 +45,9 @@ function ObjectFields({ ctx, s, value, onChange, path }: { ctx: Ctx; s: Schema; 
       return;
     }
     const out = { ...value };
-    if (isEmpty(v) && !req.has(k)) delete out[k];
+    // An optional object switched on is {} until its fields are filled.
+    const switchedOn = !!props[k]!["x-nullable"] && typeof v === "object" && v !== null && !Array.isArray(v);
+    if (isEmpty(v) && !req.has(k) && !switchedOn) delete out[k];
     else out[k] = v;
     onChange(out);
   };
