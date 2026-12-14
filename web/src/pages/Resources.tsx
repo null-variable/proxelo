@@ -304,6 +304,9 @@ export function ResourceEdit({ kind, id }: { kind: Kind; id: string }) {
             <Field id="res-shared" label="Shared with" error={errors.find((e) => e.path.startsWith("sharedWith"))?.message}
               hint="Members of these groups read this resource and use it from their own; only the owning group edits it.">
               <div className="row" id="res-shared">
+                {!(groups.data?.items ?? []).some((g) => g.id !== groupOf(doc)) && (
+                  <span className="small muted">No other groups yet. Create one in <Link to="/settings">Settings</Link> → Groups to share with it.</span>
+                )}
                 {(groups.data?.items ?? []).filter((g) => g.id !== groupOf(doc)).map((g) => {
                   const on = doc.sharedWith?.includes(g.id) ?? false;
                   return (
