@@ -44,7 +44,8 @@ picks it up without a reload.
 - **The proxy keeps serving.** Each proxy stores its last good snapshot and
   starts from it, so traffic does not depend on the control plane being up.
 - **One control plane, many hosts.** Proxies on other machines join over a
-  TLS node port with a per-node token and receive the same configuration.
+  TLS node port with a per-node token; listeners can be limited to some
+  nodes, so hosts may differ.
 - **See what traffic does.** Live Tap streams the requests matching a
   filter as they finish. The simulator tells you which site, route and
   upstream a request would reach, and why, before you apply. The topology
@@ -202,7 +203,7 @@ path of an edit to traffic, and the security boundaries.
 |---|---|
 | Routing | nginx location kinds (exact, prefix, `^~`, `~`, `~*`) and nesting, rewrite, return, `error_page`, `try_files`, named-location handoff; match on method, headers, query and type-checked CEL expressions |
 | Static files | index, `try_files`, `gzip_static`, autoindex (HTML, JSON, XML), WebDAV, FLV seeking; bodies go out with sendfile(2) |
-| Proxying | HTTP, FastCGI, uwsgi, SCGI, gRPC, memcached; timeouts, retries, header and cookie rewriting, request body and method control |
+| Proxying | HTTP, FastCGI, uwsgi, SCGI, gRPC, memcached, WebSocket over HTTP/1.1 and HTTP/2; timeouts, retries, header and cookie rewriting, request body and method control |
 | Load balancing | round robin, least_conn, ip_hash, hash, consistent hash (same picks as nginx), random and random two; backups, slow start, max connections with queueing, DNS re-resolution |
 | TCP, UDP and mail | nginx `stream` servers and the mail proxy (POP3, IMAP, SMTP with STARTTLS) |
 | Service discovery | Docker labels, Kubernetes EndpointSlices, Consul |
@@ -212,7 +213,7 @@ path of an edit to traffic, and the security boundaries.
 | Security | Coraza WAF with the OWASP Core Rule Set, proxy-wasm plugins |
 | Caching | `proxy_cache` semantics: lock, stale-while-revalidate, background update, purge by key, prefix or `Cache-Tag` |
 | Responses | header policies, `sub_filter`, SSI, gzip, charset, bandwidth limits, mirroring |
-| Operations | commit-confirm, rollback, Live Tap, simulator, topology view, Prometheus metrics, audit log, break-glass socket, proxies on several hosts over a TLS node port |
+| Operations | commit-confirm, rollback, Live Tap, simulator, topology view, Prometheus metrics, audit log, break-glass socket, proxies on several hosts over a TLS node port, backup and restore with an automatic backup before each new version |
 
 [docs/reference.md](docs/reference.md) describes each feature, every API
 endpoint and the console screens.
@@ -275,8 +276,13 @@ serving. Listeners on other ports need a matching `ports:` entry for the
 
 ```sh
 docker compose exec control proxelo admin reset-password --user owner
+docker compose exec -T control proxelo backup - > proxelo-backup.tar.gz
 docker compose down        # stop; add -v to delete the volumes
 ```
+
+Each new version backs up the database to `<data>/backups` before it
+starts; [docs/reference.md](docs/reference.md#backup-and-restore) has
+restore.
 
 The `proxelo` image alone runs `proxelo control` and carries
 `proxelo-proxy` for dry-loads and the request simulator.

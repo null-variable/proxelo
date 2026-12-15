@@ -57,6 +57,15 @@ Server or X-Accel-* (proxy_pass_header), limit the upstream read rate
 (proxy_limit_rate) and connect from a local address (proxy_bind), as far
 as nginx's module for each has the directive.
 
+Proxy routes pass WebSocket and other protocol switches through: an
+HTTP/1.1 request with `Connection: upgrade` goes upstream with its Upgrade
+header, and on a 101 the proxy relays bytes both ways until either side
+closes or the route's read timeout passes without data. Over HTTP/2 a
+browser opens a WebSocket with an extended CONNECT (RFC 8441), which the
+proxy offers on every HTTP/2 listener; it reaches the upstream as the same
+HTTP/1.1 Upgrade request, with its own Sec-WebSocket-Key, and the stream
+carries the WebSocket once the upstream switches.
+
 ### Policies
 
 Policies attach to sites and routes and are inherited down the route tree:
@@ -292,9 +301,16 @@ proxelo-proxy run --data /var/lib/proxelo --node-id edge-1 \
 pins the certificate by its fingerprint, so no CA is involved, and the
 control plane accepts a token only for the node it was made for: `--node-id`
 must be that name. Deleting the token drops the node's connection and
-refuses it from then on; the proxy keeps serving its last snapshot. Every
-node receives the same snapshot, so the listener addresses must be ones
-each host can bind. The Unix socket stays for proxies on the control host.
+refuses it from then on; the proxy keeps serving its last snapshot. The
+Unix socket stays for proxies on the control host.
+
+Every node receives the same snapshot. A listener, stream or mail server
+with `nodes` set runs only on the proxies whose `--node-id` is listed (a
+local proxy's node ID defaults to its host name); one without serves on
+every node. Two of them may then share an address when their nodes do not
+overlap, for example an `0.0.0.0:443` listener on `edge-1` with other
+certificates than the one on `edge-2`, and a node binds only the addresses
+meant for it.
 
 To upgrade the proxy binary without dropping connections, replace the file
 and send SIGUSR2 to the proxy (or to `proxelo up`, which then supervises the
@@ -392,3 +408,26 @@ edits move into one change set.
 To change the schema, append a migration; never edit a released one.
 `TestNewAndMigratedSchemasMatch` checks that a new database and an
 upgraded one end up identical.
+
+## Backup and restore
+
+`proxelo backup [-data dir] <file|->` writes the database (copied in one
+transaction, so it is safe while the control plane runs) and the node port
+certificate to a tar.gz. `proxelo restore [-data dir] <file|->` checks the
+backup, refuses one from a newer schema, keeps the current database as
+`proxelo.db.pre-restore-<UTC time>.bak` and puts the backup in its place;
+the control plane must be stopped, and publishes the restored latest
+revision when it starts. In the container:
+
+```sh
+docker compose exec -T control proxelo backup - > proxelo-backup.tar.gz
+docker compose stop control
+docker compose run --rm -T control restore - < proxelo-backup.tar.gz
+docker compose start control
+```
+
+When `proxelo control` starts with a version other than the one that last
+ran on the data directory (kept in `<data>/control/version`), it first
+writes `<data>/backups/auto-<UTC time>-<old>-to-<new>.tar.gz` and keeps the
+newest five, so an update, such as one Watchtower pulls, can be undone by
+restoring that file with the previous image.
