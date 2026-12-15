@@ -1,0 +1,62 @@
+image:
+  repository: ghcr.io/null-variable/proxelo
+  # Defaults to the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+
+kubernetes:
+  # Serve Ingresses of the IngressClass below and HTTPRoutes of Gateways of
+  # the GatewayClass below.
+  enabled: true
+  ingressClass:
+    create: true
+    name: proxelo
+    # Take Ingresses that name no class.
+    default: false
+  gatewayClass:
+    # Needs the Gateway API CRDs installed.
+    create: false
+    name: proxelo
+
+# Admin API and console, reached with kubectl port-forward by default.
+admin:
+  # Client networks the admin API accepts besides loopback.
+  allow: "10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
+  secureCookies: false
+  service:
+    type: ClusterIP
+    port: 9443
+acme:
+  email: ""
+
+# Proxies on other hosts join over this TLS port with node tokens.
+nodePort:
+  enabled: false
+  service:
+    type: ClusterIP
+    port: 9444
+
+persistence:
+  size: 1Gi
+  storageClass: ""
+
+# The proxy runs beside the control plane in the same pod.
+proxy:
+  args: ["--drain", "20"]
+  resources: {}
+  service:
+    type: LoadBalancer
+    annotations: {}
+    externalTrafficPolicy: ""
+    # Ports the Service forwards. Gateway listeners on other ports need
+    # them added here.
+    ports:
+      - {name: http, port: 80, protocol: TCP}
+      - {name: https, port: 443, protocol: TCP}
+      - {name: http3, port: 443, protocol: UDP}
+
+resources: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}

@@ -419,6 +419,12 @@ func headBody(ctx context.Context, q dbtx, id string) (*string, error) {
 // resources missing from cfg are deleted. An uploaded certificate without a
 // key keeps the stored one.
 func (s *Store) Import(ctx context.Context, cs string, cfg model.Config) error {
+	return s.Replace(ctx, cs, cfg, func(model.Resource) bool { return true })
+}
+
+// Replace is Import for part of the configuration: only resources owned
+// reports true for are deleted when cfg lacks them; the others stay.
+func (s *Store) Replace(ctx context.Context, cs string, cfg model.Config, owned func(model.Resource) bool) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		if err := requireChangeSet(ctx, tx, cs); err != nil {
 			return err
@@ -467,7 +473,7 @@ func (s *Store) Import(ctx context.Context, cs string, cfg model.Config) error {
 			}
 			for _, r := range rs {
 				id := r.Common().ID
-				if keep[id] {
+				if keep[id] || !owned(r) {
 					continue
 				}
 				base, err := headBody(ctx, tx, id)

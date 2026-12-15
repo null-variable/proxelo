@@ -321,6 +321,73 @@ fails to start, the old one keeps serving. SIGQUIT is the same graceful stop
 without a successor. Under systemd, use `Type=notify`, `NotifyAccess=all` and
 `ExecReload=/bin/kill -USR2 $MAINPID`.
 
+## Kubernetes
+
+The Helm chart in `charts/proxelo` runs the control plane and a proxy as two
+containers of one StatefulSet pod. They share the control socket, and the
+SQLite database lives on the pod's volume. A LoadBalancer Service
+`<release>-proxelo-proxy` carries the traffic, and a ClusterIP Service
+`<release>-proxelo-admin` serves the console:
+
+```sh
+helm install px charts/proxelo -n proxelo --create-namespace \
+  --set kubernetes.gatewayClass.create=true   # needs the Gateway API CRDs
+kubectl -n proxelo logs statefulset/px-proxelo -c control | grep -i "setup token"
+kubectl -n proxelo port-forward svc/px-proxelo-admin 9443
+```
+
+`proxelo control -kubernetes` (`PROXELO_KUBERNETES=1`, which the chart sets)
+reads the cluster every 5 seconds through the pod's service account.
+
+What it serves:
+
+- **Ingresses** of an IngressClass with controller
+  `proxelo.io/ingress-controller` (the chart creates `proxelo`). An Ingress
+  without a class counts when that class is the cluster default
+  (`kubernetes.ingressClass.default`).
+  - Rules go on port 80.
+  - Hosts named under `tls` also go on 443 with the `kubernetes.io/tls` Secret.
+- **HTTPRoutes** attached to Gateways of a GatewayClass with controller
+  `proxelo.io/gateway-controller`.
+  - Gateway listeners of protocol HTTP and HTTPS become listeners on their
+    port; Service ports beyond 80 and 443 go in `proxy.service.ports`.
+  - `allowedRoutes`, listener hostnames and `sectionName` apply.
+  - Backends in another namespace need a ReferenceGrant.
+
+How Kubernetes objects map to Proxelo:
+
+- **Paths**:
+  - `Prefix /a` matches `/a` and everything under `/a/`.
+  - `Exact` is an exact path.
+  - `RegularExpression` is an anchored regex.
+  - `ImplementationSpecific` is a plain prefix.
+- **Matches**: HTTPRoute header, query and method matches become route
+  conditions.
+- **Filters**:
+  - RequestHeaderModifier and ResponseHeaderModifier become a policy.
+  - RequestRedirect becomes a redirect.
+  - URLRewrite with a hostname or `ReplaceFullPath` becomes a rewrite.
+  - Other filters leave the rule out and are reported in the route's status.
+- **Backends**: a single backend follows the Service's ready endpoints
+  through EndpointSlices. Weighted `backendRefs` go to the Services'
+  cluster IPs by weight.
+- **Conflicts**: the oldest object keeps a host and path that several claim.
+- **Unknown hosts** get a 404.
+
+Each sync is one revision, authored `kubernetes`, and only when something
+changed.
+
+- **Ownership**: the resources it makes carry the label
+  `proxelo.io/managed-by=kubernetes`. Each sync replaces only those, so
+  resources made in the console or API stay.
+- **Errors**: when the compiler rejects something, for example a port a
+  hand-made listener already holds, that piece is left out and the rest
+  applies. Objects show what they could not use:
+  - Ingresses: in the control plane's log.
+  - Gateways and HTTPRoutes: in their status conditions.
+- **Status**: Ingress `status.loadBalancer` and Gateway `status.addresses`
+  carry the proxy Service's load balancer address.
+
 ## API
 
 | Endpoint | Purpose |

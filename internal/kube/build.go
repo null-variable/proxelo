@@ -1,0 +1,429 @@
+package kube
+
+import (
+	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"maps"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/null-variable/proxelo/internal/model"
+)
+
+// ManagedLabel marks resources the controller owns; it replaces them on
+// every sync and deletes those no object asks for any more.
+const ManagedLabel = "proxelo.io/managed-by"
+
+// managedBy is ManagedLabel's value.
+const managedBy = "kubernetes"
+
+// Owned reports whether the controller manages r.
+func Owned(r model.Resource) bool { return r.Common().Labels[ManagedLabel] == managedBy }
+
+// world is what the controller read from the API server in one sync.
+type world struct {
+	ingressClasses []ingressClass
+	ingresses      []ingress
+	gatewayClasses []gatewayClass
+	gateways       []gateway
+	routes         []httpRoute
+	grants         []referenceGrant
+	namespaces     map[string]namespace
+	services       map[string]service
+	secrets        map[string]secret
+	// publish is the proxies' Service, whose load balancer addresses go
+	// into Ingress and Gateway status; nil when not set.
+	publish *service
+}
+
+// builder turns the objects into resources.
+type builder struct {
+	w          *world
+	listenHost string
+
+	listeners map[string]*model.Listener // by port
+	sites     map[string]*siteBuild      // by listener ID and host
+	upstreams map[string]*model.Upstream // by ID
+	certs     map[string]*model.Certificate
+	policies  map[string]*model.Policy
+	routes    []*model.Route
+	forwarded string // ID of the forwarded-headers policy
+
+	// sources names the objects behind each resource, so an error the
+	// compiler reports on a resource reaches their status.
+	sources map[string][]string
+}
+
+type siteBuild struct {
+	site   *model.Site
+	routes map[string]bool // match signatures already routed
+}
+
+func newBuilder(w *world, listenHost string) *builder {
+	b := &builder{
+		w: w, listenHost: listenHost,
+		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{},
+		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
+		policies: map[string]*model.Policy{}, sources: map[string][]string{},
+	}
+	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
+		Type: model.PolicyHeaders,
+		Headers: &model.HeadersPolicy{Request: model.HeaderOps{Set: map[string]string{
+			"Host":              "$host",
+			"X-Real-IP":         "$remote_addr",
+			"X-Forwarded-For":   "$proxy_add_x_forwarded_for",
+			"X-Forwarded-Proto": "$scheme",
+			"X-Forwarded-Host":  "$host",
+			"X-Forwarded-Port":  "$server_port",
+		}}},
+	}}
+	b.policies[pol.ID] = pol
+	b.forwarded = pol.ID
+	return b
+}
+
+// config returns the resources built so far.
+func (b *builder) config() model.Config {
+	// Without a default site the proxy hands unknown hosts to the first
+	// one, which would be some application; they get a 404 instead.
+	for _, l := range b.listeners {
+		if l.Spec.DefaultSite == "" {
+			s := b.site(l, "")
+			s.site.Spec.Return = &model.ReturnAction{Status: 404}
+		}
+	}
+	var c model.Config
+	for _, l := range sortedValues(b.listeners) {
+		c.Listeners = append(c.Listeners, l)
+	}
+	for _, s := range sortedValues(b.sites) {
+		c.Sites = append(c.Sites, s.site)
+	}
+	for _, u := range sortedValues(b.upstreams) {
+		c.Upstreams = append(c.Upstreams, u)
+	}
+	for _, ct := range sortedValues(b.certs) {
+		c.Certificates = append(c.Certificates, ct)
+	}
+	for _, p := range sortedValues(b.policies) {
+		c.Policies = append(c.Policies, p)
+	}
+	c.Routes = b.routes
+	return c
+}
+
+// hash is a short stable digest of key.
+func hash(key string, n int) string {
+	h := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(h[:])[:n]
+}
+
+var unsafeName = regexp.MustCompile(`[^a-z0-9-]+`)
+
+// meta is the metadata of a managed resource whose identity is key: the
+// same key gives the same ID and name on every sync.
+func meta(k model.Kind, readable, key string) model.Meta {
+	n := unsafeName.ReplaceAllString(strings.ToLower(readable), "-")
+	n = strings.Trim(n, "-")
+	if len(n) > 45 {
+		n = strings.Trim(n[:45], "-")
+	}
+	name := "k8s-" + n + "-" + hash(k.Plural+"\x00"+key, 8)
+	if n == "" {
+		name = "k8s-" + hash(k.Plural+"\x00"+key, 8)
+	}
+	return model.Meta{
+		ID:     k.IDPrefix + "_K8S" + strings.ToUpper(hash(k.Plural+"\x00"+key, 20)),
+		Name:   name,
+		Labels: map[string]string{ManagedLabel: managedBy},
+	}
+}
+
+// managedID finds the managed resource IDs in compiler error text.
+var managedID = regexp.MustCompile(`\b(?:lst|site|rt|up|cert|pol)_K8S[0-9A-F]{20}\b`)
+
+func (b *builder) from(id, source string) {
+	if !slices.Contains(b.sources[id], source) {
+		b.sources[id] = append(b.sources[id], source)
+	}
+}
+
+// listener returns the listener on port, made plain or with TLS; ok is
+// false when the port is already taken with the other kind.
+func (b *builder) listener(port int32, tls bool) (*model.Listener, bool) {
+	key := strconv.Itoa(int(port))
+	if l, ok := b.listeners[key]; ok {
+		return l, (l.Spec.TLS != nil) == tls
+	}
+	kind := "http"
+	if tls {
+		kind = "https"
+	}
+	l := &model.Listener{Meta: meta(model.ListenerKind, fmt.Sprintf("%s-%d", kind, port), "listener/"+key),
+		Spec: model.ListenerSpec{Address: netJoin(b.listenHost, port)}}
+	if tls {
+		l.Spec.TLS = &model.ListenerTLS{}
+		l.Spec.HTTP2 = true
+	}
+	b.listeners[key] = l
+	return l, true
+}
+
+func netJoin(host string, port int32) string {
+	if strings.Contains(host, ":") {
+		return fmt.Sprintf("[%s]:%d", host, port)
+	}
+	return fmt.Sprintf("%s:%d", host, port)
+}
+
+// site returns the site of host ("" for requests no other site takes) on
+// listener l.
+func (b *builder) site(l *model.Listener, host string) *siteBuild {
+	key := l.ID + "\x00" + host
+	if s, ok := b.sites[key]; ok {
+		return s
+	}
+	readable := host
+	if host == "" {
+		readable = "default"
+	}
+	readable = strings.ReplaceAll(readable, "*", "wildcard")
+	s := &model.Site{Meta: meta(model.SiteKind, readable+"-"+strings.TrimPrefix(l.Name, "k8s-"), "site/"+key),
+		Spec: model.SiteSpec{Listeners: []string{l.ID}, Policies: []string{b.forwarded}}}
+	switch {
+	case host == "":
+		l.Spec.DefaultSite = s.ID
+	case strings.HasPrefix(host, "*."):
+		s.Spec.Hostnames = []model.HostMatch{{Type: model.HostWildcard, Value: host}}
+	default:
+		s.Spec.Hostnames = []model.HostMatch{{Type: model.HostExact, Value: host}}
+	}
+	sb := &siteBuild{site: s, routes: map[string]bool{}}
+	b.sites[key] = sb
+	return sb
+}
+
+// cert makes a certificate of a kubernetes.io/tls Secret.
+func (b *builder) cert(ns, name, source string) (*model.Certificate, string) {
+	sec, ok := b.w.secrets[ns+"/"+name]
+	if !ok {
+		return nil, fmt.Sprintf("Secret %s/%s not found", ns, name)
+	}
+	crt, key := string(sec.Data["tls.crt"]), string(sec.Data["tls.key"])
+	if crt == "" || key == "" {
+		return nil, fmt.Sprintf("Secret %s/%s has no tls.crt and tls.key", ns, name)
+	}
+	m := meta(model.CertificateKind, ns+"-"+name, "cert/"+ns+"/"+name)
+	if c, ok := b.certs[m.ID]; ok {
+		b.from(c.ID, source)
+		return c, ""
+	}
+	c := &model.Certificate{Meta: m, Spec: model.CertificateSpec{Source: model.CertUpload, ChainPEM: crt, KeyPEM: key}}
+	if es := model.Validate(c); len(es) > 0 {
+		return nil, fmt.Sprintf("Secret %s/%s: %v", ns, name, es.Err())
+	}
+	model.Prepare(c)
+	if c.Spec.Status.Error != "" {
+		return nil, fmt.Sprintf("Secret %s/%s: %s", ns, name, c.Spec.Status.Error)
+	}
+	b.certs[c.ID] = c
+	b.from(c.ID, source)
+	return c, ""
+}
+
+// addCert offers c on s and makes the first certificate of a listener its
+// default.
+func (b *builder) addCert(l *model.Listener, s *siteBuild, c *model.Certificate) {
+	if len(s.site.Spec.Certificates) == 0 {
+		s.site.Spec.Certificates = []string{c.ID}
+	}
+	if l.Spec.TLS.DefaultCertificate == "" || c.ID < l.Spec.TLS.DefaultCertificate {
+		l.Spec.TLS.DefaultCertificate = c.ID
+	}
+}
+
+// backend is one Service port a route sends to.
+type backend struct {
+	ns, name string
+	port     int32 // the Service port
+	weight   int32
+}
+
+// upstream makes the upstream for backends: the Service's ready endpoints
+// for one backend, the Services' cluster IPs by weight for several.
+func (b *builder) upstream(bs []backend, source string) (string, string) {
+	keys := make([]string, len(bs))
+	for i, be := range bs {
+		keys[i] = fmt.Sprintf("%s/%s:%d=%d", be.ns, be.name, be.port, be.weight)
+	}
+	key := "upstream/" + strings.Join(keys, ",")
+	readable := fmt.Sprintf("%s-%s-%d", bs[0].ns, bs[0].name, bs[0].port)
+	m := meta(model.UpstreamKind, readable, key)
+	if u, ok := b.upstreams[m.ID]; ok {
+		b.from(u.ID, source)
+		return u.ID, ""
+	}
+	u := &model.Upstream{Meta: m}
+	for _, be := range bs {
+		svc, ok := b.w.services[be.ns+"/"+be.name]
+		if !ok {
+			return "", fmt.Sprintf("Service %s/%s not found", be.ns, be.name)
+		}
+		var portName string
+		found := false
+		for _, p := range svc.Spec.Ports {
+			if p.Port == be.port {
+				portName, found = p.Name, true
+			}
+		}
+		if svc.Spec.Type == "ExternalName" {
+			u.Spec.Targets = append(u.Spec.Targets, model.Target{Address: netJoin(svc.Spec.ExternalName, be.port), Weight: uint32(max(be.weight, 1)), Down: be.weight == 0})
+			continue
+		}
+		if !found {
+			return "", fmt.Sprintf("Service %s/%s has no port %d", be.ns, be.name, be.port)
+		}
+		if len(bs) == 1 {
+			u.Spec.Discovery = &model.Discovery{Provider: model.DiscoveryKubernetes, Selector: []string{be.ns + "/" + be.name}, Port: portName, Interval: "5s"}
+			continue
+		}
+		if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == "None" {
+			return "", fmt.Sprintf("Service %s/%s is headless, which weighted backends cannot use", be.ns, be.name)
+		}
+		u.Spec.Targets = append(u.Spec.Targets, model.Target{Address: netJoin(svc.Spec.ClusterIP, be.port), Weight: uint32(max(be.weight, 1)), Down: be.weight == 0})
+	}
+	if len(u.Spec.Targets) > 0 && !slices.ContainsFunc(u.Spec.Targets, func(t model.Target) bool { return !t.Down }) {
+		return "", "every backend has weight 0"
+	}
+	if es := model.Validate(u); len(es) > 0 {
+		return "", es.Err().Error()
+	}
+	b.upstreams[u.ID] = u
+	b.from(u.ID, source)
+	return u.ID, ""
+}
+
+// pathMatch is one route path: Kubernetes prefixes match whole path
+// elements, so "/a" is the exact path and everything under "/a/".
+func pathMatches(kind, value string) []model.PathMatch {
+	switch kind {
+	case "Exact":
+		return []model.PathMatch{{Type: model.PathExact, Value: value}}
+	case "RegularExpression":
+		return []model.PathMatch{{Type: model.PathRegex, Value: "^(?:" + value + ")$"}}
+	case "ImplementationSpecific":
+		return []model.PathMatch{{Type: model.PathPrefix, Value: cmp.Or(value, "/")}}
+	}
+	v := strings.TrimRight(value, "/")
+	if v == "" {
+		return []model.PathMatch{{Type: model.PathPrefix, Value: "/"}}
+	}
+	return []model.PathMatch{{Type: model.PathExact, Value: v}, {Type: model.PathPrefix, Value: v + "/"}}
+}
+
+// route adds a route to s unless one with the same match is there: the
+// first object to claim a match keeps it.
+func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, key, source string) bool {
+	sig := fmt.Sprintf("%v|%v|%v|%v|%s", m.Path, m.Methods, m.Headers, m.Query, m.Expr)
+	if s.routes[sig] {
+		return false
+	}
+	s.routes[sig] = true
+	spec.Match = m
+	r := &model.Route{Meta: meta(model.RouteKind, strings.TrimPrefix(s.site.Name, "k8s-")+m.Path.Value, "route/"+s.site.ID+"/"+sig+"/"+key), Spec: spec}
+	if es := model.Validate(r); len(es) > 0 {
+		return false
+	}
+	s.site.Spec.Routes = append(s.site.Spec.Routes, r.ID)
+	b.routes = append(b.routes, r)
+	b.from(r.ID, source)
+	b.from(s.site.ID, source)
+	return true
+}
+
+func sortedValues[T any](m map[string]T) []T {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	out := make([]T, len(keys))
+	for i, k := range keys {
+		out[i] = m[k]
+	}
+	return out
+}
+
+// drop removes the resources in bad and what depends on them.
+func (b *builder) drop(bad map[string]bool) {
+	b.routes = slices.DeleteFunc(b.routes, func(r *model.Route) bool {
+		up := ""
+		if r.Spec.Action.Proxy != nil {
+			up = r.Spec.Action.Proxy.Upstream
+		}
+		return bad[r.ID] || bad[up] || slices.ContainsFunc(r.Spec.Policies, func(p string) bool { return bad[p] })
+	})
+	keep := map[string]bool{}
+	for _, r := range b.routes {
+		keep[r.ID] = true
+	}
+	for k, s := range b.sites {
+		if bad[s.site.ID] {
+			delete(b.sites, k)
+			continue
+		}
+		s.site.Spec.Routes = slices.DeleteFunc(s.site.Spec.Routes, func(id string) bool { return !keep[id] })
+		s.site.Spec.Listeners = slices.DeleteFunc(s.site.Spec.Listeners, func(id string) bool { return bad[id] })
+		s.site.Spec.Certificates = slices.DeleteFunc(s.site.Spec.Certificates, func(id string) bool { return bad[id] })
+	}
+	for k, l := range b.listeners {
+		if bad[l.ID] {
+			delete(b.listeners, k)
+			continue
+		}
+		if l.Spec.TLS != nil && bad[l.Spec.TLS.DefaultCertificate] {
+			l.Spec.TLS.DefaultCertificate = ""
+		}
+		if bad[l.Spec.DefaultSite] {
+			l.Spec.DefaultSite = ""
+		}
+	}
+	for id := range bad {
+		delete(b.upstreams, id)
+		delete(b.certs, id)
+		delete(b.policies, id)
+	}
+	b.prune()
+}
+
+// prune drops sites without listeners, TLS listeners without a
+// certificate and the sites only they served.
+func (b *builder) prune() {
+	gone := map[string]bool{}
+	for k, l := range b.listeners {
+		if l.Spec.TLS != nil && l.Spec.TLS.DefaultCertificate == "" {
+			delete(b.listeners, k)
+			gone[l.ID] = true
+		}
+	}
+	for k, s := range b.sites {
+		s.site.Spec.Listeners = slices.DeleteFunc(s.site.Spec.Listeners, func(id string) bool { return gone[id] })
+		if len(s.site.Spec.Listeners) == 0 {
+			delete(b.sites, k)
+		}
+	}
+	for _, l := range b.listeners {
+		if l.Spec.DefaultSite != "" && !slices.ContainsFunc(slices.Collect(maps.Values(b.sites)), func(s *siteBuild) bool { return s.site.ID == l.Spec.DefaultSite }) {
+			l.Spec.DefaultSite = ""
+		}
+	}
+}
+
+// size counts the resources built, so a pass that drops none shows.
+func (b *builder) size() int {
+	return len(b.listeners) + len(b.sites) + len(b.routes) + len(b.upstreams) + len(b.certs) + len(b.policies)
+}

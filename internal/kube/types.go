@@ -1,0 +1,283 @@
+package kube
+
+import "time"
+
+// The fields of the Kubernetes objects the controller reads, as the API
+// server returns them in JSON.
+
+type objectMeta struct {
+	Name              string            `json:"name"`
+	Namespace         string            `json:"namespace,omitempty"`
+	Generation        int64             `json:"generation,omitempty"`
+	CreationTimestamp time.Time         `json:"creationTimestamp"`
+	Labels            map[string]string `json:"labels,omitempty"`
+	Annotations       map[string]string `json:"annotations,omitempty"`
+}
+
+// key is "namespace/name".
+func (m objectMeta) key() string { return m.Namespace + "/" + m.Name }
+
+type condition struct {
+	Type               string    `json:"type"`
+	Status             string    `json:"status"`
+	Reason             string    `json:"reason"`
+	Message            string    `json:"message"`
+	ObservedGeneration int64     `json:"observedGeneration,omitempty"`
+	LastTransitionTime time.Time `json:"lastTransitionTime"`
+}
+
+type ingressClass struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		Controller string `json:"controller"`
+	} `json:"spec"`
+}
+
+type ingress struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		IngressClassName *string         `json:"ingressClassName,omitempty"`
+		DefaultBackend   *ingressBackend `json:"defaultBackend,omitempty"`
+		TLS              []struct {
+			Hosts      []string `json:"hosts,omitempty"`
+			SecretName string   `json:"secretName,omitempty"`
+		} `json:"tls,omitempty"`
+		Rules []struct {
+			Host string `json:"host,omitempty"`
+			HTTP *struct {
+				Paths []struct {
+					Path     string         `json:"path,omitempty"`
+					PathType string         `json:"pathType,omitempty"`
+					Backend  ingressBackend `json:"backend"`
+				} `json:"paths"`
+			} `json:"http,omitempty"`
+		} `json:"rules,omitempty"`
+	} `json:"spec"`
+	Status struct {
+		LoadBalancer loadBalancerStatus `json:"loadBalancer"`
+	} `json:"status"`
+}
+
+type ingressBackend struct {
+	Service *struct {
+		Name string `json:"name"`
+		Port struct {
+			Name   string `json:"name,omitempty"`
+			Number int32  `json:"number,omitempty"`
+		} `json:"port"`
+	} `json:"service,omitempty"`
+	Resource *struct {
+		Kind string `json:"kind"`
+		Name string `json:"name"`
+	} `json:"resource,omitempty"`
+}
+
+type loadBalancerStatus struct {
+	Ingress []lbIngress `json:"ingress,omitempty"`
+}
+
+type lbIngress struct {
+	IP       string `json:"ip,omitempty"`
+	Hostname string `json:"hostname,omitempty"`
+}
+
+type service struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		Type         string `json:"type,omitempty"`
+		ClusterIP    string `json:"clusterIP,omitempty"`
+		ExternalName string `json:"externalName,omitempty"`
+		Ports        []struct {
+			Name string `json:"name,omitempty"`
+			Port int32  `json:"port"`
+		} `json:"ports,omitempty"`
+	} `json:"spec"`
+	Status struct {
+		LoadBalancer loadBalancerStatus `json:"loadBalancer"`
+	} `json:"status"`
+}
+
+type secret struct {
+	Metadata objectMeta        `json:"metadata"`
+	Type     string            `json:"type"`
+	Data     map[string][]byte `json:"data"`
+}
+
+type namespace struct {
+	Metadata objectMeta `json:"metadata"`
+}
+
+type gatewayClass struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		ControllerName string `json:"controllerName"`
+	} `json:"spec"`
+	Status struct {
+		Conditions []condition `json:"conditions,omitempty"`
+	} `json:"status"`
+}
+
+type gateway struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		GatewayClassName string            `json:"gatewayClassName"`
+		Listeners        []gatewayListener `json:"listeners"`
+	} `json:"spec"`
+	Status gatewayStatus `json:"status"`
+}
+
+type gatewayListener struct {
+	Name     string  `json:"name"`
+	Hostname *string `json:"hostname,omitempty"`
+	Port     int32   `json:"port"`
+	Protocol string  `json:"protocol"`
+	TLS      *struct {
+		Mode            string      `json:"mode,omitempty"`
+		CertificateRefs []objectRef `json:"certificateRefs,omitempty"`
+	} `json:"tls,omitempty"`
+	AllowedRoutes *struct {
+		Namespaces *struct {
+			From     string `json:"from,omitempty"`
+			Selector *struct {
+				MatchLabels map[string]string `json:"matchLabels,omitempty"`
+			} `json:"selector,omitempty"`
+		} `json:"namespaces,omitempty"`
+		Kinds []struct {
+			Group *string `json:"group,omitempty"`
+			Kind  string  `json:"kind"`
+		} `json:"kinds,omitempty"`
+	} `json:"allowedRoutes,omitempty"`
+}
+
+type objectRef struct {
+	Group     *string `json:"group,omitempty"`
+	Kind      *string `json:"kind,omitempty"`
+	Name      string  `json:"name"`
+	Namespace *string `json:"namespace,omitempty"`
+}
+
+type gatewayStatus struct {
+	Addresses  []gatewayAddress `json:"addresses,omitempty"`
+	Conditions []condition      `json:"conditions,omitempty"`
+	Listeners  []listenerStatus `json:"listeners,omitempty"`
+}
+
+type gatewayAddress struct {
+	Type  string `json:"type"`
+	Value string `json:"value"`
+}
+
+type listenerStatus struct {
+	Name           string           `json:"name"`
+	SupportedKinds []routeGroupKind `json:"supportedKinds"`
+	AttachedRoutes int32            `json:"attachedRoutes"`
+	Conditions     []condition      `json:"conditions"`
+}
+
+type routeGroupKind struct {
+	Group string `json:"group"`
+	Kind  string `json:"kind"`
+}
+
+type httpRoute struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		ParentRefs []parentRef     `json:"parentRefs,omitempty"`
+		Hostnames  []string        `json:"hostnames,omitempty"`
+		Rules      []httpRouteRule `json:"rules,omitempty"`
+	} `json:"spec"`
+	Status struct {
+		Parents []routeParentStatus `json:"parents,omitempty"`
+	} `json:"status"`
+}
+
+type parentRef struct {
+	Group       *string `json:"group,omitempty"`
+	Kind        *string `json:"kind,omitempty"`
+	Namespace   *string `json:"namespace,omitempty"`
+	Name        string  `json:"name"`
+	SectionName *string `json:"sectionName,omitempty"`
+	Port        *int32  `json:"port,omitempty"`
+}
+
+type routeParentStatus struct {
+	ParentRef      parentRef   `json:"parentRef"`
+	ControllerName string      `json:"controllerName"`
+	Conditions     []condition `json:"conditions"`
+}
+
+type httpRouteRule struct {
+	Matches     []httpRouteMatch `json:"matches,omitempty"`
+	Filters     []httpFilter     `json:"filters,omitempty"`
+	BackendRefs []struct {
+		objectRef
+		Port   *int32 `json:"port,omitempty"`
+		Weight *int32 `json:"weight,omitempty"`
+	} `json:"backendRefs,omitempty"`
+}
+
+type httpRouteMatch struct {
+	Path *struct {
+		Type  *string `json:"type,omitempty"`
+		Value *string `json:"value,omitempty"`
+	} `json:"path,omitempty"`
+	Headers     []valueMatch `json:"headers,omitempty"`
+	QueryParams []valueMatch `json:"queryParams,omitempty"`
+	Method      *string      `json:"method,omitempty"`
+}
+
+type valueMatch struct {
+	Type  *string `json:"type,omitempty"`
+	Name  string  `json:"name"`
+	Value string  `json:"value"`
+}
+
+type headerModifier struct {
+	Set    []nameValue `json:"set,omitempty"`
+	Add    []nameValue `json:"add,omitempty"`
+	Remove []string    `json:"remove,omitempty"`
+}
+
+type nameValue struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
+}
+
+type pathModifier struct {
+	Type               string  `json:"type"`
+	ReplaceFullPath    *string `json:"replaceFullPath,omitempty"`
+	ReplacePrefixMatch *string `json:"replacePrefixMatch,omitempty"`
+}
+
+type httpFilter struct {
+	Type                   string          `json:"type"`
+	RequestHeaderModifier  *headerModifier `json:"requestHeaderModifier,omitempty"`
+	ResponseHeaderModifier *headerModifier `json:"responseHeaderModifier,omitempty"`
+	RequestRedirect        *struct {
+		Scheme     *string       `json:"scheme,omitempty"`
+		Hostname   *string       `json:"hostname,omitempty"`
+		Path       *pathModifier `json:"path,omitempty"`
+		Port       *int32        `json:"port,omitempty"`
+		StatusCode *int          `json:"statusCode,omitempty"`
+	} `json:"requestRedirect,omitempty"`
+	URLRewrite *struct {
+		Hostname *string       `json:"hostname,omitempty"`
+		Path     *pathModifier `json:"path,omitempty"`
+	} `json:"urlRewrite,omitempty"`
+}
+
+type referenceGrant struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		From []struct {
+			Group     string `json:"group"`
+			Kind      string `json:"kind"`
+			Namespace string `json:"namespace"`
+		} `json:"from"`
+		To []struct {
+			Group string  `json:"group"`
+			Kind  string  `json:"kind"`
+			Name  *string `json:"name,omitempty"`
+		} `json:"to"`
+	} `json:"spec"`
+}

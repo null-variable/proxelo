@@ -1,0 +1,11 @@
+The console and admin API:
+  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "proxelo.fullname" . }}-admin 9443
+  open http://127.0.0.1:9443 and set up the owner with the setup token from
+  kubectl -n {{ .Release.Namespace }} logs statefulset/{{ include "proxelo.fullname" . }} -c control | grep -i "setup token"
+{{- if .Values.kubernetes.enabled }}
+
+Ingresses with ingressClassName: {{ .Values.kubernetes.ingressClass.name }}{{ if .Values.kubernetes.gatewayClass.create }} and Gateways with
+gatewayClassName: {{ .Values.kubernetes.gatewayClass.name }}{{ end }} are served on the Service
+{{ include "proxelo.fullname" . }}-proxy:
+  kubectl -n {{ .Release.Namespace }} get svc {{ include "proxelo.fullname" . }}-proxy
+{{- end }}

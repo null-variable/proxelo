@@ -1,0 +1,42 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "proxelo.fullname" . }}-proxy
+  labels: {{- include "proxelo.labels" . | nindent 4 }}
+  {{- with .Values.proxy.service.annotations }}
+  annotations: {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ .Values.proxy.service.type }}
+  {{- with .Values.proxy.service.externalTrafficPolicy }}
+  externalTrafficPolicy: {{ . }}
+  {{- end }}
+  selector: {{- include "proxelo.selector" . | nindent 4 }}
+  ports:
+    {{- range .Values.proxy.service.ports }}
+    - {name: {{ .name }}, port: {{ .port }}, targetPort: {{ .port }}, protocol: {{ .protocol }}}
+    {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "proxelo.fullname" . }}-admin
+  labels: {{- include "proxelo.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.admin.service.type }}
+  selector: {{- include "proxelo.selector" . | nindent 4 }}
+  ports:
+    - {name: admin, port: {{ .Values.admin.service.port }}, targetPort: admin}
+{{- if .Values.nodePort.enabled }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "proxelo.fullname" . }}-node
+  labels: {{- include "proxelo.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.nodePort.service.type }}
+  selector: {{- include "proxelo.selector" . | nindent 4 }}
+  ports:
+    - {name: node, port: {{ .Values.nodePort.service.port }}, targetPort: node}
+{{- end }}

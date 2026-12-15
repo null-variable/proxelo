@@ -1,0 +1,117 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ include "proxelo.fullname" . }}
+  labels: {{- include "proxelo.labels" . | nindent 4 }}
+spec:
+  # One control plane: its database is SQLite on the volume.
+  replicas: 1
+  serviceName: {{ include "proxelo.fullname" . }}-admin
+  selector:
+    matchLabels: {{- include "proxelo.selector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "proxelo.selector" . | nindent 8 }}
+      {{- with .Values.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      serviceAccountName: {{ include "proxelo.fullname" . }}
+      terminationGracePeriodSeconds: 25
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        # Listener addresses come from the configuration; this lets the
+        # unprivileged proxy bind 80 and 443.
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "0"
+      containers:
+        - name: control
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["control"]
+          env:
+            - {name: PROXELO_ADMIN_ALLOW, value: {{ .Values.admin.allow | quote }}}
+            - {name: PROXELO_SECURE_COOKIES, value: {{ ternary "1" "" .Values.admin.secureCookies | quote }}}
+            - {name: PROXELO_ACME_EMAIL, value: {{ .Values.acme.email | quote }}}
+            {{- if .Values.nodePort.enabled }}
+            - {name: PROXELO_NODE_LISTEN, value: "0.0.0.0:9444"}
+            {{- end }}
+            {{- if .Values.kubernetes.enabled }}
+            - {name: PROXELO_KUBERNETES, value: "1"}
+            - {name: PROXELO_KUBERNETES_PUBLISH_SERVICE, value: "{{ .Release.Namespace }}/{{ include "proxelo.fullname" . }}-proxy"}
+            {{- end }}
+          ports:
+            - {name: admin, containerPort: 9443}
+            {{- if .Values.nodePort.enabled }}
+            - {name: node, containerPort: 9444}
+            {{- end }}
+          readinessProbe:
+            tcpSocket: {port: admin}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/proxelo, subPath: control}
+            - {name: socket, mountPath: /run/proxelo}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          {{- with .Values.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+        - name: proxy
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: [proxelo-proxy]
+          args:
+            - run
+            - --data
+            - /var/lib/proxelo
+            - --socket
+            - /run/proxelo/control.sock
+            - --node-id
+            - {{ include "proxelo.fullname" . }}
+            - --metrics
+            - 0.0.0.0:9145
+            {{- range .Values.proxy.args }}
+            - {{ . | quote }}
+            {{- end }}
+          ports:
+            {{- range .Values.proxy.service.ports }}
+            - {name: {{ .name }}, containerPort: {{ .port }}, protocol: {{ .protocol }}}
+            {{- end }}
+            - {name: metrics, containerPort: 9145}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/proxelo, subPath: proxy}
+            - {name: socket, mountPath: /run/proxelo}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          {{- with .Values.proxy.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: socket
+          emptyDir: {}
+      {{- with .Values.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with .Values.persistence.storageClass }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.persistence.size }}

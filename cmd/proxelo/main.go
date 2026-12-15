@@ -31,6 +31,7 @@ import (
 	"github.com/null-variable/proxelo/internal/deploy"
 	"github.com/null-variable/proxelo/internal/discovery"
 	"github.com/null-variable/proxelo/internal/distrib"
+	"github.com/null-variable/proxelo/internal/kube"
 	"github.com/null-variable/proxelo/internal/model"
 	"github.com/null-variable/proxelo/internal/simulate"
 	"github.com/null-variable/proxelo/internal/store"
@@ -106,6 +107,8 @@ func control(args []string) error {
 	breakGlass := fs.String("break-glass", envOr("PROXELO_BREAK_GLASS_SOCKET", ""), "break-glass Unix socket (env PROXELO_BREAK_GLASS_SOCKET; default <data>/run/admin.sock)")
 	allow := fs.String("admin-allow", envOr("PROXELO_ADMIN_ALLOW", ""), "comma-separated client networks the admin API accepts besides loopback; required for a non-loopback -listen (env PROXELO_ADMIN_ALLOW)")
 	secureCookies := fs.Bool("secure-cookies", envOr("PROXELO_SECURE_COOKIES", "") == "1", "mark session cookies Secure on plain HTTP, behind a TLS front (env PROXELO_SECURE_COOKIES=1)")
+	kubeOn := fs.Bool("kubernetes", envOr("PROXELO_KUBERNETES", "") == "1", "serve Ingresses and Gateway API routes of Proxelo's classes from the cluster this runs in (env PROXELO_KUBERNETES=1)")
+	kubePublish := fs.String("kubernetes-publish-service", envOr("PROXELO_KUBERNETES_PUBLISH_SERVICE", ""), "namespace/name of the proxies' Service, whose load balancer addresses go into Ingress and Gateway status (env PROXELO_KUBERNETES_PUBLISH_SERVICE)")
 	guardRollback := fs.Bool("guard-rollback", envOr("PROXELO_GUARD_ROLLBACK", "") == "1", "roll back pending revisions whose error rates rise instead of only flagging them (env PROXELO_GUARD_ROLLBACK=1)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -169,6 +172,17 @@ func control(args []string) error {
 		return cfg.Upstreams, err
 	}, dist, log)
 
+	var kc *kube.Controller
+	if *kubeOn {
+		if err := kube.ParseService(*kubePublish); err != nil {
+			return fmt.Errorf("-kubernetes-publish-service: %w", err)
+		}
+		client, err := kube.InCluster()
+		if err != nil {
+			return fmt.Errorf("-kubernetes: %w", err)
+		}
+		kc = kube.New(client, kube.Config{ListenHost: "0.0.0.0", HTTPPort: 80, HTTPSPort: 443, PublishService: *kubePublish, Interval: 5 * time.Second}, st, dep, log)
+	}
 	if err := printSetupToken(st, *listen); err != nil {
 		return err
 	}
@@ -218,6 +232,10 @@ func control(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go certs.Run(ctx)
+	if kc != nil {
+		go kc.Run(ctx)
+		log.Info("kubernetes controller running", "ingressClass", kube.IngressController, "gatewayClass", kube.GatewayController)
+	}
 	go dep.Run(ctx)
 	go disc.Run(ctx)
 	errc := make(chan error, 3)
