@@ -2173,6 +2173,13 @@
           "type": "boolean",
           "description": "Linux: Multipath TCP (nginx listen multipath)."
         },
+        "nodes": {
+          "type": "array",
+          "description": "Node IDs of the proxies that serve this (their --node-id); empty: every proxy. The same address may be used again for other nodes.",
+          "items": {
+            "type": "string"
+          }
+        },
         "proxyProtocol": {
           "type": "boolean",
           "description": "Connections start with a PROXY protocol v1 or v2 header, read before TLS (nginx listen proxy_protocol); a connection without one is closed. It sets $proxy_protocol_addr and the others, and a realIp policy with header \"proxy_protocol\" takes its source as the client."
@@ -2207,6 +2214,7 @@
       },
       "x-order": [
         "address",
+        "nodes",
         "reusePort",
         "backlog",
         "socket",
@@ -2432,7 +2440,7 @@
         },
         "address": {
           "type": "string",
-          "description": "host:port. It must not be shared with a listener or a TCP stream."
+          "description": "host:port. It must not be shared with a listener or a TCP stream on the same node."
         },
         "authHttp": {
           "type": "string",
@@ -2491,6 +2499,13 @@
         "noXclient": {
           "type": "boolean",
           "description": "SMTP: do not send XCLIENT (nginx xclient off)."
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Node IDs of the proxies that serve this (their --node-id); empty: every proxy. The same address may be used again for other nodes.",
+          "items": {
+            "type": "string"
+          }
         },
         "passErrorMessage": {
           "type": "boolean",
@@ -2568,6 +2583,7 @@
       },
       "x-order": [
         "address",
+        "nodes",
         "reusePort",
         "backlog",
         "dualStack",
@@ -4258,7 +4274,7 @@
         },
         "address": {
           "type": "string",
-          "description": "host:port. A TCP stream must not share it with a listener."
+          "description": "host:port. A TCP stream must not share it with a listener on the same node."
         },
         "alpn": {
           "type": "array",
@@ -4319,6 +4335,13 @@
         "noNextUpstream": {
           "type": "boolean",
           "description": "Do not try another target when connecting fails (nginx proxy_next_upstream off)."
+        },
+        "nodes": {
+          "type": "array",
+          "description": "Node IDs of the proxies that serve this (their --node-id); empty: every proxy. The same address may be used again for other nodes.",
+          "items": {
+            "type": "string"
+          }
         },
         "pass": {
           "type": "string",
@@ -4434,6 +4457,7 @@
       },
       "x-order": [
         "address",
+        "nodes",
         "protocol",
         "reusePort",
         "backlog",

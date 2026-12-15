@@ -2519,7 +2519,7 @@ func TestMail(t *testing.T) {
 
 	// The listener's address is taken.
 	smtp.Spec.Address = "0.0.0.0:80"
-	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "listener lst_http is bound to 0.0.0.0:80") {
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "listener lst_http is bound to 0.0.0.0:80 on the same node") {
 		t.Errorf("shared address: %v", err)
 	}
 
@@ -2669,5 +2669,66 @@ func TestCompileBindTransparent(t *testing.T) {
 	s := &model.Stream{Meta: meta("st_x", "x"), Spec: model.StreamSpec{Address: "0.0.0.0:1", Bind: "", BindTransparent: true}}
 	if es := model.Validate(s); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == "spec.bindTransparent" }) {
 		t.Errorf("stream transparent without bind: %v", es)
+	}
+}
+
+// Entries may share an address when they run on different nodes; each
+// carries its nodes into the snapshot.
+func TestNodeAddresses(t *testing.T) {
+	cfg := validConfig()
+	l := cfg.Listeners[0]
+	l.Spec.Nodes = []string{"edge-1"}
+	other := &model.Listener{Meta: meta("lst_b", "b"), Spec: l.Spec}
+	other.Spec.Nodes = []string{"edge-2", "edge-3"}
+	other.Spec.Backlog = 7
+	cfg.Listeners = append(cfg.Listeners, other)
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes := map[string][]string{}
+	for _, l := range snap.GetListeners() {
+		nodes[l.GetId()] = l.GetNodes()
+	}
+	if len(nodes) != 2 || !slices.Equal(nodes["lst_http"], []string{"edge-1"}) || !slices.Equal(nodes["lst_b"], []string{"edge-2", "edge-3"}) {
+		t.Fatalf("listeners: %v", snap.GetListeners())
+	}
+
+	conflict := func(name string, edit func(*model.Config), want string) {
+		t.Helper()
+		c := validConfig()
+		c.Listeners[0].Spec.Nodes = []string{"edge-1"}
+		edit(&c)
+		_, err := Compile(c, 1)
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	shared := func(nodes ...string) *model.Listener {
+		o := &model.Listener{Meta: meta("lst_b", "b"), Spec: model.ListenerSpec{Address: "0.0.0.0:80", Nodes: nodes}}
+		return o
+	}
+	conflict("a shared node", func(c *model.Config) {
+		c.Listeners = append(c.Listeners, shared("edge-2", "edge-1"))
+	}, "is bound to 0.0.0.0:80 on the same node")
+	conflict("every node", func(c *model.Config) {
+		c.Listeners = append(c.Listeners, shared())
+	}, "listeners[lst_http].spec.address: listener lst_b is bound to 0.0.0.0:80")
+	conflict("a TCP stream", func(c *model.Config) {
+		c.Streams = []*model.Stream{{Meta: meta("st_a", "a"), Spec: model.StreamSpec{Address: "0.0.0.0:80", Nodes: []string{"edge-1"}, Routes: []model.StreamRoute{{Upstream: "up_api"}}}}}
+	}, "streams[st_a].spec.address: listener lst_http is bound to 0.0.0.0:80")
+
+	// A UDP stream does not take the TCP address.
+	c := validConfig()
+	c.Streams = []*model.Stream{{Meta: meta("st_a", "a"), Spec: model.StreamSpec{Address: "0.0.0.0:80", Protocol: model.StreamUDP, Routes: []model.StreamRoute{{Upstream: "up_api"}}}}}
+	if _, err := Compile(c, 1); err != nil {
+		t.Errorf("udp stream: %v", err)
+	}
+
+	es := model.Validate(&model.Listener{Meta: meta("lst_x", "x"), Spec: model.ListenerSpec{Address: "0.0.0.0:80", Nodes: []string{"a", "a", " b"}}})
+	for _, p := range []string{"spec.nodes[1]", "spec.nodes[2]"} {
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == p }) {
+			t.Errorf("%s: %v", p, es)
+		}
 	}
 }

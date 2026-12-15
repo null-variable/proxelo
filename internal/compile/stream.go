@@ -15,18 +15,13 @@ const streamLogFormat = `$remote_addr [$time_local] $protocol $status $bytes_sen
 
 // streams compiles the L4 proxies. st carries the snapshot's shared zones,
 // logs and indexes; its site fields are unused.
-func (st *site) streams(items []*model.Stream, listenerAddrs map[string]string, cert func(path, id string) (uint32, bool)) {
+func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint32, bool)) {
 	for _, s := range items {
 		base := fmt.Sprintf("streams[%s].spec", s.ID)
 		sp := s.Spec
 		udp := sp.Protocol == model.StreamUDP
-		if !udp {
-			if l, ok := listenerAddrs[sp.Address]; ok {
-				st.c.add(base+".address", "listener %q is bound to %s", l, sp.Address)
-			}
-		}
 		out := &snapshotv1.Stream{
-			Id: s.ID, Address: sp.Address, Udp: udp, ReusePort: sp.ReusePort, Backlog: sp.Backlog,
+			Id: s.ID, Address: sp.Address, Nodes: sp.Nodes, Udp: udp, ReusePort: sp.ReusePort, Backlog: sp.Backlog,
 			SslPreread: sp.SSLPreread, ProxyProtocol: sp.ProxyProtocol, ProxyProtocolV2: sp.ProxyProtocolV2,
 			ConnectTimeoutMs: millis(sp.ConnectTimeout), TimeoutMs: millis(sp.Timeout),
 			NoNextUpstream: sp.NoNextUpstream, Tries: sp.Tries,

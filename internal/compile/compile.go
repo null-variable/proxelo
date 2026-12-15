@@ -133,7 +133,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 
 	for _, l := range listeners.items {
 		base := fmt.Sprintf("listeners[%s].spec", l.ID)
-		out := &snapshotv1.Listener{Id: l.ID, Address: l.Spec.Address, ReusePort: l.Spec.ReusePort, Backlog: l.Spec.Backlog, Socket: socketBuffers(l.Spec.Socket), Http2: l.Spec.HTTP2, Http2MaxConcurrentStreams: l.Spec.HTTP2MaxStreams, Http3: l.Spec.HTTP3,
+		out := &snapshotv1.Listener{Id: l.ID, Address: l.Spec.Address, Nodes: l.Spec.Nodes, ReusePort: l.Spec.ReusePort, Backlog: l.Spec.Backlog, Socket: socketBuffers(l.Spec.Socket), Http2: l.Spec.HTTP2, Http2MaxConcurrentStreams: l.Spec.HTTP2MaxStreams, Http3: l.Spec.HTTP3,
 			ProxyProtocol: l.Spec.ProxyProtocol, SoKeepalive: soKeepalive(l.Spec.SoKeepalive), DualStack: l.Spec.DualStack,
 			FastOpen: l.Spec.FastOpen, Deferred: l.Spec.Deferred, Multipath: l.Spec.Multipath}
 		out.Head = requestHead(l.Spec.RequestHead)
@@ -345,22 +345,28 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		out.Resolver = resolverIR(sp.Resolver)
 		snap.Upstreams = append(snap.Upstreams, out)
 	}
-	listenerAddrs := map[string]string{}
+	// TCP addresses: a listener, TCP stream and mail server each need
+	// theirs on the nodes they run on. UDP streams bind separately.
+	tcp := &bound{c: c}
 	for _, l := range listeners.items {
-		listenerAddrs[l.Spec.Address] = l.ID
+		tcp.claim(fmt.Sprintf("listeners[%s].spec.address", l.ID), "listener "+l.ID, l.Spec.Address, l.Spec.Nodes)
+	}
+	udp := &bound{c: c}
+	streams := newIndex(c, "streams", cfg.Streams).items
+	for _, st := range streams {
+		b := tcp
+		if st.Spec.Protocol == model.StreamUDP {
+			b = udp
+		}
+		b.claim(fmt.Sprintf("streams[%s].spec.address", st.ID), "stream "+st.ID, st.Spec.Address, st.Spec.Nodes)
 	}
 	(&site{c: c, upstreams: upstreams, policies: policies, snap: snap, logs: logs, zones: zs}).
-		streams(newIndex(c, "streams", cfg.Streams).items, listenerAddrs, cert)
-	taken := map[string]string{}
-	for a, l := range listenerAddrs {
-		taken[a] = "listener " + l
+		streams(streams, cert)
+	mails := newIndex(c, "mails", cfg.Mails).items
+	for _, m := range mails {
+		tcp.claim(fmt.Sprintf("mails[%s].spec.address", m.ID), "mail "+m.ID, m.Spec.Address, m.Spec.Nodes)
 	}
-	for _, st := range cfg.Streams {
-		if st.Spec.Protocol != model.StreamUDP {
-			taken[st.Spec.Address] = "stream " + st.ID
-		}
-	}
-	snap.Mails = c.mails(newIndex(c, "mails", cfg.Mails).items, taken, cert)
+	snap.Mails = c.mails(mails, cert)
 	for _, l := range snap.Lookups {
 		if slices.Contains(snap.Variables, l.Name) {
 			c.add("lookups", "$%s is also a set variable", l.Name)
@@ -1211,4 +1217,31 @@ func upstreamHost(u *model.Upstream) string {
 		return u.Spec.Host
 	}
 	return u.Name
+}
+
+// bound tracks which nodes have bound each address so far.
+type bound struct {
+	c *compiler
+	// by address: who holds it, and for which nodes (nil: every node).
+	held map[string][]holder
+}
+
+type holder struct {
+	what  string
+	nodes []string
+}
+
+// claim records that what binds addr on nodes (empty: every node), and
+// reports the first earlier claim on a node they share.
+func (b *bound) claim(path, what, addr string, nodes []string) {
+	if b.held == nil {
+		b.held = map[string][]holder{}
+	}
+	for _, h := range b.held[addr] {
+		if len(h.nodes) == 0 || len(nodes) == 0 || slices.ContainsFunc(nodes, func(n string) bool { return slices.Contains(h.nodes, n) }) {
+			b.c.add(path, "%s is bound to %s on the same node; give them different nodes", h.what, addr)
+			return
+		}
+	}
+	b.held[addr] = append(b.held[addr], holder{what, nodes})
 }

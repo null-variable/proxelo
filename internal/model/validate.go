@@ -120,6 +120,7 @@ func Validate(r Resource) FieldErrors {
 var TLSVersions = []string{"1.0", "1.1", "1.2", "1.3"}
 
 func (s *ListenerSpec) validate(es *FieldErrors) {
+	checkNodes(es, s.Nodes)
 	if err := checkHostPort(s.Address); err != "" {
 		es.add("spec.address", "%s", err)
 	}
@@ -220,6 +221,7 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 }
 
 func (s *StreamSpec) validate(es *FieldErrors) {
+	checkNodes(es, s.Nodes)
 	s.Socket.validate(es, "spec.socket")
 	s.ListenSocket.validate(es, "spec.listenSocket")
 	if err := checkHostPort(s.Address); err != "" {
@@ -338,6 +340,7 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 }
 
 func (s *MailSpec) validate(es *FieldErrors) {
+	checkNodes(es, s.Nodes)
 	if err := checkHostPort(s.Address); err != "" {
 		es.add("spec.address", "%s", err)
 	}
@@ -2975,5 +2978,18 @@ func (r *Referers) validate(es *FieldErrors, path string) {
 	}
 	if (r.None || r.Blocked) && len(r.Hosts)+len(r.Regex)+len(r.HostRegex) == 0 {
 		es.add(path, "none and blocked need a valid referer")
+	}
+}
+
+// checkNodes checks the node IDs a listener, stream or mail server names.
+func checkNodes(es *FieldErrors, nodes []string) {
+	for i, n := range nodes {
+		p := fmt.Sprintf("spec.nodes[%d]", i)
+		switch {
+		case n == "" || strings.TrimSpace(n) != n:
+			es.add(p, "must be a node ID without surrounding spaces")
+		case slices.Contains(nodes[:i], n):
+			es.add(p, "%q is listed twice", n)
+		}
 	}
 }

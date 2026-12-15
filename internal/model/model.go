@@ -96,9 +96,12 @@ type SocketBuffers struct {
 
 type ListenerSpec struct {
 	// host:port, for example "0.0.0.0:443".
-	Address   string `json:"address"`
-	ReusePort bool   `json:"reusePort,omitempty"`
-	Backlog   uint32 `json:"backlog,omitempty"`
+	Address string `json:"address"`
+	// Node IDs of the proxies that serve this (their --node-id); empty:
+	// every proxy. The same address may be used again for other nodes.
+	Nodes     []string `json:"nodes,omitempty"`
+	ReusePort bool     `json:"reusePort,omitempty"`
+	Backlog   uint32   `json:"backlog,omitempty"`
 	// SO_RCVBUF and SO_SNDBUF of accepted connections (listen rcvbuf=,
 	// sndbuf=). Nil: system defaults.
 	Socket *SocketBuffers `json:"socket,omitempty"`
@@ -2280,8 +2283,12 @@ const (
 )
 
 type StreamSpec struct {
-	// host:port. A TCP stream must not share it with a listener.
+	// host:port. A TCP stream must not share it with a listener on the
+	// same node.
 	Address string `json:"address"`
+	// Node IDs of the proxies that serve this (their --node-id); empty:
+	// every proxy. The same address may be used again for other nodes.
+	Nodes []string `json:"nodes,omitempty"`
 	// "tcp" (default) or "udp" (nginx listen udp).
 	Protocol  StreamProtocol `json:"protocol,omitempty"`
 	ReusePort bool           `json:"reusePort,omitempty"`
@@ -2423,10 +2430,14 @@ const (
 )
 
 type MailSpec struct {
-	// host:port. It must not be shared with a listener or a TCP stream.
-	Address   string `json:"address"`
-	ReusePort bool   `json:"reusePort,omitempty"`
-	Backlog   uint32 `json:"backlog,omitempty"`
+	// host:port. It must not be shared with a listener or a TCP stream on
+	// the same node.
+	Address string `json:"address"`
+	// Node IDs of the proxies that serve this (their --node-id); empty:
+	// every proxy. The same address may be used again for other nodes.
+	Nodes     []string `json:"nodes,omitempty"`
+	ReusePort bool     `json:"reusePort,omitempty"`
+	Backlog   uint32   `json:"backlog,omitempty"`
 	// As ListenerSpec.dualStack.
 	DualStack bool `json:"dualStack,omitempty"`
 	// As ListenerSpec.soKeepalive.

@@ -29,19 +29,14 @@ var mailStartTLS = map[model.MailStartTLS]snapshotv1.Mail_StartTls{
 	model.MailStartTLSOnly: snapshotv1.Mail_START_TLS_ONLY,
 }
 
-// mails compiles the mail proxies. taken holds the TCP addresses of
-// listeners and streams, which a mail server cannot share.
-func (c *compiler) mails(items []*model.Mail, taken map[string]string, cert func(path, id string) (uint32, bool)) []*snapshotv1.Mail {
+// mails compiles the mail proxies.
+func (c *compiler) mails(items []*model.Mail, cert func(path, id string) (uint32, bool)) []*snapshotv1.Mail {
 	var out []*snapshotv1.Mail
 	for _, m := range items {
 		base := fmt.Sprintf("mails[%s].spec", m.ID)
 		sp := m.Spec
-		if other, ok := taken[sp.Address]; ok {
-			c.add(base+".address", "%s is bound to %s", other, sp.Address)
-		}
-		taken[sp.Address] = "mail " + m.ID
 		o := &snapshotv1.Mail{
-			Id: m.ID, Address: sp.Address, ReusePort: sp.ReusePort, Backlog: sp.Backlog,
+			Id: m.ID, Address: sp.Address, Nodes: sp.Nodes, ReusePort: sp.ReusePort, Backlog: sp.Backlog,
 			DualStack: sp.DualStack, SoKeepalive: soKeepalive(sp.SoKeepalive),
 			Protocol: mailProtocols[sp.Protocol], Ssl: sp.SSL, Starttls: mailStartTLS[sp.StartTLS],
 			ServerName: sp.ServerName, AuthHttp: sp.AuthHTTP, AuthHttpTimeoutMs: millis(sp.AuthHTTPTimeout),
