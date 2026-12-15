@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"errors"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -74,7 +75,9 @@ func dialRemote(t *testing.T, addr, fingerprint, token, node string) (*proxy, er
 		return nil, err
 	}
 	p := &proxy{t: t, stream: stream, cancel: cancel}
-	if err := stream.Send(&distribv1.SyncRequest{Kind: &distribv1.SyncRequest_Hello{Hello: &distribv1.Hello{NodeId: node, ProxyVersion: "test"}}}); err != nil {
+	// io.EOF: the server ended the stream already (a refused token); Recv
+	// reports why.
+	if err := stream.Send(&distribv1.SyncRequest{Kind: &distribv1.SyncRequest_Hello{Hello: &distribv1.Hello{NodeId: node, ProxyVersion: "test"}}}); err != nil && err != io.EOF {
 		return nil, err
 	}
 	return p, nil
