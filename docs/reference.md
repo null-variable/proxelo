@@ -267,6 +267,35 @@ and answers each with an ack. It keeps the last snapshot it applied in
 `<data>/proxy/lkg.snap` and starts from it, so it serves traffic while the
 control plane is down and reconnects when it is back.
 
+### Proxies on other hosts
+
+One control plane can drive proxies on several hosts. Open the node port
+with `-node-listen` (env `PROXELO_NODE_LISTEN`), for example
+`-node-listen 0.0.0.0:9444`. It serves the same stream over TLS 1.3 with a
+certificate the control plane makes on first start and keeps in
+`<data>/control/node.{crt,key}`; its SHA-256 fingerprint is logged and
+shown in the console.
+
+Each remote proxy needs a node token, created by an admin on the Nodes page
+or with `POST /api/v1/nodes/tokens {"name":"edge-1"}`. The answer holds the
+token, shown once, and the fingerprint. On the new host:
+
+```sh
+printf '%s\n' 'node_….…' > /etc/proxelo/node.token && chmod 600 /etc/proxelo/node.token
+proxelo-proxy run --data /var/lib/proxelo --node-id edge-1 \
+  --control control.example:9444 \
+  --control-fingerprint <sha256> \
+  --node-token-file /etc/proxelo/node.token
+```
+
+`PROXELO_NODE_TOKEN` can carry the token instead of the file. The proxy
+pins the certificate by its fingerprint, so no CA is involved, and the
+control plane accepts a token only for the node it was made for: `--node-id`
+must be that name. Deleting the token drops the node's connection and
+refuses it from then on; the proxy keeps serving its last snapshot. Every
+node receives the same snapshot, so the listener addresses must be ones
+each host can bind. The Unix socket stays for proxies on the control host.
+
 To upgrade the proxy binary without dropping connections, replace the file
 and send SIGUSR2 to the proxy (or to `proxelo up`, which then supervises the
 new process). The new process takes over the listening sockets from the
@@ -294,7 +323,8 @@ without a successor. Under systemd, use `Type=notify`, `NotifyAccess=all` and
 | `GET /api/v1/revisions/{rev}/snapshot` | Compiled snapshot (protobuf, includes keys; admin) |
 | `POST /api/v1/cache/{policy}:purge` | Remove cached responses of a `cache` policy on every connected proxy: `{"keys"}`, `{"prefixes"}`, `{"tags"}` (upstream `Cache-Tag`) or `{"all":true}`; answers per node. Operator |
 | `GET`/`POST /api/v1/wasm[?name=]`, `DELETE /api/v1/wasm/{sha256}` | WebAssembly modules for `wasm` and `waf` policies: list, upload (the module as the body), delete one no policy uses. Proxies receive the modules a snapshot needs before it |
-| `GET /api/v1/nodes` | Connected proxies: active, last sent and last rejected revision |
+| `GET /api/v1/nodes` | Connected proxies: active, last sent and last rejected revision, and whether they came over the node port |
+| `GET`/`POST /api/v1/nodes/tokens`, `DELETE /api/v1/nodes/tokens/{id}` | Node tokens for proxies on other hosts; the list and a new token come with the node port address and certificate fingerprint. Admin |
 | `GET /api/v1/traffic?window=5m` | Requests, 5xx, upstream attempts and failures summed over every proxy (window up to 15m) |
 | `GET /api/v1/schema` | JSON Schema of every resource spec, generated from `internal/model` (`go generate ./internal/model`) |
 | `POST /api/v1/simulate` | Run requests (`{"requests":[{"method","target","headers","remoteAddr","listener"}]}`) against the latest or a given `revision`, and with `"changeset"` against that change set as it would apply; returns site, route, rewritten URI, upstream or file, status and a trace |

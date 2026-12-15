@@ -16,8 +16,11 @@ services:
       PROXELO_ADMIN_ALLOW: ${PROXELO_ADMIN_ALLOW:-10.0.0.0/8,172.16.0.0/12,192.168.0.0/16}
       PROXELO_ACME_EMAIL: ${PROXELO_ACME_EMAIL:-}
       PROXELO_SECURE_COOKIES: ${PROXELO_SECURE_COOKIES:-}
+      # Node port for proxies on other hosts; also uncomment its port below.
+      PROXELO_NODE_LISTEN: ${PROXELO_NODE_LISTEN:-}
     ports:
       - "127.0.0.1:${PROXELO_ADMIN_PORT:-9443}:9443"
+      # - "${PROXELO_NODE_PORT:-9444}:9444"
     volumes:
       - control-data:/var/lib/proxelo
       - control-socket:/run/proxelo

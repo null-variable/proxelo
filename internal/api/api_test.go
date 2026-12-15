@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -767,4 +768,57 @@ func TestImportCaddy(t *testing.T) {
 	}
 
 	wantStatus(t, c.do("POST", "/api/v1/import/caddy", "a.example {", nil, nil), http.StatusUnprocessableEntity)
+}
+
+func TestNodeTokens(t *testing.T) {
+	c := newClient(t)
+	var created struct {
+		Token  store.NodeToken `json:"token"`
+		Secret string          `json:"secret"`
+	}
+	wantStatus(t, c.do("POST", "/api/v1/nodes/tokens", map[string]any{"name": "edge-1"}, nil, &created), http.StatusCreated)
+	id, key, ok := strings.Cut(created.Secret, ".")
+	if !ok || id != created.Token.ID || created.Token.Name != "edge-1" {
+		t.Fatalf("created = %+v", created)
+	}
+	wantStatus(t, c.do("POST", "/api/v1/nodes/tokens", map[string]any{"name": "edge-1"}, nil, nil), http.StatusConflict)
+	wantStatus(t, c.do("POST", "/api/v1/nodes/tokens", map[string]any{"name": "Edge 1"}, nil, nil), http.StatusUnprocessableEntity)
+
+	// The node port accepts the secret for its node, and nothing else.
+	check := NodeAuth(c.st)
+	ctx := context.Background()
+	if name, err := check(ctx, id, key); err != nil || name != "edge-1" {
+		t.Fatalf("check = %q, %v", name, err)
+	}
+	for _, bad := range [][2]string{{id, key + "x"}, {"node_nope", key}} {
+		if _, err := check(ctx, bad[0], bad[1]); !errors.Is(err, distrib.ErrBadNodeToken) {
+			t.Fatalf("check %v = %v", bad, err)
+		}
+	}
+
+	// The list never shows the secret.
+	var list struct {
+		Items []map[string]any `json:"items"`
+	}
+	resp := c.do("GET", "/api/v1/nodes/tokens", nil, nil, &list)
+	wantStatus(t, resp, http.StatusOK)
+	if len(list.Items) != 1 || list.Items[0]["name"] != "edge-1" || list.Items[0]["lastUsed"] == nil {
+		t.Fatalf("list = %+v", list.Items)
+	}
+	for k := range list.Items[0] {
+		if k == "hash" || k == "secret" {
+			t.Fatalf("list exposes %q", k)
+		}
+	}
+
+	// Below admin, node tokens are out of reach.
+	ed := c.login("ed", "editor")
+	wantStatus(t, ed.do("GET", "/api/v1/nodes/tokens", nil, nil, nil), http.StatusForbidden)
+	wantStatus(t, ed.do("POST", "/api/v1/nodes/tokens", map[string]any{"name": "edge-2"}, nil, nil), http.StatusForbidden)
+
+	wantStatus(t, c.do("DELETE", "/api/v1/nodes/tokens/"+id, nil, nil, nil), http.StatusNoContent)
+	if _, err := check(ctx, id, key); !errors.Is(err, distrib.ErrBadNodeToken) {
+		t.Fatalf("deleted token still accepted: %v", err)
+	}
+	wantStatus(t, c.do("DELETE", "/api/v1/nodes/tokens/"+id, nil, nil, nil), http.StatusNotFound)
 }

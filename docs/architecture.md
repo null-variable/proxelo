@@ -37,7 +37,7 @@ flowchart LR
         swap --> serve["serve HTTP/1.1 · HTTP/2 · TLS"]
         swap --> lkg[("lkg.snap")]
     end
-    dist -- "snapshot + SHA-256<br/>(gRPC over a Unix socket)" --> sync
+    dist -- "snapshot + SHA-256<br/>(gRPC over a Unix socket,<br/>or TLS with a node token)" --> sync
     sync -- "acks · traffic counters" --> dist
     traffic["Client traffic"] --> serve
     serve --> upstreams["Upstreams"]
@@ -207,6 +207,10 @@ flowchart TD
   snapshots, and never returned by the API.
 - The control socket is a Unix socket created 0660 in a 0750 directory, so
   only root and the `proxelo` group reach it.
+- The node port, when on, is TLS 1.3 with a self-signed certificate that
+  proxies pin by fingerprint. Every stream needs a node token, stored
+  hashed and bound to one node ID, so a token cannot take over another
+  node's connection. Deleting it disconnects the node.
 - The break-glass socket (`<data>/run/admin.sock`) offers password reset,
   rollback and rebinding of the admin API to someone with shell access on the
   control host, and writes every use to the audit log.

@@ -235,12 +235,25 @@ export interface Revision {
 export interface NodeStatus {
   nodeId: string;
   proxyVersion: string;
+  remote: boolean;
   connectedAt: string;
   activeRevision: number;
   sentRevision: number;
   failedRevision?: number;
   error?: string;
   unhealthy?: UnhealthyTarget[];
+}
+
+export interface NodeToken {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsed?: string;
+}
+
+export interface NodePort {
+  listen: string;
+  fingerprint: string;
 }
 
 export interface UnhealthyTarget {

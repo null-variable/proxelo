@@ -32,9 +32,12 @@ import (
 
 // NodeStatus is what the control plane knows about one connected proxy.
 type NodeStatus struct {
-	NodeID       string    `json:"nodeId"`
-	ProxyVersion string    `json:"proxyVersion"`
-	ConnectedAt  time.Time `json:"connectedAt"`
+	NodeID       string `json:"nodeId"`
+	ProxyVersion string `json:"proxyVersion"`
+	// Connected over the node port with a node token rather than the local
+	// Unix socket.
+	Remote      bool      `json:"remote"`
+	ConnectedAt time.Time `json:"connectedAt"`
 	// Revision the proxy serves: from Hello, then from every applied Ack.
 	ActiveRevision uint64 `json:"activeRevision"`
 	// Latest revision sent on this connection, 0 if none.
@@ -153,8 +156,11 @@ type node struct {
 	sentDiscovered map[string]uint64
 	// SHA-256 of the modules the proxy has: from Hello, then those sent.
 	wasm map[string]bool
-	// replaced is closed when a newer connection takes over the node ID.
-	replaced chan struct{}
+	// replaced is closed when the control plane ends the connection: a
+	// newer one took over the node ID, or the node's token was deleted.
+	// endReason says which.
+	replaced  chan struct{}
+	endReason string
 }
 
 func New(log *slog.Logger) *Distributor {
@@ -224,7 +230,16 @@ func (d *Distributor) Sync(stream distribv1.DistributionService_SyncServer) erro
 	if hello.GetNodeId() == "" {
 		return status.Error(codes.InvalidArgument, "hello.node_id is required")
 	}
-	n := d.register(hello)
+	// A remote proxy is the node its token names, so one token cannot take
+	// over another node's connection.
+	remote := false
+	if name, ok := remoteNode(stream.Context()); ok {
+		if hello.GetNodeId() != name {
+			return status.Errorf(codes.PermissionDenied, "this node token is for node %q, not %q", name, hello.GetNodeId())
+		}
+		remote = true
+	}
+	n := d.register(hello, remote)
 	defer d.unregister(n)
 	d.log.Info("proxy connected", "node", hello.GetNodeId(), "version", hello.GetProxyVersion(), "activeRevision", hello.GetActiveRevision())
 
@@ -253,11 +268,12 @@ func (d *Distributor) Sync(stream distribv1.DistributionService_SyncServer) erro
 	return err
 }
 
-func (d *Distributor) register(hello *distribv1.Hello) *node {
+func (d *Distributor) register(hello *distribv1.Hello, remote bool) *node {
 	n := &node{
 		status: NodeStatus{
 			NodeID:         hello.GetNodeId(),
 			ProxyVersion:   hello.GetProxyVersion(),
+			Remote:         remote,
 			ConnectedAt:    time.Now().UTC(),
 			ActiveRevision: hello.GetActiveRevision(),
 		},
@@ -273,6 +289,7 @@ func (d *Distributor) register(hello *distribv1.Hello) *node {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if old, ok := d.nodes[n.status.NodeID]; ok {
+		old.endReason = "replaced by a newer connection from the same node"
 		close(old.replaced)
 	}
 	d.nodes[n.status.NodeID] = n
@@ -359,7 +376,10 @@ func (d *Distributor) sendLoop(ctx context.Context, stream distribv1.Distributio
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-n.replaced:
-			return status.Error(codes.Aborted, "replaced by a newer connection from the same node")
+			d.mu.Lock()
+			reason := n.endReason
+			d.mu.Unlock()
+			return status.Error(codes.Aborted, reason)
 		case <-n.wake:
 		}
 	}
@@ -570,9 +590,25 @@ func Listen(path string) (net.Listener, error) {
 	return ln, nil
 }
 
-// NewServer returns a gRPC server with d registered.
+// NewServer returns a gRPC server with d registered, for the Unix socket.
 func NewServer(d *Distributor) *grpc.Server {
 	s := grpc.NewServer()
-	distribv1.RegisterDistributionServiceServer(s, d)
+	registerService(s, d)
 	return s
+}
+
+func registerService(s *grpc.Server, d *Distributor) {
+	distribv1.RegisterDistributionServiceServer(s, d)
+}
+
+// Disconnect closes the stream of remote node name, as after its token is
+// deleted.
+func (d *Distributor) Disconnect(name string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if n, ok := d.nodes[name]; ok && n.status.Remote {
+		n.endReason = "the node token was deleted"
+		close(n.replaced)
+		delete(d.nodes, name)
+	}
 }

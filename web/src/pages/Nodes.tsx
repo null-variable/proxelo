@@ -1,9 +1,12 @@
+import { useState, type FormEvent } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
-import type { Items, NodeStatus } from "../api/types";
-import { Empty, ErrorBanner, Loading, PageHeader, Status, timeAgo } from "../components/ui";
+import type { Items, NodePort, NodeStatus, NodeToken } from "../api/types";
+import { useApp } from "../app/context";
+import { Card, Dialog, Empty, ErrorBanner, Field, Loading, PageHeader, Status, timeAgo, toast, toastError } from "../components/ui";
 
 export function Nodes() {
+  const app = useApp();
   const nodes = useQuery({ queryKey: ["nodes"], queryFn: () => api.get<Items<NodeStatus>>("/nodes"), refetchInterval: 10000 });
   const items = nodes.data?.items ?? [];
   return (
@@ -13,11 +16,12 @@ export function Nodes() {
       {nodes.isPending ? <Loading /> : items.length === 0 ? <Empty title="No proxy connected" /> : (
         <div className="data-table-wrap">
           <table className="data-table">
-            <thead><tr><th>Node</th><th>Version</th><th>Active</th><th>Sent</th><th>Status</th><th>Targets down</th><th>Connected</th></tr></thead>
+            <thead><tr><th>Node</th><th>Connection</th><th>Version</th><th>Active</th><th>Sent</th><th>Status</th><th>Targets down</th><th>Connected</th></tr></thead>
             <tbody>
               {items.map((n) => (
                 <tr key={n.nodeId}>
                   <td className="mono">{n.nodeId}</td>
+                  <td>{n.remote ? "Node port" : "Local socket"}</td>
                   <td>{n.proxyVersion}</td>
                   <td className="mono">r{n.activeRevision}</td>
                   <td className="mono">r{n.sentRevision}</td>
@@ -44,6 +48,115 @@ export function Nodes() {
           </table>
         </div>
       )}
+      {app.can("admin") && <NodeTokens />}
     </div>
   );
+}
+
+// NodeTokens lets proxies on other hosts join over the node port.
+function NodeTokens() {
+  const list = useQuery({ queryKey: ["node-tokens"], queryFn: () => api.get<Items<NodeToken> & { nodePort: NodePort | null }>("/nodes/tokens") });
+  const [name, setName] = useState<string | null>(null);
+  const [joined, setJoined] = useState<{ name: string; secret: string; port: NodePort | null } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const port = list.data?.nodePort ?? null;
+  const items = list.data?.items ?? [];
+
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    try {
+      await fn();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const create = (e: FormEvent) => {
+    e.preventDefault();
+    if (name === null) return;
+    void run(async () => {
+      const out = await api.post<{ token: NodeToken; secret: string; nodePort: NodePort | null }>("/nodes/tokens", { name });
+      setJoined({ name: out.token.name, secret: out.secret, port: out.nodePort });
+      setName(null);
+      await list.refetch();
+    });
+  };
+  const revoke = (t: NodeToken) =>
+    run(async () => {
+      await api.del(`/nodes/tokens/${t.id}`);
+      toast(`Node token ${t.name} revoked`, "The node is disconnected and keeps serving its last configuration.");
+      await list.refetch();
+    });
+
+  return (
+    <Card title="Remote nodes" flush actions={<button className="btn btn--sm" onClick={() => setName("")}>Add node</button>}>
+      {!port && (
+        <div className="card__body">
+          <p className="small muted">
+            The node port is off. Start the control plane with <span className="mono">-node-listen 0.0.0.0:9444</span> (or <span className="mono">PROXELO_NODE_LISTEN</span>) to let proxies on other hosts connect.
+          </p>
+        </div>
+      )}
+      {joined && (
+        <div className="card__body">
+          <div className="banner banner--warning" role="status">
+            <div className="stack">
+              <div className="strong">Copy the token now; it is not shown again.</div>
+              <span className="mono break">{joined.secret}</span>
+              <div className="small">On the new host, save it to a file readable only by the proxy and run:</div>
+              <pre className="code code--sm break">{joinCommand(joined.name, joined.port)}</pre>
+            </div>
+          </div>
+        </div>
+      )}
+      {list.isPending ? <div className="card__body"><Loading /></div> : items.length === 0 ? (
+        <div className="card__body"><Empty title="No remote nodes" text="A node token lets one proxy on another host receive this configuration." /></div>
+      ) : (
+        <div className="data-table-wrap">
+          <table className="data-table">
+            <thead><tr><th>Node</th><th>Created</th><th>Last connected</th><th /></tr></thead>
+            <tbody>
+              {items.map((t) => (
+                <tr key={t.id}>
+                  <td className="mono">{t.name}</td>
+                  <td className="muted">{timeAgo(t.createdAt)}</td>
+                  <td className="muted">{t.lastUsed ? timeAgo(t.lastUsed) : "never"}</td>
+                  <td className="row-actions"><button className="btn btn--danger-text btn--sm" disabled={busy} onClick={() => revoke(t)}>Revoke</button></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+      {name !== null && (
+        <Dialog title="Add a remote node" onClose={() => setName(null)}>
+          <form className="stack" onSubmit={create}>
+            <Field id="nt-n" label="Node name" hint="The proxy connects with this as its --node-id.">
+              <input id="nt-n" className="input" value={name} onChange={(e) => setName(e.target.value)} required placeholder="edge-1" />
+            </Field>
+            <div className="dialog__actions">
+              <button type="button" className="btn" onClick={() => setName(null)}>Cancel</button>
+              <button className="btn btn--primary" disabled={busy}>Create token</button>
+            </div>
+          </form>
+        </Dialog>
+      )}
+    </Card>
+  );
+}
+
+// joinCommand is the proxelo-proxy invocation for a new node. The control
+// plane's own listen address may be a wildcard, so the host is left for the
+// operator to fill in.
+function joinCommand(name: string, port: NodePort | null): string {
+  const p = port?.listen.split(":").pop() ?? "9444";
+  return [
+    "proxelo-proxy run \\",
+    "  --data /var/lib/proxelo \\",
+    `  --node-id ${name} \\`,
+    `  --control <control-host>:${p} \\`,
+    `  --control-fingerprint ${port?.fingerprint ?? "<fingerprint>"} \\`,
+    "  --node-token-file /etc/proxelo/node.token",
+  ].join("\n");
 }

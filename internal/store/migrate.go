@@ -36,6 +36,7 @@ var migrations = []migration{
 	{"groups each revision touched", migrateRevisionGroups},
 	{"single sign-on identities", migrateSSO},
 	{"webassembly modules", migrateWasm},
+	{"node tokens", migrateNodeTokens},
 }
 
 // SchemaVersion is the version this binary migrates databases to.

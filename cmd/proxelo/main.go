@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/null-variable/proxelo/internal/acme"
@@ -91,6 +92,7 @@ func control(args []string) error {
 	dataDir := fs.String("data", envOr("PROXELO_DATA", "/var/lib/proxelo"), "data directory (env PROXELO_DATA)")
 	listen := fs.String("listen", envOr("PROXELO_ADMIN_LISTEN", "127.0.0.1:9443"), "admin API address (env PROXELO_ADMIN_LISTEN)")
 	socket := fs.String("socket", envOr("PROXELO_CONTROL_SOCKET", "/run/proxelo/control.sock"), "Unix socket proxies connect to (env PROXELO_CONTROL_SOCKET)")
+	nodeListen := fs.String("node-listen", envOr("PROXELO_NODE_LISTEN", ""), "TLS address proxies on other hosts connect to with a node token, such as 0.0.0.0:9444; empty: off (env PROXELO_NODE_LISTEN)")
 	proxyBin := fs.String("proxy", envOr("PROXELO_PROXY", ""), "proxelo-proxy binary for dry-loads and simulation (env PROXELO_PROXY; default: next to this binary, then $PATH)")
 	acmeDir := fs.String("acme-directory", envOr("PROXELO_ACME_DIRECTORY", acme.LetsEncrypt), "ACME directory URL (env PROXELO_ACME_DIRECTORY)")
 	acmeEmail := fs.String("acme-email", envOr("PROXELO_ACME_EMAIL", ""), "ACME account contact email (env PROXELO_ACME_EMAIL)")
@@ -164,8 +166,22 @@ func control(args []string) error {
 		log.Info("admin address set by break-glass", "addr", string(v))
 		*listen = string(v)
 	}
+	var nodeSrv *grpc.Server
+	var nodeLn net.Listener
+	var nodePort *api.NodePort
+	if *nodeListen != "" {
+		cert, err := distrib.LoadOrCreateCert(dir)
+		if err != nil {
+			return fmt.Errorf("node port certificate: %w", err)
+		}
+		if nodeLn, err = distrib.ListenTCP(*nodeListen); err != nil {
+			return err
+		}
+		nodeSrv = distrib.NewRemoteServer(dist, cert, api.NodeAuth(st))
+		nodePort = &api.NodePort{Listen: *nodeListen, Fingerprint: distrib.Fingerprint(cert)}
+	}
 	root := http.NewServeMux()
-	root.Handle("/api/", api.Handler(st, dist, dep, sim, api.Options{CertsChanged: certs.Kick, UpstreamsChanged: disc.Kick, Discovery: disc.Statuses, AdminAddr: *listen, SecureCookies: *secureCookies}, log))
+	root.Handle("/api/", api.Handler(st, dist, dep, sim, api.Options{CertsChanged: certs.Kick, UpstreamsChanged: disc.Kick, Discovery: disc.Statuses, AdminAddr: *listen, SecureCookies: *secureCookies, NodePort: nodePort, Disconnect: dist.Disconnect}, log))
 	root.Handle("/", ui.Handler())
 	adm := admin.New(root, allowList, log)
 	if err := adm.Bind(*listen); err != nil {
@@ -192,6 +208,10 @@ func control(args []string) error {
 	go disc.Run(ctx)
 	errc := make(chan error, 3)
 	go func() { errc <- fmt.Errorf("control socket: %w", grpcSrv.Serve(ln)) }()
+	if nodeSrv != nil {
+		go func() { errc <- fmt.Errorf("node port: %w", nodeSrv.Serve(nodeLn)) }()
+		log.Info("node port", "listen", *nodeListen, "fingerprint", nodePort.Fingerprint)
+	}
 	go func() { errc <- fmt.Errorf("break-glass socket: %w", bgSrv.Serve(bgLn)) }()
 	log.Info("control plane running", "socket", *socket, "breakGlass", *breakGlass, "data", *dataDir)
 
@@ -206,6 +226,9 @@ func control(args []string) error {
 	defer cancel()
 	// Proxy streams never end on their own; Stop closes them.
 	grpcSrv.Stop()
+	if nodeSrv != nil {
+		nodeSrv.Stop()
+	}
 	bgSrv.Shutdown(shutdownCtx)
 	if err := adm.Shutdown(shutdownCtx); err != nil && runErr == nil {
 		runErr = err

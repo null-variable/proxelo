@@ -48,6 +48,6 @@ ENV PROXELO_DATA=/var/lib/proxelo \
     PROXELO_CONTROL_SOCKET=/run/proxelo/control.sock \
     PROXELO_ADMIN_LISTEN=0.0.0.0:9443
 VOLUME ["/var/lib/proxelo"]
-EXPOSE 9443
+EXPOSE 9443 9444
 ENTRYPOINT ["proxelo"]
 CMD ["control"]

@@ -43,6 +43,8 @@ picks it up without a reload.
   the new process; open connections finish on the old one.
 - **The proxy keeps serving.** Each proxy stores its last good snapshot and
   starts from it, so traffic does not depend on the control plane being up.
+- **One control plane, many hosts.** Proxies on other machines join over a
+  TLS node port with a per-node token and receive the same configuration.
 - **See what traffic does.** Live Tap streams the requests matching a
   filter as they finish. The simulator tells you which site, route and
   upstream a request would reach, and why, before you apply. The topology
@@ -210,7 +212,7 @@ path of an edit to traffic, and the security boundaries.
 | Security | Coraza WAF with the OWASP Core Rule Set, proxy-wasm plugins |
 | Caching | `proxy_cache` semantics: lock, stale-while-revalidate, background update, purge by key, prefix or `Cache-Tag` |
 | Responses | header policies, `sub_filter`, SSI, gzip, charset, bandwidth limits, mirroring |
-| Operations | commit-confirm, rollback, Live Tap, simulator, topology view, Prometheus metrics, audit log, break-glass socket |
+| Operations | commit-confirm, rollback, Live Tap, simulator, topology view, Prometheus metrics, audit log, break-glass socket, proxies on several hosts over a TLS node port |
 
 [docs/reference.md](docs/reference.md) describes each feature, every API
 endpoint and the console screens.
@@ -262,6 +264,8 @@ published on the host; the admin API and the proxy's metrics
 | `PROXELO_ADMIN_ALLOW` | private ranges | Networks the admin API accepts besides loopback |
 | `PROXELO_ACME_EMAIL` | empty | ACME account contact |
 | `PROXELO_SECURE_COOKIES` | empty | `1` marks session cookies Secure behind a TLS front |
+| `PROXELO_NODE_LISTEN` | empty | Node port for proxies on other hosts, such as `0.0.0.0:9444`; uncomment the matching `ports:` line |
+| `PROXELO_NODE_PORT` | `9444` | Host port the node port is published on |
 
 State lives in the volumes `control-data` (database, ACME account,
 break-glass socket) and `proxy-data` (the proxy's last-known-good snapshot
@@ -321,6 +325,10 @@ and its environment variable. If you lock yourself out, the break-glass
 socket `<data>/run/admin.sock` resets passwords, rolls back and rebinds the
 admin API. [docs/reference.md](docs/reference.md#running-the-processes) has
 the details.
+
+Proxies on other hosts connect to the control plane's node port
+(`-node-listen 0.0.0.0:9444`) with a node token from the Nodes page; see
+[docs/reference.md](docs/reference.md#proxies-on-other-hosts).
 
 `proxelo compile config.json snapshot.bin` compiles a resource file for
 `proxelo-proxy serve` without a control plane.

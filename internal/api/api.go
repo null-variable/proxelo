@@ -58,12 +58,17 @@ type Options struct {
 	// Mark session cookies Secure even on plain HTTP, for a TLS-terminating
 	// front such as an SSH tunnel.
 	SecureCookies bool
+	// NodePort is where remote proxies connect; nil when the node port is
+	// off.
+	NodePort *NodePort
+	// Disconnect drops the stream of a remote node whose token was deleted.
+	Disconnect func(name string)
 }
 
 // Handler returns the API handler. sim may be nil: applies then skip the
 // engine dry-load and /simulate answers 503.
 func Handler(st *store.Store, d Distributor, dep *deploy.Manager, sim Simulator, opts Options, log *slog.Logger) http.Handler {
-	a := &api{st: st, d: d, dep: dep, sim: sim, certsChanged: opts.CertsChanged, upstreamsChanged: opts.UpstreamsChanged, discovery: opts.Discovery, adminAddr: opts.AdminAddr, secureCookies: opts.SecureCookies, log: log}
+	a := &api{st: st, d: d, dep: dep, sim: sim, certsChanged: opts.CertsChanged, upstreamsChanged: opts.UpstreamsChanged, discovery: opts.Discovery, adminAddr: opts.AdminAddr, secureCookies: opts.SecureCookies, nodePort: opts.NodePort, disconnect: opts.Disconnect, log: log}
 	mux := http.NewServeMux()
 	v, ed, op, adm := auth.Viewer, auth.Editor, auth.Operator, auth.Admin
 	g := auth.Guest
@@ -125,6 +130,9 @@ func Handler(st *store.Store, d Distributor, dep *deploy.Manager, sim Simulator,
 	mux.HandleFunc("POST /api/v1/wasm", a.require(ed, a.uploadWasm))
 	mux.HandleFunc("DELETE /api/v1/wasm/{sha}", a.require(ed, a.deleteWasm))
 	mux.HandleFunc("GET /api/v1/nodes", a.require(v, a.nodes))
+	mux.HandleFunc("GET /api/v1/nodes/tokens", a.require(adm, a.nodeTokens))
+	mux.HandleFunc("POST /api/v1/nodes/tokens", a.require(adm, a.createNodeToken))
+	mux.HandleFunc("DELETE /api/v1/nodes/tokens/{id}", a.require(adm, a.deleteNodeToken))
 	mux.HandleFunc("GET /api/v1/traffic", a.require(v, a.traffic))
 	mux.HandleFunc("GET /api/v1/tap", a.requireAny(v, a.tap))
 	mux.HandleFunc("GET /api/v1/schema", a.requireAny(v, func(w http.ResponseWriter, r *http.Request, _ *access) {
@@ -155,6 +163,9 @@ type api struct {
 
 	upstreamsChanged func()
 	discovery        func() []discovery.Status
+
+	nodePort   *NodePort
+	disconnect func(name string)
 }
 
 // discoveryStatus lists what discovery last found for each upstream.
