@@ -2,7 +2,10 @@ package kube
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -27,6 +30,9 @@ type fakeAPI struct {
 	mu      sync.Mutex
 	objects map[string][]any
 	addr    string
+	posts   []postRec
+	puts    []postRec
+	secret  map[string]any
 	patches map[string]map[string]any
 }
 
@@ -35,6 +41,30 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer f.mu.Unlock()
 	if r.Header.Get("Authorization") != "Bearer test" {
 		http.Error(w, "no token", http.StatusUnauthorized)
+		return
+	}
+	if r.Method == http.MethodPut || r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/secrets") {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.puts = append(f.puts, postRec{r.Method + " " + r.URL.Path, body})
+		f.secret = body
+		w.Write([]byte("{}"))
+		return
+	}
+	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/namespaces/") {
+		if f.secret == nil {
+			http.NotFound(w, r)
+			return
+		}
+		json.NewEncoder(w).Encode(f.secret)
+		return
+	}
+	if r.Method == http.MethodPost {
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		f.posts = append(f.posts, postRec{r.URL.Path, body})
+		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte("{}"))
 		return
 	}
 	if r.Method == http.MethodPatch {
@@ -57,6 +87,11 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(map[string]any{"items": items})
 }
 
+type postRec struct {
+	path string
+	body map[string]any
+}
+
 func obj(t *testing.T, s string) any {
 	t.Helper()
 	var v any
@@ -66,9 +101,14 @@ func obj(t *testing.T, s string) any {
 	return v
 }
 
-type nopPub struct{ n int }
+type nopPub struct {
+	mu sync.Mutex
+	n  int
+}
 
-func (p *nopPub) Publish([]byte) error { p.n++; return nil }
+func (p *nopPub) Publish([]byte) error { p.mu.Lock(); p.n++; p.mu.Unlock(); return nil }
+
+func (p *nopPub) published() int { p.mu.Lock(); defer p.mu.Unlock(); return p.n }
 func (p *nopPub) Traffic(time.Time, time.Time, uint64) distrib.Traffic {
 	return distrib.Traffic{}
 }
@@ -118,7 +158,7 @@ func setup(t *testing.T) (*fakeAPI, *Controller, *store.Store, *nopPub) {
 			obj(t, `{"metadata":{"namespace":"infra","name":"gw","generation":2,"creationTimestamp":"`+ts(1)+`"},"spec":{"gatewayClassName":"proxelo","listeners":[
 				{"name":"http","port":8080,"protocol":"HTTP","allowedRoutes":{"namespaces":{"from":"All"}}},
 				{"name":"https","port":8443,"protocol":"HTTPS","hostname":"*.example.org","tls":{"certificateRefs":[{"name":"org-tls"}]},"allowedRoutes":{"namespaces":{"from":"Selector","selector":{"matchLabels":{"team":"a"}}}}},
-				{"name":"tcp","port":9000,"protocol":"TCP"}]}}`),
+				{"name":"sctp","port":9000,"protocol":"SCTP"}]}}`),
 		},
 		"/apis/gateway.networking.k8s.io/v1/httproutes": {
 			obj(t, `{"metadata":{"namespace":"shop","name":"split","generation":3,"creationTimestamp":"`+ts(1)+`"},"spec":{
@@ -185,7 +225,7 @@ func TestSync(t *testing.T) {
 		}
 	}
 	if addrs["0.0.0.0:9000"] != nil {
-		t.Error("the TCP listener became a listener")
+		t.Error("the SCTP listener became a listener")
 	}
 	for a, l := range addrs {
 		var def *model.Site
@@ -397,4 +437,278 @@ func TestSyncBlamesCompileErrors(t *testing.T) {
 		t.Errorf("listeners = %v", addrs)
 	}
 	_ = api
+}
+
+// TLS passthrough, TCP and UDP listeners become streams; GRPCRoutes become
+// gRPC routes on an HTTPS listener.
+func TestStreamsAndGRPC(t *testing.T) {
+	ctx := context.Background()
+	api, k, st, _ := setup(t)
+	api.mu.Lock()
+	api.objects["/apis/networking.k8s.io/v1/ingresses"] = nil
+	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"l4","generation":1},"spec":{"gatewayClassName":"proxelo","listeners":[
+			{"name":"pass","port":8443,"protocol":"TLS","tls":{"mode":"Passthrough"}},
+			{"name":"db","port":5432,"protocol":"TCP"},
+			{"name":"dns","port":5353,"protocol":"UDP"},
+			{"name":"grpc","port":9443,"protocol":"HTTPS","tls":{"certificateRefs":[{"name":"shop-tls"}]}},
+			{"name":"bad","port":8444,"protocol":"TLS","tls":{"mode":"Terminate"}}]}}`),
+	}
+	api.objects["/apis/gateway.networking.k8s.io/v1alpha2/tlsroutes"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"a","creationTimestamp":"2027-01-01T00:00:00Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"hostnames":["a.example.com","*.b.example.com"],"rules":[{"backendRefs":[{"name":"api","port":8080}]}]}}`),
+		obj(t, `{"metadata":{"namespace":"shop","name":"rest","creationTimestamp":"2027-01-01T00:00:01Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`),
+		obj(t, `{"metadata":{"namespace":"shop","name":"dup","creationTimestamp":"2027-01-01T00:00:02Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"hostnames":["a.example.com"],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`),
+	}
+	api.objects["/apis/gateway.networking.k8s.io/v1alpha2/tcproutes"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"db"},"spec":{"parentRefs":[{"name":"l4","sectionName":"db"}],"rules":[{"backendRefs":[{"name":"api","port":8080}]}]}}`),
+		// A TCPRoute on the UDP listener is not taken.
+		obj(t, `{"metadata":{"namespace":"shop","name":"wrong"},"spec":{"parentRefs":[{"name":"l4","sectionName":"dns"}],"rules":[{"backendRefs":[{"name":"api","port":8080}]}]}}`),
+	}
+	api.objects["/apis/gateway.networking.k8s.io/v1alpha2/udproutes"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"dns"},"spec":{"parentRefs":[{"name":"l4","sectionName":"dns"}],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`),
+	}
+	api.objects["/apis/gateway.networking.k8s.io/v1/grpcroutes"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"rpc"},"spec":{"parentRefs":[{"name":"l4","sectionName":"grpc"}],"hostnames":["rpc.example.com"],"rules":[
+			{"matches":[{"method":{"service":"shop.Cart","method":"Add"}}],"backendRefs":[{"name":"api","port":8080}]},
+			{"matches":[{"method":{"service":"shop.Cart"}}],"backendRefs":[{"name":"web","port":80}]}]}}`),
+	}
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	head, _ := st.Head(ctx)
+	ups := map[string]string{}
+	for _, u := range head.Upstreams {
+		ups[u.ID] = u.Spec.Discovery.Selector[0] + ":" + u.Spec.Discovery.Port
+	}
+	streams := map[string]*model.Stream{}
+	for _, s := range head.Streams {
+		streams[s.Spec.Address] = s
+		if !Owned(s) {
+			t.Errorf("stream %s not managed", s.ID)
+		}
+	}
+	if len(streams) != 3 {
+		t.Fatalf("streams = %v", keys(streams))
+	}
+	pass := streams["0.0.0.0:8443"]
+	if !pass.Spec.SSLPreread || pass.Spec.Protocol != model.StreamTCP {
+		t.Errorf("passthrough = %+v", pass.Spec)
+	}
+	var got []string
+	for _, r := range pass.Spec.Routes {
+		var names []string
+		for _, n := range r.ServerNames {
+			names = append(names, n.Value)
+		}
+		got = append(got, strings.Join(names, ",")+" -> "+ups[r.Upstream])
+	}
+	// The named route comes first; the duplicate name stays with the older route.
+	if want := []string{"a.example.com,*.b.example.com -> shop/api:http", " -> shop/web:"}; !slices.Equal(got, want) {
+		t.Errorf("passthrough routes = %q", got)
+	}
+	if s := streams["0.0.0.0:5432"]; s == nil || s.Spec.SSLPreread || len(s.Spec.Routes) != 1 || ups[s.Spec.Routes[0].Upstream] != "shop/api:http" {
+		t.Errorf("tcp = %+v", s)
+	}
+	if s := streams["0.0.0.0:5353"]; s == nil || s.Spec.Protocol != model.StreamUDP || len(s.Spec.Routes) != 1 {
+		t.Errorf("udp = %+v", s)
+	}
+
+	var grpc []string
+	for _, r := range head.Routes {
+		if r.Spec.Action.Type == model.ActionGrpc {
+			grpc = append(grpc, string(r.Spec.Match.Path.Type)+" "+r.Spec.Match.Path.Value+" -> "+ups[r.Spec.Action.Grpc.Upstream])
+		}
+	}
+	slices.Sort(grpc)
+	if want := []string{"exact /shop.Cart/Add -> shop/api:http", "prefix /shop.Cart/ -> shop/web:"}; !slices.Equal(grpc, want) {
+		t.Errorf("grpc routes = %q", grpc)
+	}
+
+	gw := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/gateways/l4/status"])
+	if !strings.Contains(gw, "tls.mode Passthrough") {
+		t.Errorf("bad TLS listener not reported: %s", gw)
+	}
+	dup := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1alpha2/namespaces/shop/tlsroutes/dup/status"])
+	if !strings.Contains(dup, `"reason":"Conflicted"`) {
+		t.Errorf("dup status = %s", dup)
+	}
+	wrong := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1alpha2/namespaces/shop/tcproutes/wrong/status"])
+	if !strings.Contains(wrong, `"reason":"NotAllowedByListeners"`) {
+		t.Errorf("wrong status = %s", wrong)
+	}
+	if rpc := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/grpcroutes/rpc/status"]); !strings.Contains(rpc, `"reason":"Accepted","status":"True"`) {
+		t.Errorf("grpc status = %s", rpc)
+	}
+}
+
+func TestWatch(t *testing.T) {
+	var gotRV []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if q.Get("watch") != "1" || q.Get("allowWatchBookmarks") != "true" {
+			http.Error(w, "not a watch", 400)
+			return
+		}
+		gotRV = append(gotRV, q.Get("resourceVersion"))
+		switch r.URL.Path {
+		case "/missing":
+			http.NotFound(w, r)
+		case "/gone":
+			fmt.Fprintln(w, `{"type":"ERROR","object":{"kind":"Status","code":410}}`)
+		default:
+			fmt.Fprintln(w, `{"type":"ADDED","object":{"metadata":{"resourceVersion":"5"}}}`)
+			fmt.Fprintln(w, `{"type":"BOOKMARK","object":{"metadata":{"resourceVersion":"7"}}}`)
+			fmt.Fprintln(w, `{"type":"MODIFIED","object":{"metadata":{"resourceVersion":"9"}}}`)
+		}
+	}))
+	defer srv.Close()
+	c := NewClient(srv.URL, "t")
+	ctx := context.Background()
+	n := 0
+	rv, err := c.watch(ctx, "/things?fieldSelector=x", "3", func() { n++ })
+	if err != nil || rv != "9" || n != 2 {
+		t.Fatalf("watch = %q, %v, %d changes", rv, err, n)
+	}
+	if gotRV[0] != "3" {
+		t.Errorf("sent resourceVersion %q", gotRV[0])
+	}
+	if _, err := c.watch(ctx, "/gone", "1", func() {}); !errors.Is(err, errGone) {
+		t.Errorf("gone: %v", err)
+	}
+	if _, err := c.watch(ctx, "/missing", "", func() {}); !errors.Is(err, errNotFound) {
+		t.Errorf("missing: %v", err)
+	}
+}
+
+// Run syncs again soon after a watch reports a change.
+func TestRunSyncsOnChange(t *testing.T) {
+	api, k, _, pub := setup(t)
+	changes := make(chan struct{}, 1)
+	watchSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("watch") == "" {
+			api.ServeHTTP(w, r)
+			return
+		}
+		if r.URL.Path != "/apis/networking.k8s.io/v1/ingresses" {
+			<-r.Context().Done()
+			return
+		}
+		w.(http.Flusher).Flush()
+		select {
+		case <-changes:
+			fmt.Fprintln(w, `{"type":"MODIFIED","object":{"metadata":{"resourceVersion":"2"}}}`)
+			w.(http.Flusher).Flush()
+		case <-r.Context().Done():
+		}
+		<-r.Context().Done()
+	}))
+	defer watchSrv.Close()
+	api.addr = watchSrv.URL
+	k.c = NewClient(watchSrv.URL, "test")
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go k.Run(ctx)
+	waitRev := func(n int) {
+		t.Helper()
+		for range 100 {
+			if pub.published() >= n {
+				return
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		t.Fatalf("no revision %d", n)
+	}
+	waitRev(1)
+	api.mu.Lock()
+	api.objects["/apis/networking.k8s.io/v1/ingresses"] = nil
+	api.mu.Unlock()
+	changes <- struct{}{}
+	// The interval is an hour: only the watch can bring this sync.
+	waitRev(2)
+}
+
+// An Ingress that is not converted whole gets one Warning Event per
+// generation.
+func TestIngressEvents(t *testing.T) {
+	ctx := context.Background()
+	api, k, _, _ := setup(t)
+	api.mu.Lock()
+	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = nil
+	api.objects["/apis/networking.k8s.io/v1/ingresses"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"bad","uid":"u1","generation":1},"spec":{"rules":[{"host":"b.example.com","http":{"paths":[{"path":"/","pathType":"Prefix","backend":{"service":{"name":"missing","port":{"number":80}}}}]}}]}}`),
+	}
+	api.mu.Unlock()
+	for range 2 {
+		if err := k.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(api.posts) != 1 {
+		t.Fatalf("%d events", len(api.posts))
+	}
+	ev := api.posts[0]
+	reg, _ := ev.body["regarding"].(map[string]any)
+	if md := ev.body["metadata"].(map[string]any); md["generateName"] != "bad-" {
+		t.Errorf("generateName %v", md["generateName"])
+	}
+	if ev.path != "/apis/events.k8s.io/v1/namespaces/shop/events" || ev.body["type"] != "Warning" || !strings.Contains(ev.body["note"].(string), "Service shop/missing not found") || reg["uid"] != "u1" || reg["kind"] != "Ingress" {
+		t.Errorf("event = %s %v", ev.path, ev.body)
+	}
+	// A new generation with the same problem reports again.
+	api.mu.Lock()
+	api.objects["/apis/networking.k8s.io/v1/ingresses"][0].(map[string]any)["metadata"].(map[string]any)["generation"] = 2
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.posts) != 2 {
+		t.Errorf("%d events after a new generation", len(api.posts))
+	}
+}
+
+// The node Secret is created, left alone while valid, and rewritten with a
+// new token when the old one stops working or the fingerprint changes.
+func TestEnsureNodeSecret(t *testing.T) {
+	ctx := context.Background()
+	api, k, _, _ := setup(t)
+	valid := "id1.s1"
+	made := 0
+	ns := NodeSecret{Namespace: "proxelo", Name: "node", Fingerprint: "ab",
+		Token: func(context.Context) (string, error) {
+			made++
+			valid = fmt.Sprintf("id%d.s", made+1)
+			return valid, nil
+		},
+		Valid: func(_ context.Context, tok string) bool { return tok == valid },
+	}
+	for range 2 {
+		if err := k.EnsureNodeSecret(ctx, ns); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(api.puts) != 1 || api.puts[0].path != "POST /api/v1/namespaces/proxelo/secrets" || made != 1 {
+		t.Fatalf("writes %v, %d tokens", api.puts, made)
+	}
+	// JSON []byte is base64; the fake keeps what was sent.
+	data := api.secret["data"].(map[string]any)
+	if data["token"] != base64.StdEncoding.EncodeToString([]byte("id2.s")) || data["fingerprint"] != base64.StdEncoding.EncodeToString([]byte("ab")) {
+		t.Errorf("data = %v", data)
+	}
+	// The token was deleted in the console: a new one is made.
+	valid = "other"
+	if err := k.EnsureNodeSecret(ctx, ns); err != nil {
+		t.Fatal(err)
+	}
+	if made != 2 || len(api.puts) != 2 || api.puts[1].path != "PUT /api/v1/namespaces/proxelo/secrets/node" {
+		t.Fatalf("after revoke: %d tokens, writes %v", made, api.puts)
+	}
+	// A new fingerprint keeps the valid token.
+	ns.Fingerprint = "cd"
+	if err := k.EnsureNodeSecret(ctx, ns); err != nil {
+		t.Fatal(err)
+	}
+	if made != 2 || len(api.puts) != 3 {
+		t.Errorf("fingerprint change: %d tokens, %d writes", made, len(api.puts))
+	}
 }

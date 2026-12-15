@@ -17,19 +17,22 @@ rules:
   {{- if .Values.kubernetes.enabled }}
   - apiGroups: [""]
     resources: [services, namespaces, secrets]
-    verbs: [get, list]
+    verbs: [get, list, watch]
   - apiGroups: [networking.k8s.io]
     resources: [ingressclasses, ingresses]
-    verbs: [get, list]
+    verbs: [get, list, watch]
   - apiGroups: [networking.k8s.io]
     resources: [ingresses/status]
     verbs: [patch]
   - apiGroups: [gateway.networking.k8s.io]
-    resources: [gatewayclasses, gateways, httproutes, referencegrants]
-    verbs: [get, list]
+    resources: [gatewayclasses, gateways, httproutes, grpcroutes, tlsroutes, tcproutes, udproutes, referencegrants]
+    verbs: [get, list, watch]
   - apiGroups: [gateway.networking.k8s.io]
-    resources: [gatewayclasses/status, gateways/status, httproutes/status]
+    resources: [gatewayclasses/status, gateways/status, httproutes/status, grpcroutes/status, tlsroutes/status, tcproutes/status, udproutes/status]
     verbs: [patch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [create]
   {{- end }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
@@ -45,3 +48,34 @@ subjects:
   - kind: ServiceAccount
     name: {{ include "proxelo.fullname" . }}
     namespace: {{ .Release.Namespace }}
+{{- if and .Values.kubernetes.enabled .Values.proxy.deployment.enabled }}
+---
+# The node Secret: only in the release's namespace, only that name.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ include "proxelo.fullname" . }}-node-secret
+  labels: {{- include "proxelo.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [secrets]
+    verbs: [create]
+  - apiGroups: [""]
+    resources: [secrets]
+    resourceNames: [{{ include "proxelo.fullname" . }}-node]
+    verbs: [get, update]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ include "proxelo.fullname" . }}-node-secret
+  labels: {{- include "proxelo.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ include "proxelo.fullname" . }}-node-secret
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "proxelo.fullname" . }}
+    namespace: {{ .Release.Namespace }}
+{{- end }}

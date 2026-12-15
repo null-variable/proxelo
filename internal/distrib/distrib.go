@@ -240,12 +240,13 @@ func (d *Distributor) Sync(stream distribv1.DistributionService_SyncServer) erro
 	if hello.GetNodeId() == "" {
 		return status.Error(codes.InvalidArgument, "hello.node_id is required")
 	}
-	// A remote proxy is the node its token names, so one token cannot take
-	// over another node's connection.
+	// A remote proxy is the node its token names, or a member of that pool
+	// ("<name>/<member>", as replicas of one Deployment), so one token cannot
+	// take over another node's connection.
 	remote := false
 	if name, ok := remoteNode(stream.Context()); ok {
-		if hello.GetNodeId() != name {
-			return status.Errorf(codes.PermissionDenied, "this node token is for node %q, not %q", name, hello.GetNodeId())
+		if !InPool(hello.GetNodeId(), name) {
+			return status.Errorf(codes.PermissionDenied, "this node token is for node %q or %q, not %q", name, name+"/<member>", hello.GetNodeId())
 		}
 		remote = true
 	}
@@ -621,9 +622,24 @@ func registerService(s *grpc.Server, d *Distributor) {
 func (d *Distributor) Disconnect(name string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if n, ok := d.nodes[name]; ok && n.status.Remote {
-		n.endReason = "the node token was deleted"
-		close(n.replaced)
-		delete(d.nodes, name)
+	for id, n := range d.nodes {
+		if n.status.Remote && InPool(id, name) {
+			n.endReason = "the node token was deleted"
+			close(n.replaced)
+			delete(d.nodes, id)
+		}
 	}
+}
+
+// InPool reports whether node ID id is node name or a member of its pool,
+// "<name>/<member>"; listeners for name serve on all of them.
+func InPool(id, name string) bool {
+	rest, ok := strings.CutPrefix(id, name)
+	return ok && (rest == "" || strings.HasPrefix(rest, "/") && len(rest) > 1)
+}
+
+// PoolOf is the node a pool member's ID belongs to: id up to its first "/".
+func PoolOf(id string) string {
+	name, _, _ := strings.Cut(id, "/")
+	return name
 }

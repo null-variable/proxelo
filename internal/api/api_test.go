@@ -945,3 +945,27 @@ func TestUnknownNodeWarning(t *testing.T) {
 		t.Errorf("after forgetting: %v", known.Items)
 	}
 }
+
+func TestReplaceNodeToken(t *testing.T) {
+	c := newClient(t)
+	ctx := context.Background()
+	var dropped []string
+	drop := func(n string) { dropped = append(dropped, n) }
+	a, err := ReplaceNodeToken(ctx, c.st, "proxies", drop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !NodeTokenValid(ctx, c.st, a, "proxies") || NodeTokenValid(ctx, c.st, a, "other") || NodeTokenValid(ctx, c.st, "x", "proxies") {
+		t.Fatal("validity")
+	}
+	b, err := ReplaceNodeToken(ctx, c.st, "proxies", drop)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if NodeTokenValid(ctx, c.st, a, "proxies") || !NodeTokenValid(ctx, c.st, b, "proxies") || !slices.Equal(dropped, []string{"proxies"}) {
+		t.Errorf("after replace: old valid %v, new valid %v, dropped %v", NodeTokenValid(ctx, c.st, a, "proxies"), NodeTokenValid(ctx, c.st, b, "proxies"), dropped)
+	}
+	if _, err := ReplaceNodeToken(ctx, c.st, "Bad Name", drop); err == nil {
+		t.Error("bad name accepted")
+	}
+}

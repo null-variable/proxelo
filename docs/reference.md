@@ -300,7 +300,10 @@ proxelo-proxy run --data /var/lib/proxelo --node-id edge-1 \
 `PROXELO_NODE_TOKEN` can carry the token instead of the file. The proxy
 pins the certificate by its fingerprint, so no CA is involved, and the
 control plane accepts a token only for the node it was made for: `--node-id`
-must be that name. Deleting the token drops the node's connection and
+must be that name, or `<name>/<member>` for one of several proxies sharing
+the token as a pool (the Helm chart's proxy Deployment runs so). A pool
+member serves what names `<name>`, and the token file is read again on
+every reconnect. Deleting the token drops the node's connection and
 refuses it from then on; the proxy keeps serving its last snapshot. The
 Unix socket stays for proxies on the control host.
 
@@ -343,7 +346,26 @@ kubectl -n proxelo port-forward svc/px-proxelo-admin 9443
 ```
 
 `proxelo control -kubernetes` (`PROXELO_KUBERNETES=1`, which the chart sets)
-reads the cluster every 5 seconds through the pod's service account.
+watches the cluster through the pod's service account and syncs within a
+moment of a change, with a full sync every 5 seconds as a backstop.
+
+With `proxy.deployment.enabled` the proxies run as a Deployment of their own
+(`proxy.deployment.replicas`) instead of beside the control plane:
+
+- The node port is turned on for them.
+- The controller keeps a node token for node pool `proxy.deployment.pool`
+  (default `proxies`) and the node port fingerprint in the Secret
+  `<release>-proxelo-node`. It recreates the Secret when it is deleted and
+  makes a new token when the token is revoked in the console.
+- Each pod joins as `<pool>/<pod name>`. A listener, stream or mail server
+  whose `nodes` names the pool serves on every member.
+- `GET /ready` on the metrics port answers 200 once a snapshot serves,
+  which the pods' readiness probe uses.
+
+```sh
+helm install px charts/proxelo -n proxelo --create-namespace \
+  --set proxy.deployment.enabled=true --set proxy.deployment.replicas=3
+```
 
 What it serves:
 
@@ -353,10 +375,25 @@ What it serves:
   (`kubernetes.ingressClass.default`).
   - Rules go on port 80.
   - Hosts named under `tls` also go on 443 with the `kubernetes.io/tls` Secret.
-- **HTTPRoutes** attached to Gateways of a GatewayClass with controller
-  `proxelo.io/gateway-controller`.
-  - Gateway listeners of protocol HTTP and HTTPS become listeners on their
-    port; Service ports beyond 80 and 443 go in `proxy.service.ports`.
+- **Routes** attached to Gateways of a GatewayClass with controller
+  `proxelo.io/gateway-controller`, by listener protocol:
+
+  | Protocol | Routes | Becomes |
+  |---|---|---|
+  | `HTTP` | HTTPRoute | a listener |
+  | `HTTPS` (`tls.mode: Terminate`) | HTTPRoute, GRPCRoute | a TLS listener with the Secret |
+  | `TLS` (`tls.mode: Passthrough`) | TLSRoute | a TCP stream routing by SNI name (`sslPreread`), TLS untouched |
+  | `TCP` | TCPRoute | a TCP stream |
+  | `UDP` | UDPRoute | a UDP stream |
+
+  - Service ports beyond 80 and 443 go in `proxy.service.ports`.
+  - GRPCRoute method matches become paths: service and method are an
+    exact `/service/method`; a service alone is the prefix `/service/`.
+    The backends are spoken to with gRPC (h2c).
+  - A TLSRoute's hostnames are its SNI names. On one port the older route
+    keeps a name; a TLSRoute without hostnames takes the rest.
+  - TCPRoute and UDPRoute take the first rule's backends; one route per
+    listener.
   - `allowedRoutes`, listener hostnames and `sectionName` apply.
   - Backends in another namespace need a ReferenceGrant.
 
@@ -389,8 +426,9 @@ changed.
 - **Errors**: when the compiler rejects something, for example a port a
   hand-made listener already holds, that piece is left out and the rest
   applies. Objects show what they could not use:
-  - Ingresses: in the control plane's log.
-  - Gateways and HTTPRoutes: in their status conditions.
+  - Ingresses: a Warning Event (`kubectl describe ingress`), once per
+    generation.
+  - Gateways and routes: in their status conditions.
 - **Status**: Ingress `status.loadBalancer` and Gateway `status.addresses`
   carry the proxy Service's load balancer address.
 

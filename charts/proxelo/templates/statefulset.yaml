@@ -37,8 +37,12 @@ spec:
             - {name: PROXELO_ADMIN_ALLOW, value: {{ .Values.admin.allow | quote }}}
             - {name: PROXELO_SECURE_COOKIES, value: {{ ternary "1" "" .Values.admin.secureCookies | quote }}}
             - {name: PROXELO_ACME_EMAIL, value: {{ .Values.acme.email | quote }}}
-            {{- if .Values.nodePort.enabled }}
+            {{- if include "proxelo.nodePort" . }}
             - {name: PROXELO_NODE_LISTEN, value: "0.0.0.0:9444"}
+            {{- end }}
+            {{- if and .Values.kubernetes.enabled .Values.proxy.deployment.enabled }}
+            - {name: PROXELO_KUBERNETES_NODE_SECRET, value: "{{ .Release.Namespace }}/{{ include "proxelo.fullname" . }}-node"}
+            - {name: PROXELO_KUBERNETES_NODE_POOL, value: {{ .Values.proxy.deployment.pool | quote }}}
             {{- end }}
             {{- if .Values.kubernetes.enabled }}
             - {name: PROXELO_KUBERNETES, value: "1"}
@@ -46,7 +50,7 @@ spec:
             {{- end }}
           ports:
             - {name: admin, containerPort: 9443}
-            {{- if .Values.nodePort.enabled }}
+            {{- if include "proxelo.nodePort" . }}
             - {name: node, containerPort: 9444}
             {{- end }}
           readinessProbe:
@@ -61,6 +65,7 @@ spec:
           {{- with .Values.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
+        {{- if not .Values.proxy.deployment.enabled }}
         - name: proxy
           image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
           imagePullPolicy: {{ .Values.image.pullPolicy }}
@@ -92,6 +97,7 @@ spec:
           {{- with .Values.proxy.resources }}
           resources: {{- toYaml . | nindent 12 }}
           {{- end }}
+        {{- end }}
       volumes:
         - name: socket
           emptyDir: {}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ type Config struct {
 	// "namespace/name" of the proxies' Service; its load balancer
 	// addresses are published in Ingress and Gateway status. Empty: none.
 	PublishService string
-	// How often the API is read.
+	// How often the API is read even without a change a watch reported.
 	Interval time.Duration
 }
 
@@ -42,14 +43,46 @@ type Controller struct {
 
 	// last is the managed configuration last applied, to skip no-op syncs.
 	last string
+	// reported holds the problems already sent as an Event, per object
+	// UID and generation, so each is reported once.
+	reported map[string]string
 }
 
 func New(c *Client, cfg Config, st *store.Store, dep *deploy.Manager, log *slog.Logger) *Controller {
-	return &Controller{c: c, cfg: cfg, st: st, dep: dep, log: log.With("component", "kubernetes")}
+	return &Controller{c: c, cfg: cfg, st: st, dep: dep, log: log.With("component", "kubernetes"), reported: map[string]string{}}
 }
 
-// Run syncs every interval until ctx ends.
+// collections are what the controller reads; a watch on each wakes a sync.
+var collections = []string{
+	"/apis/networking.k8s.io/v1/ingressclasses",
+	"/apis/networking.k8s.io/v1/ingresses",
+	"/apis/gateway.networking.k8s.io/v1/gatewayclasses",
+	"/apis/gateway.networking.k8s.io/v1/gateways",
+	"/apis/gateway.networking.k8s.io/v1/httproutes",
+	"/apis/gateway.networking.k8s.io/v1/grpcroutes",
+	"/apis/gateway.networking.k8s.io/v1alpha2/tlsroutes",
+	"/apis/gateway.networking.k8s.io/v1alpha2/tcproutes",
+	"/apis/gateway.networking.k8s.io/v1alpha2/udproutes",
+	"/apis/gateway.networking.k8s.io/v1beta1/referencegrants",
+	"/api/v1/namespaces",
+	"/api/v1/services",
+	// Only TLS Secrets, by field selector, so others are never read.
+	"/api/v1/secrets?fieldSelector=type%3Dkubernetes.io%2Ftls",
+}
+
+// Run syncs on every change a watch reports, at most once per settle
+// period, and every Interval regardless, until ctx ends.
 func (k *Controller) Run(ctx context.Context) {
+	wake := make(chan struct{}, 1)
+	kick := func() {
+		select {
+		case wake <- struct{}{}:
+		default:
+		}
+	}
+	for _, path := range collections {
+		go k.watchLoop(ctx, path, kick)
+	}
 	t := time.NewTicker(k.cfg.Interval)
 	defer t.Stop()
 	for {
@@ -60,7 +93,58 @@ func (k *Controller) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
+		case <-wake:
+			// Let a burst of changes, such as kubectl apply of several
+			// objects, land in one revision.
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(settle):
+			}
 		}
+	}
+}
+
+// settle is how long a sync waits after the first change it was woken for.
+const settle = 300 * time.Millisecond
+
+// watchLoop keeps a watch on path open, calling kick on every change; a
+// missing API (CRDs not installed) is retried slowly.
+func (k *Controller) watchLoop(ctx context.Context, path string, kick func()) {
+	rv := ""
+	fails := 0
+	for ctx.Err() == nil {
+		next, err := k.c.watch(ctx, path, rv, kick)
+		switch {
+		case err == nil:
+			rv, fails = next, 0
+			continue
+		case errors.Is(err, errGone):
+			// Start over from now; the periodic sync covers the gap.
+			rv = ""
+			kick()
+			continue
+		case errors.Is(err, errNotFound):
+			fails = 0
+			wait(ctx, time.Minute)
+			continue
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		fails++
+		if fails == 3 {
+			k.log.Warn("watch failing; syncing every interval meanwhile", "path", path, "err", err)
+		}
+		rv = next
+		wait(ctx, min(time.Duration(fails)*time.Second, 30*time.Second))
+	}
+}
+
+func wait(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
 	}
 }
 
@@ -68,41 +152,52 @@ func (k *Controller) Run(ctx context.Context) {
 func (k *Controller) read(ctx context.Context) (*world, error) {
 	w := &world{namespaces: map[string]namespace{}, services: map[string]service{}, secrets: map[string]secret{}}
 	var err error
-	if w.ingressClasses, err = list[ingressClass](ctx, k.c, "/apis/networking.k8s.io/v1/ingressclasses"); err != nil {
+	c := collections
+	if w.ingressClasses, err = list[ingressClass](ctx, k.c, c[0]); err != nil {
 		return nil, err
 	}
-	if w.ingresses, err = list[ingress](ctx, k.c, "/apis/networking.k8s.io/v1/ingresses"); err != nil {
+	if w.ingresses, err = list[ingress](ctx, k.c, c[1]); err != nil {
 		return nil, err
 	}
-	gw := "/apis/gateway.networking.k8s.io/v1"
-	if w.gatewayClasses, err = list[gatewayClass](ctx, k.c, gw+"/gatewayclasses"); err != nil {
+	if w.gatewayClasses, err = list[gatewayClass](ctx, k.c, c[2]); err != nil {
 		return nil, err
 	}
-	if w.gateways, err = list[gateway](ctx, k.c, gw+"/gateways"); err != nil {
+	if w.gateways, err = list[gateway](ctx, k.c, c[3]); err != nil {
 		return nil, err
 	}
-	if w.routes, err = list[httpRoute](ctx, k.c, gw+"/httproutes"); err != nil {
+	if w.routes, err = list[httpRoute](ctx, k.c, c[4]); err != nil {
 		return nil, err
 	}
-	if w.grants, err = list[referenceGrant](ctx, k.c, "/apis/gateway.networking.k8s.io/v1beta1/referencegrants"); err != nil {
+	if w.grpcRoutes, err = list[grpcRoute](ctx, k.c, c[5]); err != nil {
 		return nil, err
 	}
-	nss, err := list[namespace](ctx, k.c, "/api/v1/namespaces")
+	if w.tlsRoutes, err = list[l4Route](ctx, k.c, c[6]); err != nil {
+		return nil, err
+	}
+	if w.tcpRoutes, err = list[l4Route](ctx, k.c, c[7]); err != nil {
+		return nil, err
+	}
+	if w.udpRoutes, err = list[l4Route](ctx, k.c, c[8]); err != nil {
+		return nil, err
+	}
+	if w.grants, err = list[referenceGrant](ctx, k.c, c[9]); err != nil {
+		return nil, err
+	}
+	nss, err := list[namespace](ctx, k.c, c[10])
 	if err != nil {
 		return nil, err
 	}
 	for _, n := range nss {
 		w.namespaces[n.Metadata.Name] = n
 	}
-	svcs, err := list[service](ctx, k.c, "/api/v1/services")
+	svcs, err := list[service](ctx, k.c, c[11])
 	if err != nil {
 		return nil, err
 	}
 	for _, s := range svcs {
 		w.services[s.Metadata.key()] = s
 	}
-	// Only TLS Secrets, by field selector, so others are never read.
-	secs, err := list[secret](ctx, k.c, "/api/v1/secrets?fieldSelector=type%3Dkubernetes.io%2Ftls")
+	secs, err := list[secret](ctx, k.c, c[12])
 	if err != nil {
 		return nil, err
 	}
@@ -158,9 +253,9 @@ func (k *Controller) Sync(ctx context.Context) error {
 		switch kind {
 		case "Ingress":
 			ingProblems[key] = strings.Trim(ingProblems[key]+"; "+msg, "; ")
-		case "HTTPRoute":
-			for i := range routeResults[key] {
-				routeResults[key][i].refs = problem{"Invalid", msg}
+		case "HTTPRoute", "GRPCRoute", "TLSRoute", "TCPRoute", "UDPRoute":
+			for i := range routeResults[src] {
+				routeResults[src][i].refs = problem{"Invalid", msg}
 			}
 		case "Gateway":
 			if r := gwResults[key]; r != nil {
@@ -334,13 +429,22 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 func (k *Controller) status(ctx context.Context, w *world, ing map[string]string, gws map[string]*gatewayResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
+	seen := map[string]bool{}
+	defer func() {
+		for key := range k.reported {
+			if !seen[key] {
+				delete(k.reported, key)
+			}
+		}
+	}()
 	for _, in := range w.ingresses {
 		problems, ours := ing[in.Metadata.key()]
 		if !ours {
 			continue
 		}
 		if problems != "" {
-			k.log.Warn("ingress", "ingress", in.Metadata.key(), "problems", problems)
+			seen[fmt.Sprintf("%s/%d", in.Metadata.UID, in.Metadata.Generation)] = true
+			k.event(ctx, in.Metadata, "Ingress", "networking.k8s.io/v1", problems)
 		}
 		if addrs == nil || slices.Equal(in.Status.LoadBalancer.Ingress, addrs) {
 			continue
@@ -419,21 +523,45 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		}
 	}
 
-	for _, hr := range w.routes {
-		rs, ok := routes[hr.Metadata.key()]
+	type routeObj struct {
+		kind, path string
+		meta       objectMeta
+		parents    []routeParentStatus
+	}
+	var objs []routeObj
+	add := func(kind, collection string, m objectMeta, st routeStatus) {
+		objs = append(objs, routeObj{kind, fmt.Sprintf("/apis/gateway.networking.k8s.io/%s/namespaces/%s/%s/%s", collection, m.Namespace, strings.ToLower(kind)+"s", m.Name), m, st.Parents})
+	}
+	for _, r := range w.routes {
+		add("HTTPRoute", "v1", r.Metadata, r.Status)
+	}
+	for _, r := range w.grpcRoutes {
+		add("GRPCRoute", "v1", r.Metadata, r.Status)
+	}
+	for _, r := range w.tlsRoutes {
+		add("TLSRoute", "v1alpha2", r.Metadata, r.Status)
+	}
+	for _, r := range w.tcpRoutes {
+		add("TCPRoute", "v1alpha2", r.Metadata, r.Status)
+	}
+	for _, r := range w.udpRoutes {
+		add("UDPRoute", "v1alpha2", r.Metadata, r.Status)
+	}
+	for _, o := range objs {
+		rs, ok := routes[o.kind+"/"+o.meta.key()]
 		if !ok {
 			continue
 		}
-		gen := hr.Metadata.Generation
+		gen := o.meta.Generation
 		// Parents other controllers handle stay.
 		var parents []routeParentStatus
-		for _, p := range hr.Status.Parents {
+		for _, p := range o.parents {
 			if p.ControllerName != GatewayController {
 				parents = append(parents, p)
 			}
 		}
 		for _, r := range rs {
-			prev := parentConds(hr.Status.Parents, r.parent)
+			prev := parentConds(o.parents, r.parent)
 			parents = append(parents, routeParentStatus{
 				ParentRef: r.parent, ControllerName: GatewayController,
 				Conditions: []condition{
@@ -442,11 +570,10 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 				},
 			})
 		}
-		if mustJSON(parents) == mustJSON(hr.Status.Parents) {
+		if mustJSON(parents) == mustJSON(o.parents) {
 			continue
 		}
-		path := fmt.Sprintf("/apis/gateway.networking.k8s.io/v1/namespaces/%s/httproutes/%s", hr.Metadata.Namespace, hr.Metadata.Name)
-		if err := k.c.patchStatus(ctx, path, map[string]any{"parents": parents}); err != nil {
+		if err := k.c.patchStatus(ctx, o.path, map[string]any{"parents": parents}); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -513,4 +640,107 @@ func ParseService(s string) error {
 		return fmt.Errorf("%q must be namespace/name", s)
 	}
 	return nil
+}
+
+// event records a Warning Event on an object for problems, once per
+// object generation and message; kubectl describe shows it.
+func (k *Controller) event(ctx context.Context, m objectMeta, kind, apiVersion, problems string) {
+	key := fmt.Sprintf("%s/%d", m.UID, m.Generation)
+	if k.reported[key] == problems {
+		return
+	}
+	k.log.Warn("not converted whole", "kind", kind, "object", m.key(), "problems", problems)
+	now := time.Now().UTC().Format("2006-01-02T15:04:05.000000Z07:00")
+	ev := map[string]any{
+		"apiVersion":          "events.k8s.io/v1",
+		"kind":                "Event",
+		"metadata":            map[string]any{"generateName": m.Name + "-", "namespace": m.Namespace},
+		"eventTime":           now,
+		"type":                "Warning",
+		"reason":              "NotConverted",
+		"action":              "Sync",
+		"note":                truncate(problems, 1024),
+		"regarding":           map[string]any{"apiVersion": apiVersion, "kind": kind, "namespace": m.Namespace, "name": m.Name, "uid": m.UID},
+		"reportingController": IngressController,
+		"reportingInstance":   "proxelo",
+	}
+	// Reported once either way: a failure is logged, not retried each sync.
+	k.reported[key] = problems
+	if err := k.c.post(ctx, "/apis/events.k8s.io/v1/namespaces/"+m.Namespace+"/events", ev); err != nil {
+		k.log.Error("event", "object", m.key(), "err", err)
+	}
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n-3] + "..."
+}
+
+// NodeSecret is a Secret the controller keeps holding a node token and
+// the node port's certificate fingerprint, so proxy pods elsewhere in the
+// cluster join the control plane (as members of the token's pool).
+type NodeSecret struct {
+	Namespace, Name string
+	// Token makes a node token: "<id>.<secret>". Called when the Secret
+	// lacks one the control plane accepts.
+	Token func(ctx context.Context) (string, error)
+	// Valid reports whether a token is still accepted.
+	Valid func(ctx context.Context, token string) bool
+	// Fingerprint of the node port certificate.
+	Fingerprint string
+}
+
+// EnsureNodeSecret creates or updates the node Secret until it holds a
+// valid token and the current fingerprint.
+func (k *Controller) EnsureNodeSecret(ctx context.Context, ns NodeSecret) error {
+	path := fmt.Sprintf("/api/v1/namespaces/%s/secrets/%s", ns.Namespace, ns.Name)
+	var cur secret
+	err := k.c.get(ctx, path, &cur)
+	if err != nil && !errors.Is(err, errNotFound) {
+		return err
+	}
+	exists := err == nil
+	tok := string(cur.Data["token"])
+	if exists && string(cur.Data["fingerprint"]) == ns.Fingerprint && tok != "" && ns.Valid(ctx, tok) {
+		return nil
+	}
+	if tok == "" || !ns.Valid(ctx, tok) {
+		if tok, err = ns.Token(ctx); err != nil {
+			return err
+		}
+	}
+	body := map[string]any{
+		"apiVersion": "v1",
+		"kind":       "Secret",
+		"metadata":   map[string]any{"name": ns.Name, "namespace": ns.Namespace, "labels": map[string]string{ManagedLabel: managedBy}},
+		"type":       "Opaque",
+		"data":       map[string][]byte{"token": []byte(tok), "fingerprint": []byte(ns.Fingerprint)},
+	}
+	b, _ := json.Marshal(body)
+	if exists {
+		err = k.c.do(ctx, http.MethodPut, path, "application/json", b, nil)
+	} else {
+		err = k.c.do(ctx, http.MethodPost, fmt.Sprintf("/api/v1/namespaces/%s/secrets", ns.Namespace), "application/json", b, nil)
+	}
+	if err == nil {
+		k.log.Info("node secret written", "secret", ns.Namespace+"/"+ns.Name)
+	}
+	return err
+}
+
+// KeepNodeSecret runs EnsureNodeSecret now and every minute until ctx ends,
+// so a deleted Secret or token comes back.
+func (k *Controller) KeepNodeSecret(ctx context.Context, ns NodeSecret) {
+	for {
+		if err := k.EnsureNodeSecret(ctx, ns); err != nil && ctx.Err() == nil {
+			k.log.Error("node secret", "secret", ns.Namespace+"/"+ns.Name, "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Minute):
+		}
+	}
 }

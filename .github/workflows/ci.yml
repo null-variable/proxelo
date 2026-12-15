@@ -31,6 +31,7 @@ jobs:
       - uses: azure/setup-helm@v4
       - run: helm lint charts/proxelo
       - run: helm template t charts/proxelo --set kubernetes.gatewayClass.create=true --set nodePort.enabled=true > /dev/null
+      - run: helm template t charts/proxelo --set proxy.deployment.enabled=true > /dev/null
 
   web:
     runs-on: ubuntu-latest

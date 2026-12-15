@@ -207,7 +207,7 @@ path of an edit to traffic, and the security boundaries.
 | Load balancing | round robin, least_conn, ip_hash, hash, consistent hash (same picks as nginx), random and random two; backups, slow start, max connections with queueing, DNS re-resolution |
 | TCP, UDP and mail | nginx `stream` servers and the mail proxy (POP3, IMAP, SMTP with STARTTLS) |
 | Service discovery | Docker labels, Kubernetes EndpointSlices, Consul |
-| Kubernetes | Helm chart; Ingress and Gateway API HTTPRoute controller |
+| Kubernetes | Helm chart (proxies beside the control plane or as their own Deployment); Ingress and Gateway API controller for HTTPRoute, GRPCRoute, TLSRoute (passthrough), TCPRoute and UDPRoute, with watches, status and Events |
 | Health | passive failure tracking and active HTTP/TCP checks, reported per proxy |
 | TLS | SNI certificates, ACME (HTTP-01, TLS-ALPN-01, DNS-01 through Cloudflare for wildcards) with renewal, HTTP/2, HTTP/3 over QUIC, OCSP, client certificates |
 | Access | rate and connection limits, IP rules, basic auth, forward auth, JWT, OpenID Connect sign-in |
@@ -305,7 +305,7 @@ and `PROXELO_VERSION` sets the version `proxelo version` prints.
 
 The Helm chart in `charts/proxelo` installs the control plane and a proxy
 behind a LoadBalancer Service. It also serves Ingresses of the `proxelo`
-IngressClass and Gateway API HTTPRoutes:
+IngressClass and Gateway API routes (HTTP, gRPC, TLS passthrough, TCP, UDP):
 
 ```sh
 helm install px charts/proxelo -n proxelo --create-namespace

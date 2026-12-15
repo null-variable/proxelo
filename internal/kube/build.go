@@ -31,6 +31,10 @@ type world struct {
 	gatewayClasses []gatewayClass
 	gateways       []gateway
 	routes         []httpRoute
+	grpcRoutes     []grpcRoute
+	tlsRoutes      []l4Route
+	tcpRoutes      []l4Route
+	udpRoutes      []l4Route
 	grants         []referenceGrant
 	namespaces     map[string]namespace
 	services       map[string]service
@@ -46,6 +50,7 @@ type builder struct {
 	listenHost string
 
 	listeners map[string]*model.Listener // by port
+	streams   map[string]*streamBuild    // by protocol and port
 	sites     map[string]*siteBuild      // by listener ID and host
 	upstreams map[string]*model.Upstream // by ID
 	certs     map[string]*model.Certificate
@@ -58,6 +63,14 @@ type builder struct {
 	sources map[string][]string
 }
 
+type streamBuild struct {
+	st *model.Stream
+	// names already routed ("" for every session) and the source of each
+	// route, in the order added.
+	names   map[string]bool
+	sources []string
+}
+
 type siteBuild struct {
 	site   *model.Site
 	routes map[string]bool // match signatures already routed
@@ -66,7 +79,7 @@ type siteBuild struct {
 func newBuilder(w *world, listenHost string) *builder {
 	b := &builder{
 		w: w, listenHost: listenHost,
-		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{},
+		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, sources: map[string][]string{},
 	}
@@ -102,6 +115,11 @@ func (b *builder) config() model.Config {
 	}
 	for _, s := range sortedValues(b.sites) {
 		c.Sites = append(c.Sites, s.site)
+	}
+	for _, st := range sortedValues(b.streams) {
+		if len(st.st.Spec.Routes) > 0 {
+			c.Streams = append(c.Streams, st.st)
+		}
 	}
 	for _, u := range sortedValues(b.upstreams) {
 		c.Upstreams = append(c.Upstreams, u)
@@ -144,7 +162,7 @@ func meta(k model.Kind, readable, key string) model.Meta {
 }
 
 // managedID finds the managed resource IDs in compiler error text.
-var managedID = regexp.MustCompile(`\b(?:lst|site|rt|up|cert|pol)_K8S[0-9A-F]{20}\b`)
+var managedID = regexp.MustCompile(`\b(?:lst|site|rt|up|cert|pol|st)_K8S[0-9A-F]{20}\b`)
 
 func (b *builder) from(id, source string) {
 	if !slices.Contains(b.sources[id], source) {
@@ -159,6 +177,9 @@ func (b *builder) listener(port int32, tls bool) (*model.Listener, bool) {
 	if l, ok := b.listeners[key]; ok {
 		return l, (l.Spec.TLS != nil) == tls
 	}
+	if _, ok := b.streams["tcp/"+key]; ok {
+		return nil, false
+	}
 	kind := "http"
 	if tls {
 		kind = "https"
@@ -171,6 +192,68 @@ func (b *builder) listener(port int32, tls bool) (*model.Listener, bool) {
 	}
 	b.listeners[key] = l
 	return l, true
+}
+
+// stream returns the stream on port for protocol "tls" (passthrough by
+// SNI), "tcp" or "udp"; ok is false when the port is taken otherwise.
+func (b *builder) stream(port int32, protocol string) (*streamBuild, bool) {
+	key := strconv.Itoa(int(port))
+	// TCP streams and listeners share the TCP port space; UDP has its own.
+	net := "tcp"
+	if protocol == "udp" {
+		net = "udp"
+	} else if _, ok := b.listeners[key]; ok {
+		return nil, false
+	}
+	if st, ok := b.streams[net+"/"+key]; ok {
+		return st, st.st.Spec.SSLPreread == (protocol == "tls")
+	}
+	spec := model.StreamSpec{Address: netJoin(b.listenHost, port), Protocol: model.StreamTCP, SSLPreread: protocol == "tls"}
+	if net == "udp" {
+		spec.Protocol = model.StreamUDP
+	}
+	st := &streamBuild{st: &model.Stream{Meta: meta(model.StreamKind, fmt.Sprintf("%s-%d", protocol, port), "stream/"+net+"/"+key), Spec: spec}, names: map[string]bool{}}
+	b.streams[net+"/"+key] = st
+	return st, true
+}
+
+// streamRoute routes the SNI names hosts (nil: every session) on st to
+// upstream up, unless an older route has any of them.
+func (b *builder) streamRoute(st *streamBuild, hosts []string, up, source string) bool {
+	keys := hosts
+	if len(keys) == 0 {
+		keys = []string{""}
+	}
+	for _, h := range keys {
+		if st.names[h] {
+			return false
+		}
+	}
+	r := model.StreamRoute{Upstream: up}
+	for _, h := range keys {
+		st.names[h] = true
+		switch {
+		case h == "":
+		case strings.HasPrefix(h, "*."):
+			r.ServerNames = append(r.ServerNames, model.HostMatch{Type: model.HostWildcard, Value: h})
+		default:
+			r.ServerNames = append(r.ServerNames, model.HostMatch{Type: model.HostExact, Value: h})
+		}
+	}
+	// Named routes before the catch-all, which matches every session.
+	if len(r.ServerNames) > 0 {
+		i := slices.IndexFunc(st.st.Spec.Routes, func(x model.StreamRoute) bool { return len(x.ServerNames) == 0 })
+		if i >= 0 {
+			st.st.Spec.Routes = slices.Insert(st.st.Spec.Routes, i, r)
+			st.sources = slices.Insert(st.sources, i, source)
+			b.from(st.st.ID, source)
+			return true
+		}
+	}
+	st.st.Spec.Routes = append(st.st.Spec.Routes, r)
+	st.sources = append(st.sources, source)
+	b.from(st.st.ID, source)
+	return true
 }
 
 func netJoin(host string, port int32) string {
@@ -361,10 +444,7 @@ func sortedValues[T any](m map[string]T) []T {
 // drop removes the resources in bad and what depends on them.
 func (b *builder) drop(bad map[string]bool) {
 	b.routes = slices.DeleteFunc(b.routes, func(r *model.Route) bool {
-		up := ""
-		if r.Spec.Action.Proxy != nil {
-			up = r.Spec.Action.Proxy.Upstream
-		}
+		up, _ := r.Spec.Action.Upstream()
 		return bad[r.ID] || bad[up] || slices.ContainsFunc(r.Spec.Policies, func(p string) bool { return bad[p] })
 	})
 	keep := map[string]bool{}
@@ -390,6 +470,18 @@ func (b *builder) drop(bad map[string]bool) {
 		}
 		if bad[l.Spec.DefaultSite] {
 			l.Spec.DefaultSite = ""
+		}
+	}
+	for k, st := range b.streams {
+		if bad[st.st.ID] {
+			delete(b.streams, k)
+			continue
+		}
+		for i := len(st.st.Spec.Routes) - 1; i >= 0; i-- {
+			if bad[st.st.Spec.Routes[i].Upstream] {
+				st.st.Spec.Routes = slices.Delete(st.st.Spec.Routes, i, i+1)
+				st.sources = slices.Delete(st.sources, i, i+1)
+			}
 		}
 	}
 	for id := range bad {
@@ -425,5 +517,9 @@ func (b *builder) prune() {
 
 // size counts the resources built, so a pass that drops none shows.
 func (b *builder) size() int {
-	return len(b.listeners) + len(b.sites) + len(b.routes) + len(b.upstreams) + len(b.certs) + len(b.policies)
+	n := 0
+	for _, st := range b.streams {
+		n += 1 + len(st.st.Spec.Routes)
+	}
+	return n + len(b.listeners) + len(b.sites) + len(b.routes) + len(b.upstreams) + len(b.certs) + len(b.policies)
 }

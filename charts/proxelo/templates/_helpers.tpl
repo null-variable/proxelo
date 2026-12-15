@@ -18,3 +18,18 @@ helm.sh/chart: {{ printf "%s-%s" .Chart.Name .Chart.Version }}
 app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
+
+{{/* The node port is on for remote proxies or the proxy Deployment. */}}
+{{- define "proxelo.nodePort" -}}
+{{- if or .Values.nodePort.enabled .Values.proxy.deployment.enabled }}true{{ end -}}
+{{- end -}}
+
+{{/* Labels selecting the pods that serve traffic. */}}
+{{- define "proxelo.proxySelector" -}}
+{{- if .Values.proxy.deployment.enabled -}}
+app.kubernetes.io/name: {{ .Chart.Name }}-proxy
+app.kubernetes.io/instance: {{ .Release.Name }}
+{{- else -}}
+{{ include "proxelo.selector" . }}
+{{- end -}}
+{{- end -}}

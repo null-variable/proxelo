@@ -11,7 +11,7 @@ spec:
   {{- with .Values.proxy.service.externalTrafficPolicy }}
   externalTrafficPolicy: {{ . }}
   {{- end }}
-  selector: {{- include "proxelo.selector" . | nindent 4 }}
+  selector: {{- include "proxelo.proxySelector" . | nindent 4 }}
   ports:
     {{- range .Values.proxy.service.ports }}
     - {name: {{ .name }}, port: {{ .port }}, targetPort: {{ .port }}, protocol: {{ .protocol }}}
@@ -27,7 +27,7 @@ spec:
   selector: {{- include "proxelo.selector" . | nindent 4 }}
   ports:
     - {name: admin, port: {{ .Values.admin.service.port }}, targetPort: admin}
-{{- if .Values.nodePort.enabled }}
+{{- if include "proxelo.nodePort" . }}
 ---
 apiVersion: v1
 kind: Service

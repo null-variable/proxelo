@@ -3,6 +3,7 @@ package kube
 import (
 	"cmp"
 	"fmt"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -37,21 +38,35 @@ type problem struct {
 
 func (p problem) ok() bool { return p.reason == "" }
 
-// routeResult is what a sync decided about one HTTPRoute per parent.
+// routeResult is what a sync decided about one route per parent.
 type routeResult struct {
 	parent   parentRef
 	accepted problem // reason "" when accepted
 	refs     problem // reason "" when every backend resolved
 }
 
-// gatewayListener is a Gateway listener the builder accepted, with the
-// proxelo listener it runs on.
+// acceptedListener is a Gateway listener the builder accepted, with the
+// proxelo listener or stream it runs on.
 type acceptedListener struct {
-	gw   *gateway
-	spec gatewayListener
-	l    *model.Listener
-	res  *listenerResult
-	cert *model.Certificate
+	gw     *gateway
+	spec   gatewayListener
+	l      *model.Listener // HTTP and HTTPS
+	stream *streamBuild    // TLS passthrough, TCP and UDP
+	res    *listenerResult
+	cert   *model.Certificate
+}
+
+// protocolKinds are the route kinds each listener protocol takes.
+var protocolKinds = map[string][]string{
+	"HTTP":  {"HTTPRoute"},
+	"HTTPS": {"HTTPRoute", "GRPCRoute"},
+	"TLS":   {"TLSRoute"},
+	"TCP":   {"TCPRoute"},
+	"UDP":   {"UDPRoute"},
+}
+
+func (a acceptedListener) takes(kind string) bool {
+	return slices.ContainsFunc(a.res.kinds, func(k routeGroupKind) bool { return k.Kind == kind })
 }
 
 // ourGateways are the Gateways whose class names Proxelo's controller.
@@ -68,17 +83,21 @@ func ourGateways(w *world) ([]*gateway, map[string]bool) {
 			out = append(out, &w.gateways[i])
 		}
 	}
-	slices.SortStableFunc(out, func(a, c *gateway) int {
-		if d := a.Metadata.CreationTimestamp.Compare(c.Metadata.CreationTimestamp); d != 0 {
-			return d
-		}
-		return strings.Compare(a.Metadata.key(), c.Metadata.key())
-	})
+	slices.SortStableFunc(out, func(a, c *gateway) int { return olderFirst(a.Metadata, c.Metadata) })
 	return out, classes
 }
 
-// gateways adds the listeners of Proxelo's Gateways and the HTTPRoutes
-// attached to them.
+// olderFirst orders objects by creation, then by key: the older object
+// keeps what two of them claim.
+func olderFirst(a, c objectMeta) int {
+	if d := a.CreationTimestamp.Compare(c.CreationTimestamp); d != 0 {
+		return d
+	}
+	return strings.Compare(a.key(), c.key())
+}
+
+// gateways adds the listeners of Proxelo's Gateways and the routes
+// attached to them. Route results are keyed "Kind/namespace/name".
 func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResult) {
 	gws, _ := ourGateways(b.w)
 	gwResults := map[string]*gatewayResult{}
@@ -87,62 +106,9 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 		res := &gatewayResult{accepted: true}
 		gwResults[g.Metadata.key()] = res
 		for _, ls := range g.Spec.Listeners {
-			lr := listenerResult{name: ls.Name}
-			lr.kinds = []routeGroupKind{{Group: gatewayGroup, Kind: "HTTPRoute"}}
-			if ls.AllowedRoutes != nil && len(ls.AllowedRoutes.Kinds) > 0 {
-				lr.kinds = nil
-				for _, k := range ls.AllowedRoutes.Kinds {
-					if k.Kind == "HTTPRoute" && (k.Group == nil || *k.Group == gatewayGroup) {
-						lr.kinds = append(lr.kinds, routeGroupKind{Group: gatewayGroup, Kind: "HTTPRoute"})
-					}
-				}
-				if len(lr.kinds) == 0 {
-					lr.refs = problem{"InvalidRouteKinds", "only HTTPRoute is supported"}
-				}
-			}
-			var cert *model.Certificate
-			tls := false
-			switch ls.Protocol {
-			case "HTTP":
-			case "HTTPS":
-				tls = true
-				if ls.TLS == nil || (ls.TLS.Mode != "" && ls.TLS.Mode != "Terminate") {
-					lr.accepted = problem{"UnsupportedValue", "HTTPS listeners need tls.mode Terminate"}
-					break
-				}
-				if len(ls.TLS.CertificateRefs) == 0 {
-					lr.refs = problem{"InvalidCertificateRef", "an HTTPS listener needs a certificateRef"}
-					break
-				}
-				ref := ls.TLS.CertificateRefs[0]
-				if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Secret") {
-					lr.refs = problem{"InvalidCertificateRef", "certificateRefs must be Secrets"}
-					break
-				}
-				ns := g.Metadata.Namespace
-				if ref.Namespace != nil && *ref.Namespace != ns {
-					if !b.granted(gatewayGroup, "Gateway", ns, "", "Secret", *ref.Namespace, ref.Name) {
-						lr.refs = problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows Secret %s", *ref.Namespace, ref.Name)}
-						break
-					}
-					ns = *ref.Namespace
-				}
-				c, err := b.cert(ns, ref.Name, "Gateway/"+g.Metadata.key())
-				if err != "" {
-					lr.refs = problem{"InvalidCertificateRef", err}
-					break
-				}
-				cert = c
-			default:
-				lr.accepted = problem{"UnsupportedProtocol", fmt.Sprintf("protocol %s is not supported; use HTTP or HTTPS", ls.Protocol)}
-			}
-			if lr.accepted.ok() && lr.refs.ok() {
-				l, ok := b.listener(ls.Port, tls)
-				if !ok {
-					lr.accepted = problem{"PortUnavailable", fmt.Sprintf("port %d is used with the other protocol", ls.Port)}
-				} else {
-					accepted = append(accepted, acceptedListener{gw: g, spec: ls, l: l, cert: cert})
-				}
+			lr, a, ok := b.gatewayListener(g, ls)
+			if ok {
+				accepted = append(accepted, a)
 			}
 			if !lr.accepted.ok() || !lr.refs.ok() {
 				lr.programmed = problem{"Invalid", "the listener is not programmed"}
@@ -150,7 +116,7 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 			res.listeners = append(res.listeners, lr)
 		}
 	}
-	// Bind results to the accepted listeners now the slice is complete.
+	// Bind results to the accepted listeners now the slices are complete.
 	for i := range accepted {
 		res := gwResults[accepted[i].gw.Metadata.key()]
 		for j := range res.listeners {
@@ -159,7 +125,99 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 			}
 		}
 	}
-	return gwResults, b.httpRoutes(accepted)
+	results := map[string][]routeResult{}
+	b.httpRoutes(accepted, results)
+	b.grpcRoutes(accepted, results)
+	b.l4Routes("TLSRoute", b.w.tlsRoutes, accepted, results)
+	b.l4Routes("TCPRoute", b.w.tcpRoutes, accepted, results)
+	b.l4Routes("UDPRoute", b.w.udpRoutes, accepted, results)
+	return gwResults, results
+}
+
+// gatewayListener checks one Gateway listener and makes what it runs on.
+func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResult, acceptedListener, bool) {
+	lr := listenerResult{name: ls.Name}
+	supported, known := protocolKinds[ls.Protocol]
+	if !known {
+		lr.accepted = problem{"UnsupportedProtocol", fmt.Sprintf("protocol %s is not supported; use HTTP, HTTPS, TLS, TCP or UDP", ls.Protocol)}
+		return lr, acceptedListener{}, false
+	}
+	for _, k := range supported {
+		lr.kinds = append(lr.kinds, routeGroupKind{Group: gatewayGroup, Kind: k})
+	}
+	if ls.AllowedRoutes != nil && len(ls.AllowedRoutes.Kinds) > 0 {
+		lr.kinds = nil
+		for _, k := range ls.AllowedRoutes.Kinds {
+			if slices.Contains(supported, k.Kind) && (k.Group == nil || *k.Group == gatewayGroup) {
+				lr.kinds = append(lr.kinds, routeGroupKind{Group: gatewayGroup, Kind: k.Kind})
+			}
+		}
+		if len(lr.kinds) == 0 {
+			lr.refs = problem{"InvalidRouteKinds", fmt.Sprintf("a %s listener takes %s", ls.Protocol, strings.Join(supported, " and "))}
+			return lr, acceptedListener{}, false
+		}
+	}
+	a := acceptedListener{gw: g, spec: ls}
+	switch ls.Protocol {
+	case "HTTP", "HTTPS":
+		tls := ls.Protocol == "HTTPS"
+		if tls {
+			if ls.TLS == nil || (ls.TLS.Mode != "" && ls.TLS.Mode != "Terminate") {
+				lr.accepted = problem{"UnsupportedValue", "HTTPS listeners need tls.mode Terminate"}
+				return lr, a, false
+			}
+			c, p := b.listenerCert(g, ls)
+			if !p.ok() {
+				lr.refs = p
+				return lr, a, false
+			}
+			a.cert = c
+		}
+		l, ok := b.listener(ls.Port, tls)
+		if !ok {
+			lr.accepted = problem{"PortUnavailable", fmt.Sprintf("port %d is used with another protocol", ls.Port)}
+			return lr, a, false
+		}
+		a.l = l
+	case "TLS":
+		if ls.TLS == nil || ls.TLS.Mode != "Passthrough" {
+			lr.accepted = problem{"UnsupportedValue", "TLS listeners need tls.mode Passthrough; use HTTPS to terminate TLS"}
+			return lr, a, false
+		}
+		fallthrough
+	default:
+		st, ok := b.stream(ls.Port, strings.ToLower(ls.Protocol))
+		if !ok {
+			lr.accepted = problem{"PortUnavailable", fmt.Sprintf("port %d is used with another protocol", ls.Port)}
+			return lr, a, false
+		}
+		a.stream = st
+	}
+	return lr, a, true
+}
+
+// listenerCert is the certificate of an HTTPS listener's first
+// certificateRef.
+func (b *builder) listenerCert(g *gateway, ls gatewayListener) (*model.Certificate, problem) {
+	if len(ls.TLS.CertificateRefs) == 0 {
+		return nil, problem{"InvalidCertificateRef", "an HTTPS listener needs a certificateRef"}
+	}
+	ref := ls.TLS.CertificateRefs[0]
+	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Secret") {
+		return nil, problem{"InvalidCertificateRef", "certificateRefs must be Secrets"}
+	}
+	ns := g.Metadata.Namespace
+	if ref.Namespace != nil && *ref.Namespace != ns {
+		if !b.granted(gatewayGroup, "Gateway", ns, "", "Secret", *ref.Namespace, ref.Name) {
+			return nil, problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows Secret %s", *ref.Namespace, ref.Name)}
+		}
+		ns = *ref.Namespace
+	}
+	c, err := b.cert(ns, ref.Name, "Gateway/"+g.Metadata.key())
+	if err != "" {
+		return nil, problem{"InvalidCertificateRef", err}
+	}
+	return c, problem{}
 }
 
 // granted reports whether a ReferenceGrant in toNS lets fromKind objects
@@ -249,82 +307,219 @@ func wildMatch(pattern, host string) bool {
 	return ok && strings.HasSuffix(host, suffix) && len(host) > len(suffix) && !strings.HasPrefix(host, "*")
 }
 
-func (b *builder) httpRoutes(listeners []acceptedListener) map[string][]routeResult {
-	routes := slices.Clone(b.w.routes)
-	slices.SortStableFunc(routes, func(a, c httpRoute) int {
-		if d := a.Metadata.CreationTimestamp.Compare(c.Metadata.CreationTimestamp); d != 0 {
-			return d
+// attach finds the accepted listeners a route of kind is a child of and
+// calls add with each and the hostnames it serves there (nil for an L4
+// route without hostnames); add returns a backend problem. It returns the
+// route's result per parentRef of Proxelo's Gateways.
+func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHosts []string, listeners []acceptedListener, add func(a acceptedListener, hosts []string) problem) []routeResult {
+	ns := m.Namespace
+	var out []routeResult
+	for _, pr := range parents {
+		if (pr.Group != nil && *pr.Group != gatewayGroup) || (pr.Kind != nil && *pr.Kind != "Gateway") {
+			continue
 		}
-		return strings.Compare(a.Metadata.key(), c.Metadata.key())
-	})
-	results := map[string][]routeResult{}
-	for i := range routes {
-		hr := &routes[i]
-		ns := hr.Metadata.Namespace
-		source := "HTTPRoute/" + hr.Metadata.key()
-		for _, pr := range hr.Spec.ParentRefs {
-			if (pr.Group != nil && *pr.Group != gatewayGroup) || (pr.Kind != nil && *pr.Kind != "Gateway") {
+		gwNS := ns
+		if pr.Namespace != nil {
+			gwNS = *pr.Namespace
+		}
+		var mine []acceptedListener
+		gwFound := false
+		for _, a := range listeners {
+			if a.gw.Metadata.Namespace != gwNS || a.gw.Metadata.Name != pr.Name {
 				continue
 			}
-			gwNS := ns
-			if pr.Namespace != nil {
-				gwNS = *pr.Namespace
+			gwFound = true
+			if pr.SectionName != nil && *pr.SectionName != a.spec.Name {
+				continue
 			}
-			var mine []acceptedListener
-			gwFound := false
-			for _, a := range listeners {
-				if a.gw.Metadata.Namespace != gwNS || a.gw.Metadata.Name != pr.Name {
+			if pr.Port != nil && *pr.Port != a.spec.Port {
+				continue
+			}
+			mine = append(mine, a)
+		}
+		if !gwFound && !b.ourGateway(gwNS, pr.Name) {
+			continue // another controller's Gateway
+		}
+		rr := routeResult{parent: pr}
+		attached, allowed := 0, 0
+		for _, a := range mine {
+			if !a.takes(kind) || !b.allows(a, ns) {
+				continue
+			}
+			allowed++
+			var hosts []string
+			if kind != "TCPRoute" && kind != "UDPRoute" {
+				if hosts = hostnames(a.spec.Hostname, routeHosts); len(hosts) == 0 {
 					continue
 				}
-				gwFound = true
-				if pr.SectionName != nil && *pr.SectionName != a.spec.Name {
-					continue
-				}
-				if pr.Port != nil && *pr.Port != a.spec.Port {
-					continue
-				}
-				mine = append(mine, a)
 			}
-			if !gwFound && !b.ourGateway(gwNS, pr.Name) {
-				continue // another controller's Gateway
+			attached++
+			a.res.attached++
+			if p := add(a, hosts); !p.ok() && rr.refs.ok() {
+				rr.refs = p
 			}
-			rr := routeResult{parent: pr}
-			if gwNS != ns {
-				pr.Namespace = &gwNS
-			}
-			attached := 0
-			for _, a := range mine {
-				if !b.allows(a, ns) {
-					continue
+		}
+		switch {
+		case len(mine) == 0:
+			rr.accepted = problem{"NoMatchingParent", "no accepted listener of the Gateway matches the parentRef"}
+		case allowed == 0:
+			rr.accepted = problem{"NotAllowedByListeners", fmt.Sprintf("the Gateway's listeners do not take %ss from this namespace", kind)}
+		case attached == 0:
+			rr.accepted = problem{"NoMatchingListenerHostname", "no listener hostname matches the route's hostnames"}
+		}
+		out = append(out, rr)
+	}
+	return out
+}
+
+func sortedRoutes[T any](items []T, meta func(*T) objectMeta) []*T {
+	out := make([]*T, len(items))
+	for i := range items {
+		out[i] = &items[i]
+	}
+	slices.SortStableFunc(out, func(a, c *T) int { return olderFirst(meta(a), meta(c)) })
+	return out
+}
+
+func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]routeResult) {
+	for _, hr := range sortedRoutes(b.w.routes, func(r *httpRoute) objectMeta { return r.Metadata }) {
+		source := "HTTPRoute/" + hr.Metadata.key()
+		rs := b.attach("HTTPRoute", hr.Metadata, hr.Spec.ParentRefs, hr.Spec.Hostnames, listeners, func(a acceptedListener, hosts []string) problem {
+			var first problem
+			for _, h := range hosts {
+				s := b.site(a.l, h)
+				if a.cert != nil {
+					b.addCert(a.l, s, a.cert)
 				}
-				hosts := hostnames(a.spec.Hostname, hr.Spec.Hostnames)
-				if len(hosts) == 0 {
-					continue
-				}
-				attached++
-				a.res.attached++
-				for _, h := range hosts {
-					s := b.site(a.l, h)
-					if a.cert != nil {
-						b.addCert(a.l, s, a.cert)
-					}
-					if p := b.rules(s, hr, source); !p.ok() && rr.refs.ok() {
-						rr.refs = p
-					}
+				if p := b.rules(s, hr, source); !p.ok() && first.ok() {
+					first = p
 				}
 			}
-			switch {
-			case len(mine) == 0:
-				rr.accepted = problem{"NoMatchingParent", "no accepted listener of the Gateway matches the parentRef"}
-			case attached == 0 && !slices.ContainsFunc(mine, func(a acceptedListener) bool { return b.allows(a, ns) }):
-				rr.accepted = problem{"NotAllowedByListeners", "the Gateway's listeners do not allow routes from this namespace"}
-			case attached == 0:
-				rr.accepted = problem{"NoMatchingListenerHostname", "no listener hostname matches the route's hostnames"}
-			}
-			results[hr.Metadata.key()] = append(results[hr.Metadata.key()], rr)
+			return first
+		})
+		if rs != nil {
+			results[source] = rs
 		}
 	}
-	return results
+}
+
+// grpcRoutes adds GRPCRoutes as gRPC routes: a method match is a path
+// match on /service/method.
+func (b *builder) grpcRoutes(listeners []acceptedListener, results map[string][]routeResult) {
+	for _, gr := range sortedRoutes(b.w.grpcRoutes, func(r *grpcRoute) objectMeta { return r.Metadata }) {
+		source := "GRPCRoute/" + gr.Metadata.key()
+		rs := b.attach("GRPCRoute", gr.Metadata, gr.Spec.ParentRefs, gr.Spec.Hostnames, listeners, func(a acceptedListener, hosts []string) problem {
+			var first problem
+			for _, h := range hosts {
+				s := b.site(a.l, h)
+				if a.cert != nil {
+					b.addCert(a.l, s, a.cert)
+				}
+				for ri, rule := range gr.Spec.Rules {
+					spec, p := b.grpcRuleSpec(gr.Metadata, rule.Filters, rule.BackendRefs, source)
+					if !p.ok() && first.ok() {
+						first = p
+					}
+					matches := rule.Matches
+					if len(matches) == 0 {
+						matches = append(matches, struct {
+							Method *struct {
+								Type    *string `json:"type,omitempty"`
+								Service *string `json:"service,omitempty"`
+								Method  *string `json:"method,omitempty"`
+							} `json:"method,omitempty"`
+							Headers []valueMatch `json:"headers,omitempty"`
+						}{})
+					}
+					for mi, m := range matches {
+						var match model.Match
+						match.Path = model.PathMatch{Type: model.PathPrefix, Value: "/"}
+						if mm := m.Method; mm != nil {
+							match.Path = grpcPath(mm.Type, mm.Service, mm.Method)
+						}
+						for _, h := range m.Headers {
+							match.Headers = append(match.Headers, valueMatchOf(h))
+						}
+						b.route(s, match, spec, fmt.Sprintf("%s/%d/%d", source, ri, mi), source)
+					}
+				}
+			}
+			return first
+		})
+		if rs != nil {
+			results[source] = rs
+		}
+	}
+}
+
+// grpcPath is the path match of a GRPCRoute method match.
+func grpcPath(typ, service, method *string) model.PathMatch {
+	svc, m := "", ""
+	if service != nil {
+		svc = *service
+	}
+	if method != nil {
+		m = *method
+	}
+	if typ != nil && *typ == "RegularExpression" {
+		return model.PathMatch{Type: model.PathRegex, Value: "^/" + cmp.Or(svc, "[^/]+") + "/" + cmp.Or(m, "[^/]+") + "$"}
+	}
+	switch {
+	case svc != "" && m != "":
+		return model.PathMatch{Type: model.PathExact, Value: "/" + svc + "/" + m}
+	case svc != "":
+		return model.PathMatch{Type: model.PathPrefix, Value: "/" + svc + "/"}
+	case m != "":
+		return model.PathMatch{Type: model.PathRegex, Value: "^/[^/]+/" + regexp.QuoteMeta(m) + "$"}
+	}
+	return model.PathMatch{Type: model.PathPrefix, Value: "/"}
+}
+
+// grpcRuleSpec is ruleSpec for a GRPCRoute rule: header modifiers only,
+// and the backends spoken to with gRPC.
+func (b *builder) grpcRuleSpec(m objectMeta, filters []httpFilter, refs []backendRef, source string) (model.RouteSpec, problem) {
+	for _, f := range filters {
+		if f.Type != "RequestHeaderModifier" && f.Type != "ResponseHeaderModifier" {
+			return b.unavailable(model.RouteSpec{}), problem{"UnsupportedValue", "filter " + f.Type + " is not supported on GRPCRoute"}
+		}
+	}
+	spec, p := b.ruleSpec(m, "GRPCRoute", httpRouteRule{Filters: filters, BackendRefs: refs}, source)
+	if spec.Action.Type == model.ActionProxy {
+		spec.Action = model.Action{Type: model.ActionGrpc, Grpc: spec.Action.Proxy}
+	}
+	return spec, p
+}
+
+// l4Routes adds TLSRoutes (by SNI name on a passthrough stream), TCPRoutes
+// and UDPRoutes (the whole stream) as stream routes.
+func (b *builder) l4Routes(kind string, routes []l4Route, listeners []acceptedListener, results map[string][]routeResult) {
+	for _, r := range sortedRoutes(routes, func(r *l4Route) objectMeta { return r.Metadata }) {
+		source := kind + "/" + r.Metadata.key()
+		rs := b.attach(kind, r.Metadata, r.Spec.ParentRefs, r.Spec.Hostnames, listeners, func(a acceptedListener, hosts []string) problem {
+			if len(r.Spec.Rules) == 0 {
+				return problem{}
+			}
+			// One rule: the Gateway API leaves more to the implementation.
+			bs, p := b.backends(r.Metadata, kind, r.Spec.Rules[0].BackendRefs)
+			if !p.ok() {
+				return p
+			}
+			if len(bs) == 0 {
+				return problem{}
+			}
+			up, err := b.upstream(bs, source)
+			if err != "" {
+				return problem{"BackendNotFound", err}
+			}
+			if !b.streamRoute(a.stream, hosts, up, source) {
+				return problem{"Conflicted", "an older route already serves these names on this port"}
+			}
+			return problem{}
+		})
+		if rs != nil {
+			results[source] = rs
+		}
+	}
 }
 
 func (b *builder) ourGateway(ns, name string) bool {
@@ -336,7 +531,7 @@ func (b *builder) ourGateway(ns, name string) bool {
 func (b *builder) rules(s *siteBuild, hr *httpRoute, source string) problem {
 	var first problem
 	for ri, rule := range hr.Spec.Rules {
-		spec, p := b.ruleSpec(hr, rule, source)
+		spec, p := b.ruleSpec(hr.Metadata, "HTTPRoute", rule, source)
 		if !p.ok() && first.ok() {
 			first = p
 		}
@@ -393,8 +588,7 @@ func valueMatchOf(v valueMatch) model.ValueMatch {
 }
 
 // ruleSpec converts a rule's filters and backends into a route spec.
-func (b *builder) ruleSpec(hr *httpRoute, rule httpRouteRule, source string) (model.RouteSpec, problem) {
-	ns := hr.Metadata.Namespace
+func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, source string) (model.RouteSpec, problem) {
 	var spec model.RouteSpec
 	var policyOps model.HeadersPolicy
 	hasHeaders := false
@@ -457,7 +651,7 @@ func (b *builder) ruleSpec(hr *httpRoute, rule httpRouteRule, source string) (mo
 		}
 	}
 	if hasHeaders {
-		pol := &model.Policy{Meta: meta(model.PolicyKind, hr.Metadata.Name+"-headers", "policy/"+source+fmt.Sprint(policyOps)), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &policyOps}}
+		pol := &model.Policy{Meta: meta(model.PolicyKind, m.Name+"-headers", "policy/"+source+fmt.Sprint(policyOps)), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &policyOps}}
 		if es := model.Validate(pol); len(es) > 0 {
 			return spec, problem{"UnsupportedValue", es.Err().Error()}
 		}
@@ -468,29 +662,9 @@ func (b *builder) ruleSpec(hr *httpRoute, rule httpRouteRule, source string) (mo
 	if spec.Action.Type == model.ActionReturn {
 		return spec, problem{}
 	}
-	var bs []backend
-	for _, ref := range rule.BackendRefs {
-		if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Service") {
-			return b.unavailable(spec), problem{"InvalidKind", "backendRefs must be Services"}
-		}
-		bns := ns
-		if ref.Namespace != nil && *ref.Namespace != ns {
-			if !b.granted(gatewayGroup, "HTTPRoute", ns, "", "Service", *ref.Namespace, ref.Name) {
-				return b.unavailable(spec), problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows Service %s", *ref.Namespace, ref.Name)}
-			}
-			bns = *ref.Namespace
-		}
-		if ref.Port == nil {
-			return b.unavailable(spec), problem{"UnsupportedValue", "backendRefs need a port"}
-		}
-		if _, ok := b.w.services[bns+"/"+ref.Name]; !ok {
-			return b.unavailable(spec), problem{"BackendNotFound", fmt.Sprintf("Service %s/%s not found", bns, ref.Name)}
-		}
-		w := int32(1)
-		if ref.Weight != nil {
-			w = *ref.Weight
-		}
-		bs = append(bs, backend{ns: bns, name: ref.Name, port: *ref.Port, weight: w})
+	bs, p := b.backends(m, kind, rule.BackendRefs)
+	if !p.ok() {
+		return b.unavailable(spec), p
 	}
 	if len(bs) == 0 {
 		return b.unavailable(spec), problem{}
@@ -504,6 +678,36 @@ func (b *builder) ruleSpec(hr *httpRoute, rule httpRouteRule, source string) (mo
 	}
 	spec.Action = model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: up}}
 	return spec, problem{}
+}
+
+// backends resolves a route's backendRefs to Service ports.
+func (b *builder) backends(m objectMeta, kind string, refs []backendRef) ([]backend, problem) {
+	ns := m.Namespace
+	var bs []backend
+	for _, ref := range refs {
+		if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Service") {
+			return nil, problem{"InvalidKind", "backendRefs must be Services"}
+		}
+		bns := ns
+		if ref.Namespace != nil && *ref.Namespace != ns {
+			if !b.granted(gatewayGroup, kind, ns, "", "Service", *ref.Namespace, ref.Name) {
+				return nil, problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows Service %s", *ref.Namespace, ref.Name)}
+			}
+			bns = *ref.Namespace
+		}
+		if ref.Port == nil {
+			return nil, problem{"UnsupportedValue", "backendRefs need a port"}
+		}
+		if _, ok := b.w.services[bns+"/"+ref.Name]; !ok {
+			return nil, problem{"BackendNotFound", fmt.Sprintf("Service %s/%s not found", bns, ref.Name)}
+		}
+		w := int32(1)
+		if ref.Weight != nil {
+			w = *ref.Weight
+		}
+		bs = append(bs, backend{ns: bns, name: ref.Name, port: *ref.Port, weight: w})
+	}
+	return bs, problem{}
 }
 
 // unavailable answers 500, as the Gateway API asks for a rule without a

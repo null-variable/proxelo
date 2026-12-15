@@ -3,8 +3,10 @@ package api
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"slices"
+	"strings"
 
 	"github.com/null-variable/proxelo/internal/auth"
 	"github.com/null-variable/proxelo/internal/distrib"
@@ -95,6 +97,13 @@ func (a *api) knownNodes(r *http.Request) ([]string, error) {
 	for _, n := range a.d.Nodes() {
 		known = append(known, n.NodeID)
 	}
+	// Pool members "<name>/<member>" make their pool known: listeners name
+	// the pool.
+	for _, id := range known {
+		if p := distrib.PoolOf(id); p != id {
+			known = append(known, p)
+		}
+	}
 	slices.Sort(known)
 	return slices.Compact(known), nil
 }
@@ -121,4 +130,45 @@ func (a *api) forgetNode(w http.ResponseWriter, r *http.Request) {
 	}
 	a.audit(r, "node.forget", id, nil)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// ReplaceNodeToken makes a new token for node name, deleting an existing
+// one (and dropping its connections through disconnect), and returns it
+// as "<id>.<secret>". The Kubernetes controller keeps its pool's token so.
+func ReplaceNodeToken(ctx context.Context, st *store.Store, name string, disconnect func(string)) (string, error) {
+	if !nameOK(name) {
+		return "", fmt.Errorf("node name %q: must be 1-64 lowercase letters, digits, '.', '_' or '-'", name)
+	}
+	ts, err := st.NodeTokens(ctx)
+	if err != nil {
+		return "", err
+	}
+	for _, t := range ts {
+		if t.Name == name {
+			if _, err := st.DeleteNodeToken(ctx, t.ID); err != nil {
+				return "", err
+			}
+			disconnect(name)
+		}
+	}
+	key := auth.Secret(32)
+	t := &store.NodeToken{ID: "node_" + auth.Secret(9), Name: name, Hash: auth.Hash(key)}
+	if err := st.CreateNodeToken(ctx, t); err != nil {
+		return "", err
+	}
+	if _, err := st.Audit(ctx, "kubernetes", "node.token.create", t.ID, map[string]any{"name": name}); err != nil {
+		return "", err
+	}
+	return t.ID + "." + key, nil
+}
+
+// NodeTokenValid reports whether tok ("<id>.<secret>") is a current token
+// for node name, without recording a use.
+func NodeTokenValid(ctx context.Context, st *store.Store, tok, name string) bool {
+	id, secret, ok := strings.Cut(tok, ".")
+	if !ok {
+		return false
+	}
+	t, err := st.NodeToken(ctx, id)
+	return err == nil && t.Name == name && distrib.CheckSecret(secret, t.Hash)
 }

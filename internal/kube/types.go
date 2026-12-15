@@ -8,6 +8,7 @@ import "time"
 type objectMeta struct {
 	Name              string            `json:"name"`
 	Namespace         string            `json:"namespace,omitempty"`
+	UID               string            `json:"uid,omitempty"`
 	Generation        int64             `json:"generation,omitempty"`
 	CreationTimestamp time.Time         `json:"creationTimestamp"`
 	Labels            map[string]string `json:"labels,omitempty"`
@@ -186,9 +187,7 @@ type httpRoute struct {
 		Hostnames  []string        `json:"hostnames,omitempty"`
 		Rules      []httpRouteRule `json:"rules,omitempty"`
 	} `json:"spec"`
-	Status struct {
-		Parents []routeParentStatus `json:"parents,omitempty"`
-	} `json:"status"`
+	Status routeStatus `json:"status"`
 }
 
 type parentRef struct {
@@ -209,11 +208,7 @@ type routeParentStatus struct {
 type httpRouteRule struct {
 	Matches     []httpRouteMatch `json:"matches,omitempty"`
 	Filters     []httpFilter     `json:"filters,omitempty"`
-	BackendRefs []struct {
-		objectRef
-		Port   *int32 `json:"port,omitempty"`
-		Weight *int32 `json:"weight,omitempty"`
-	} `json:"backendRefs,omitempty"`
+	BackendRefs []backendRef     `json:"backendRefs,omitempty"`
 }
 
 type httpRouteMatch struct {
@@ -280,4 +275,48 @@ type referenceGrant struct {
 			Name  *string `json:"name,omitempty"`
 		} `json:"to"`
 	} `json:"spec"`
+}
+
+type grpcRoute struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		ParentRefs []parentRef `json:"parentRefs,omitempty"`
+		Hostnames  []string    `json:"hostnames,omitempty"`
+		Rules      []struct {
+			Matches []struct {
+				Method *struct {
+					Type    *string `json:"type,omitempty"`
+					Service *string `json:"service,omitempty"`
+					Method  *string `json:"method,omitempty"`
+				} `json:"method,omitempty"`
+				Headers []valueMatch `json:"headers,omitempty"`
+			} `json:"matches,omitempty"`
+			Filters     []httpFilter `json:"filters,omitempty"`
+			BackendRefs []backendRef `json:"backendRefs,omitempty"`
+		} `json:"rules,omitempty"`
+	} `json:"spec"`
+	Status routeStatus `json:"status"`
+}
+
+// l4Route is a TLSRoute, TCPRoute or UDPRoute: hostnames only on TLSRoute.
+type l4Route struct {
+	Metadata objectMeta `json:"metadata"`
+	Spec     struct {
+		ParentRefs []parentRef `json:"parentRefs,omitempty"`
+		Hostnames  []string    `json:"hostnames,omitempty"`
+		Rules      []struct {
+			BackendRefs []backendRef `json:"backendRefs,omitempty"`
+		} `json:"rules,omitempty"`
+	} `json:"spec"`
+	Status routeStatus `json:"status"`
+}
+
+type backendRef struct {
+	objectRef
+	Port   *int32 `json:"port,omitempty"`
+	Weight *int32 `json:"weight,omitempty"`
+}
+
+type routeStatus struct {
+	Parents []routeParentStatus `json:"parents,omitempty"`
 }

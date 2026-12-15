@@ -1,0 +1,95 @@
+{{- if .Values.proxy.deployment.enabled }}
+{{- if not .Values.kubernetes.enabled }}
+{{- fail "proxy.deployment.enabled needs kubernetes.enabled: the controller keeps the proxies' node Secret" }}
+{{- end }}
+{{- $d := .Values.proxy.deployment }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "proxelo.fullname" . }}-proxy
+  labels: {{- include "proxelo.labels" . | nindent 4 }}
+spec:
+  replicas: {{ $d.replicas }}
+  selector:
+    matchLabels: {{- include "proxelo.proxySelector" . | nindent 6 }}
+  template:
+    metadata:
+      labels: {{- include "proxelo.proxySelector" . | nindent 8 }}
+      {{- with $d.podAnnotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: 25
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        sysctls:
+          - name: net.ipv4.ip_unprivileged_port_start
+            value: "0"
+      containers:
+        - name: proxy
+          image: "{{ $d.image.repository }}:{{ $d.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - run
+            - --data
+            - /var/lib/proxelo
+            - --control
+            - {{ include "proxelo.fullname" . }}-node.{{ .Release.Namespace }}.svc:{{ .Values.nodePort.service.port }}
+            - --control-fingerprint
+            - $(PROXELO_CONTROL_FINGERPRINT)
+            # A member of the pool: listeners naming the pool serve here.
+            - --node-id
+            - {{ $d.pool }}/$(POD_NAME)
+            # A file, not an env var: a mounted Secret follows a new token,
+            # which the proxy reads when it reconnects.
+            - --node-token-file
+            - /run/proxelo-node/token
+            - --metrics
+            - 0.0.0.0:9145
+            {{- range .Values.proxy.args }}
+            - {{ . | quote }}
+            {{- end }}
+          env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: PROXELO_CONTROL_FINGERPRINT
+              valueFrom: {secretKeyRef: {name: {{ include "proxelo.fullname" . }}-node, key: fingerprint}}
+          ports:
+            {{- range .Values.proxy.service.ports }}
+            - {name: {{ .name }}, containerPort: {{ .port }}, protocol: {{ .protocol }}}
+            {{- end }}
+            - {name: metrics, containerPort: 9145}
+          readinessProbe:
+            httpGet: {path: /ready, port: metrics}
+            periodSeconds: 5
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/proxelo}
+            - {name: node, mountPath: /run/proxelo-node, readOnly: true}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          {{- with .Values.proxy.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        # The last snapshot, so a restarted proxy serves before it reaches
+        # the control plane.
+        - name: data
+          emptyDir: {}
+        - name: node
+          secret:
+            secretName: {{ include "proxelo.fullname" . }}-node
+            items: [{key: token, path: token}]
+      {{- with $d.nodeSelector }}
+      nodeSelector: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $d.tolerations }}
+      tolerations: {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $d.affinity }}
+      affinity: {{- toYaml . | nindent 8 }}
+      {{- end }}
+{{- end }}

@@ -108,6 +108,8 @@ func control(args []string) error {
 	allow := fs.String("admin-allow", envOr("PROXELO_ADMIN_ALLOW", ""), "comma-separated client networks the admin API accepts besides loopback; required for a non-loopback -listen (env PROXELO_ADMIN_ALLOW)")
 	secureCookies := fs.Bool("secure-cookies", envOr("PROXELO_SECURE_COOKIES", "") == "1", "mark session cookies Secure on plain HTTP, behind a TLS front (env PROXELO_SECURE_COOKIES=1)")
 	kubeOn := fs.Bool("kubernetes", envOr("PROXELO_KUBERNETES", "") == "1", "serve Ingresses and Gateway API routes of Proxelo's classes from the cluster this runs in (env PROXELO_KUBERNETES=1)")
+	kubeNodeSecret := fs.String("kubernetes-node-secret", envOr("PROXELO_KUBERNETES_NODE_SECRET", ""), "namespace/name of a Secret the controller keeps with a node token and the node port fingerprint, for proxy pods that join over the node port; needs -node-listen (env PROXELO_KUBERNETES_NODE_SECRET)")
+	kubeNodePool := fs.String("kubernetes-node-pool", envOr("PROXELO_KUBERNETES_NODE_POOL", "proxies"), "node name of that token: proxy pods join as <name>/<pod> (env PROXELO_KUBERNETES_NODE_POOL)")
 	kubePublish := fs.String("kubernetes-publish-service", envOr("PROXELO_KUBERNETES_PUBLISH_SERVICE", ""), "namespace/name of the proxies' Service, whose load balancer addresses go into Ingress and Gateway status (env PROXELO_KUBERNETES_PUBLISH_SERVICE)")
 	guardRollback := fs.Bool("guard-rollback", envOr("PROXELO_GUARD_ROLLBACK", "") == "1", "roll back pending revisions whose error rates rise instead of only flagging them (env PROXELO_GUARD_ROLLBACK=1)")
 	if err := fs.Parse(args); err != nil {
@@ -192,6 +194,12 @@ func control(args []string) error {
 		if err := kube.ParseService(*kubePublish); err != nil {
 			return fmt.Errorf("-kubernetes-publish-service: %w", err)
 		}
+		if err := kube.ParseService(*kubeNodeSecret); err != nil {
+			return fmt.Errorf("-kubernetes-node-secret: %w", err)
+		}
+		if *kubeNodeSecret != "" && *nodeListen == "" {
+			return errors.New("-kubernetes-node-secret needs -node-listen")
+		}
 		client, err := kube.InCluster()
 		if err != nil {
 			return fmt.Errorf("-kubernetes: %w", err)
@@ -248,6 +256,16 @@ func control(args []string) error {
 	defer stop()
 	go certs.Run(ctx)
 	go backups.Run(ctx)
+	if kc != nil && *kubeNodeSecret != "" {
+		ns, name, _ := strings.Cut(*kubeNodeSecret, "/")
+		go kc.KeepNodeSecret(ctx, kube.NodeSecret{
+			Namespace: ns, Name: name, Fingerprint: nodePort.Fingerprint,
+			Token: func(ctx context.Context) (string, error) {
+				return api.ReplaceNodeToken(ctx, st, *kubeNodePool, dist.Disconnect)
+			},
+			Valid: func(ctx context.Context, tok string) bool { return api.NodeTokenValid(ctx, st, tok, *kubeNodePool) },
+		})
+	}
 	if kc != nil {
 		go kc.Run(ctx)
 		log.Info("kubernetes controller running", "ingressClass", kube.IngressController, "gatewayClass", kube.GatewayController)

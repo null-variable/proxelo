@@ -124,6 +124,8 @@ func TestRemoteNodeRefused(t *testing.T) {
 		{"malformed", "secret", "edge-1", codes.Unauthenticated},
 		// A token names its node; it cannot stand in for another one.
 		{"other node", "node_1.secret", "edge-2", codes.PermissionDenied},
+		{"other pool", "node_1.secret", "edge-2/a", codes.PermissionDenied},
+		{"prefix only", "node_1.secret", "edge-10", codes.PermissionDenied},
 	} {
 		p, err := dialRemote(t, addr, fp, c.token, c.node)
 		if err == nil {
@@ -167,4 +169,53 @@ func TestNodeCertKeptAcrossRestarts(t *testing.T) {
 	if fi.Mode().Perm() != 0o600 {
 		t.Fatalf("key mode = %v", fi.Mode().Perm())
 	}
+}
+
+func TestInPool(t *testing.T) {
+	for _, c := range []struct {
+		id, name string
+		want     bool
+	}{
+		{"edge", "edge", true},
+		{"edge/abc", "edge", true},
+		{"edge/", "edge", false},
+		{"edge-2", "edge", false},
+		{"edgex/abc", "edge", false},
+		{"other/edge", "edge", false},
+	} {
+		if got := InPool(c.id, c.name); got != c.want {
+			t.Errorf("InPool(%q, %q) = %v", c.id, c.name, got)
+		}
+	}
+	if PoolOf("edge/abc") != "edge" || PoolOf("edge") != "edge" {
+		t.Error("PoolOf")
+	}
+}
+
+// Members of a node's pool share its token; deleting the token drops all.
+func TestPoolMembersShareToken(t *testing.T) {
+	d := New(slog.New(slog.DiscardHandler))
+	if err := d.Publish(snap(t, 4)); err != nil {
+		t.Fatal(err)
+	}
+	addr, cert := serveRemote(t, d)
+	var ps []*proxy
+	for _, id := range []string{"edge-1/a", "edge-1/b"} {
+		p, err := dialRemote(t, addr, Fingerprint(cert), "node_1.secret", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := p.recv(); got != 4 {
+			t.Fatalf("%s: snapshot %d", id, got)
+		}
+		ps = append(ps, p)
+	}
+	waitFor(t, d, func(n []NodeStatus) bool { return len(n) == 2 })
+	d.Disconnect("edge-1")
+	for _, p := range ps {
+		if _, err := p.stream.Recv(); err == nil {
+			t.Fatal("still connected after the token was deleted")
+		}
+	}
+	waitFor(t, d, func(n []NodeStatus) bool { return len(n) == 0 })
 }

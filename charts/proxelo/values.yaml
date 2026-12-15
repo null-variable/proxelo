@@ -40,10 +40,26 @@ persistence:
   size: 1Gi
   storageClass: ""
 
-# The proxy runs beside the control plane in the same pod.
+# By default one proxy runs beside the control plane in its pod. With
+# proxy.deployment.enabled the proxies are a Deployment of their own
+# instead, scaled independently: they join over the node port (turned on
+# for them) as members of node pool proxy.deployment.pool, with a node
+# token the controller keeps in a Secret.
 proxy:
   args: ["--drain", "20"]
   resources: {}
+  deployment:
+    enabled: false
+    replicas: 2
+    pool: proxies
+    # Proxy image; defaults to the chart's appVersion.
+    image:
+      repository: ghcr.io/null-variable/proxelo-proxy
+      tag: ""
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
+    podAnnotations: {}
   service:
     type: LoadBalancer
     annotations: {}
