@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/null-variable/proxelo/internal/auth"
 	"github.com/null-variable/proxelo/internal/deploy"
@@ -202,4 +203,14 @@ func Call(ctx context.Context, path, cmd string, req, resp any) error {
 		return errors.New(e.Error)
 	}
 	return json.Unmarshal(raw, resp)
+}
+
+// Running reports whether a control plane answers on the socket at path.
+func Running(path string) bool {
+	c, err := net.DialTimeout("unix", path, time.Second)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }

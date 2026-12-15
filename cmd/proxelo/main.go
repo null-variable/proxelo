@@ -25,6 +25,7 @@ import (
 	"github.com/null-variable/proxelo/internal/admin"
 	"github.com/null-variable/proxelo/internal/api"
 	"github.com/null-variable/proxelo/internal/auth"
+	"github.com/null-variable/proxelo/internal/backup"
 	"github.com/null-variable/proxelo/internal/breakglass"
 	"github.com/null-variable/proxelo/internal/compile"
 	"github.com/null-variable/proxelo/internal/deploy"
@@ -48,6 +49,8 @@ commands:
   admin [-socket path] reset-password --user <name>
   admin [-socket path] rollback --to <revision|last-confirmed>
   admin [-socket path] bind <addr>     break-glass recovery over the local socket
+  backup [-data dir] <file|->         write the database and node certificate to a tar.gz
+  restore [-data dir] <file|->        replace them from a backup; the control plane must be stopped
   compile <config.json> <out.bin>      compile resources into a snapshot
   version                              print the version`
 
@@ -73,6 +76,10 @@ func run(args []string) int {
 		err = up(args[1:])
 	case args[0] == "admin":
 		err = adminCmd(args[1:])
+	case args[0] == "backup":
+		err = backupCmd(args[1:])
+	case args[0] == "restore":
+		err = restoreCmd(args[1:])
 	default:
 		fmt.Fprintln(os.Stderr, usage)
 		return 2
@@ -120,6 +127,13 @@ func control(args []string) error {
 	dir := filepath.Join(*dataDir, "control")
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
+	}
+	// A new version may migrate the database or change what it holds:
+	// keep a backup of the state the previous version left.
+	if b, err := backup.BeforeUpgrade(context.Background(), dir, filepath.Join(*dataDir, "backups"), version, time.Now()); err != nil {
+		return fmt.Errorf("backup before upgrading: %w", err)
+	} else if b != "" {
+		log.Info("backed up before running a new version", "file", b, "version", version)
 	}
 	st, err := store.Open(filepath.Join(dir, "proxelo.db"), func(m string) { log.Info(m) })
 	if err != nil {
