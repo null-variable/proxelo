@@ -246,7 +246,11 @@ func (a *api) check(r *http.Request, cs string) (validation, error) {
 		return v, err
 	}
 	v.Valid = true
-	v.Warnings = lint.Check(cfg, a.adminAddr)
+	known, err := a.knownNodes(r)
+	if err != nil {
+		return v, err
+	}
+	v.Warnings = lint.Check(cfg, a.adminAddr, known)
 	return v, nil
 }
 

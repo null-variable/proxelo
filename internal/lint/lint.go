@@ -5,6 +5,7 @@ package lint
 import (
 	"fmt"
 	"net"
+	"slices"
 	"strings"
 
 	"github.com/null-variable/proxelo/internal/model"
@@ -18,8 +19,10 @@ type Finding struct {
 	Level string `json:"level"`
 }
 
-// Check returns the findings for cfg. adminAddr is the admin API address.
-func Check(cfg model.Config, adminAddr string) []Finding {
+// Check returns the findings for cfg. adminAddr is the admin API address;
+// knownNodes are the node IDs proxies have connected with or have tokens
+// for, nil when unknown.
+func Check(cfg model.Config, adminAddr string, knownNodes []string) []Finding {
 	var out []Finding
 	warn := func(path, format string, args ...any) {
 		out = append(out, Finding{Path: path, Message: fmt.Sprintf(format, args...), Level: "warning"})
@@ -114,6 +117,30 @@ func Check(cfg model.Config, adminAddr string) []Finding {
 		}
 	}
 
+	if knownNodes != nil {
+		check := func(path string, nodes []string) {
+			for i, n := range nodes {
+				if slices.Contains(knownNodes, n) {
+					continue
+				}
+				msg := fmt.Sprintf("no proxy has connected as node %q, so nothing serves this there", n)
+				if near := nearest(n, knownNodes); near != "" {
+					msg += fmt.Sprintf("; did you mean %q?", near)
+				}
+				warn(fmt.Sprintf("%s[%d]", path, i), "%s", msg)
+			}
+		}
+		for _, l := range cfg.Listeners {
+			check(fmt.Sprintf("listeners[%s].spec.nodes", l.ID), l.Spec.Nodes)
+		}
+		for _, st := range cfg.Streams {
+			check(fmt.Sprintf("streams[%s].spec.nodes", st.ID), st.Spec.Nodes)
+		}
+		for _, m := range cfg.Mails {
+			check(fmt.Sprintf("mails[%s].spec.nodes", m.ID), m.Spec.Nodes)
+		}
+	}
+
 	if _, adminPort, err := net.SplitHostPort(adminAddr); err == nil {
 		for _, l := range cfg.Listeners {
 			if _, port, err := net.SplitHostPort(l.Spec.Address); err == nil && port == adminPort && l.IsEnabled() {
@@ -180,4 +207,42 @@ func covers(names []string, host string) bool {
 		}
 	}
 	return false
+}
+
+// nearest is the known node closest to n by edit distance, when close
+// enough to be a typo (case differences count as close).
+func nearest(n string, known []string) string {
+	best, bestD := "", 0
+	for _, k := range known {
+		d := distance(strings.ToLower(n), strings.ToLower(k))
+		if best == "" || d < bestD {
+			best, bestD = k, d
+		}
+	}
+	if best == "" || bestD > max(2, len(n)/4) {
+		return ""
+	}
+	return best
+}
+
+// distance is the Levenshtein distance between a and b.
+func distance(a, b string) int {
+	ra, rb := []rune(a), []rune(b)
+	prev := make([]int, len(rb)+1)
+	cur := make([]int, len(rb)+1)
+	for j := range prev {
+		prev[j] = j
+	}
+	for i := 1; i <= len(ra); i++ {
+		cur[0] = i
+		for j := 1; j <= len(rb); j++ {
+			cost := 1
+			if ra[i-1] == rb[j-1] {
+				cost = 0
+			}
+			cur[j] = min(prev[j]+1, cur[j-1]+1, prev[j-1]+cost)
+		}
+		prev, cur = cur, prev
+	}
+	return prev[len(rb)]
 }

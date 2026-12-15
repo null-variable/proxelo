@@ -3,7 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"slices"
+	"sync"
 	"time"
 )
 
@@ -101,4 +104,70 @@ func (s *Store) DeleteNodeToken(ctx context.Context, id string) (*NodeToken, err
 		return nil, err
 	}
 	return t, nil
+}
+
+// seenNodesKey keeps the IDs of the proxies that ever connected.
+const seenNodesKey = "nodes.seen"
+
+// seenMu serializes the read-modify-write of seenNodesKey.
+var seenMu sync.Mutex
+
+// NodeSeen records that proxy id connected.
+func (s *Store) NodeSeen(ctx context.Context, id string) error {
+	seenMu.Lock()
+	defer seenMu.Unlock()
+	ids, err := s.seenNodes(ctx)
+	if err != nil || slices.Contains(ids, id) {
+		return err
+	}
+	b, err := json.Marshal(append(ids, id))
+	if err != nil {
+		return err
+	}
+	return s.Put(ctx, seenNodesKey, b)
+}
+
+func (s *Store) seenNodes(ctx context.Context) ([]string, error) {
+	b, err := s.Value(ctx, seenNodesKey)
+	if errors.Is(err, ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	return ids, json.Unmarshal(b, &ids)
+}
+
+// KnownNodes are the node IDs of proxies that ever connected and the names
+// of node tokens, sorted.
+func (s *Store) KnownNodes(ctx context.Context) ([]string, error) {
+	ids, err := s.seenNodes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	ts, err := s.NodeTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, t := range ts {
+		ids = append(ids, t.Name)
+	}
+	slices.Sort(ids)
+	return slices.Compact(ids), nil
+}
+
+// ForgetNode drops a node ID recorded by NodeSeen.
+func (s *Store) ForgetNode(ctx context.Context, id string) error {
+	seenMu.Lock()
+	defer seenMu.Unlock()
+	ids, err := s.seenNodes(ctx)
+	if err != nil {
+		return err
+	}
+	b, err := json.Marshal(slices.DeleteFunc(ids, func(x string) bool { return x == id }))
+	if err != nil {
+		return err
+	}
+	return s.Put(ctx, seenNodesKey, b)
 }

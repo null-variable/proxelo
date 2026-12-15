@@ -146,6 +146,21 @@ func control(args []string) error {
 
 	dist := distrib.New(log)
 	dist.SetWasmSource(st.WasmBytes)
+	dist.OnConnect(func(id string) {
+		if err := st.NodeSeen(context.Background(), id); err != nil {
+			log.Error("record node", "node", id, "err", err)
+		}
+	})
+	backups := backup.NewManager(dir, filepath.Join(*dataDir, "backups"),
+		func(ctx context.Context) ([]byte, error) {
+			b, err := st.Value(ctx, backupScheduleKey)
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, nil
+			}
+			return b, err
+		},
+		func(ctx context.Context, b []byte) error { return st.Put(ctx, backupScheduleKey, b) },
+		log)
 	switch rev, err := st.Latest(context.Background()); {
 	case errors.Is(err, store.ErrNotFound):
 	case err != nil:
@@ -209,7 +224,7 @@ func control(args []string) error {
 		nodePort = &api.NodePort{Listen: *nodeListen, Fingerprint: distrib.Fingerprint(cert)}
 	}
 	root := http.NewServeMux()
-	root.Handle("/api/", api.Handler(st, dist, dep, sim, api.Options{CertsChanged: certs.Kick, UpstreamsChanged: disc.Kick, Discovery: disc.Statuses, AdminAddr: *listen, SecureCookies: *secureCookies, NodePort: nodePort, Disconnect: dist.Disconnect}, log))
+	root.Handle("/api/", api.Handler(st, dist, dep, sim, api.Options{CertsChanged: certs.Kick, UpstreamsChanged: disc.Kick, Discovery: disc.Statuses, AdminAddr: *listen, SecureCookies: *secureCookies, NodePort: nodePort, Disconnect: dist.Disconnect, Backups: backups}, log))
 	root.Handle("/", ui.Handler())
 	adm := admin.New(root, allowList, log)
 	if err := adm.Bind(*listen); err != nil {
@@ -232,6 +247,7 @@ func control(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	go certs.Run(ctx)
+	go backups.Run(ctx)
 	if kc != nil {
 		go kc.Run(ctx)
 		log.Info("kubernetes controller running", "ingressClass", kube.IngressController, "gatewayClass", kube.GatewayController)
@@ -337,3 +353,6 @@ func compileFile(in, out string) error {
 	}
 	return os.WriteFile(out, b, 0o644)
 }
+
+// backupScheduleKey stores the backup schedule in the database.
+const backupScheduleKey = "backup.schedule"

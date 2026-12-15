@@ -49,6 +49,7 @@ export function Nodes() {
         </div>
       )}
       {app.can("admin") && <NodeTokens />}
+      {app.can("admin") && <KnownNodes connected={items.map((n) => n.nodeId)} />}
     </div>
   );
 }
@@ -159,4 +160,44 @@ function joinCommand(name: string, port: NodePort | null): string {
     `  --control-fingerprint ${port?.fingerprint ?? "<fingerprint>"} \\`,
     "  --node-token-file /etc/proxelo/node.token",
   ].join("\n");
+}
+
+// KnownNodes are the node IDs listeners, streams and mail servers are
+// checked against. One that stopped connecting for good can be forgotten,
+// so naming it warns again; a token's name stays known while the token does.
+function KnownNodes({ connected }: { connected: string[] }) {
+  const known = useQuery({ queryKey: ["nodes-known"], queryFn: () => api.get<Items<string>>("/nodes/known") });
+  const tokens = useQuery({ queryKey: ["node-tokens"], queryFn: () => api.get<Items<NodeToken>>("/nodes/tokens") });
+  const [busy, setBusy] = useState(false);
+  const offline = (known.data?.items ?? []).filter((n) => !connected.includes(n) && !(tokens.data?.items ?? []).some((t) => t.name === n));
+  const forget = async (n: string) => {
+    setBusy(true);
+    try {
+      await api.del(`/nodes/known/${encodeURIComponent(n)}`);
+      toast(`${n} forgotten`);
+      await known.refetch();
+    } catch (e) {
+      toastError(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  if (offline.length === 0) return null;
+  return (
+    <Card title="Offline nodes" flush>
+      <div className="card__body"><p className="muted small">Proxies that connected before and are not connected now. Listeners naming a node outside the known ones get a warning when validated.</p></div>
+      <div className="data-table-wrap">
+        <table className="data-table">
+          <tbody>
+            {offline.map((n) => (
+              <tr key={n}>
+                <td className="mono">{n}</td>
+                <td className="row-actions"><button className="btn btn--danger-text btn--sm" disabled={busy} onClick={() => forget(n)}>Forget</button></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Card>
+  );
 }

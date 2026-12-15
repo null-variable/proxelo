@@ -273,3 +273,18 @@ func TestListenReplacesStaleSocket(t *testing.T) {
 		t.Fatalf("socket mode = %v", fi.Mode())
 	}
 }
+
+func TestOnConnect(t *testing.T) {
+	d := New(slog.New(slog.DiscardHandler))
+	got := make(chan string, 1)
+	d.OnConnect(func(id string) { got <- id })
+	dial(t, serve(t, d), "edge-7", 0)
+	select {
+	case id := <-got:
+		if id != "edge-7" {
+			t.Fatalf("connected %q", id)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("OnConnect not called")
+	}
+}

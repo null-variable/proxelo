@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/null-variable/proxelo/internal/auth"
+	"github.com/null-variable/proxelo/internal/backup"
 	"github.com/null-variable/proxelo/internal/compile"
 	"github.com/null-variable/proxelo/internal/deploy"
 	"github.com/null-variable/proxelo/internal/discovery"
@@ -63,12 +64,14 @@ type Options struct {
 	NodePort *NodePort
 	// Disconnect drops the stream of a remote node whose token was deleted.
 	Disconnect func(name string)
+	// Backups takes and lists backups; nil disables /backups.
+	Backups *backup.Manager
 }
 
 // Handler returns the API handler. sim may be nil: applies then skip the
 // engine dry-load and /simulate answers 503.
 func Handler(st *store.Store, d Distributor, dep *deploy.Manager, sim Simulator, opts Options, log *slog.Logger) http.Handler {
-	a := &api{st: st, d: d, dep: dep, sim: sim, certsChanged: opts.CertsChanged, upstreamsChanged: opts.UpstreamsChanged, discovery: opts.Discovery, adminAddr: opts.AdminAddr, secureCookies: opts.SecureCookies, nodePort: opts.NodePort, disconnect: opts.Disconnect, log: log}
+	a := &api{st: st, d: d, dep: dep, sim: sim, certsChanged: opts.CertsChanged, upstreamsChanged: opts.UpstreamsChanged, discovery: opts.Discovery, adminAddr: opts.AdminAddr, secureCookies: opts.SecureCookies, nodePort: opts.NodePort, disconnect: opts.Disconnect, backups: opts.Backups, log: log}
 	mux := http.NewServeMux()
 	v, ed, op, adm := auth.Viewer, auth.Editor, auth.Operator, auth.Admin
 	g := auth.Guest
@@ -133,6 +136,14 @@ func Handler(st *store.Store, d Distributor, dep *deploy.Manager, sim Simulator,
 	mux.HandleFunc("GET /api/v1/nodes/tokens", a.require(adm, a.nodeTokens))
 	mux.HandleFunc("POST /api/v1/nodes/tokens", a.require(adm, a.createNodeToken))
 	mux.HandleFunc("DELETE /api/v1/nodes/tokens/{id}", a.require(adm, a.deleteNodeToken))
+	mux.HandleFunc("GET /api/v1/nodes/known", a.require(v, a.knownNodesList))
+	mux.HandleFunc("DELETE /api/v1/nodes/known/{id}", a.require(adm, a.forgetNode))
+	mux.HandleFunc("GET /api/v1/backups", a.require(adm, a.listBackups))
+	mux.HandleFunc("POST /api/v1/backups", a.require(adm, a.createBackup))
+	mux.HandleFunc("GET /api/v1/backups/{name}", a.require(adm, a.downloadBackup))
+	mux.HandleFunc("DELETE /api/v1/backups/{name}", a.require(adm, a.deleteBackup))
+	mux.HandleFunc("GET /api/v1/backups/schedule", a.require(adm, a.getBackupSchedule))
+	mux.HandleFunc("PUT /api/v1/backups/schedule", a.require(auth.Owner, a.putBackupSchedule))
 	mux.HandleFunc("GET /api/v1/traffic", a.require(v, a.traffic))
 	mux.HandleFunc("GET /api/v1/tap", a.requireAny(v, a.tap))
 	mux.HandleFunc("GET /api/v1/schema", a.requireAny(v, func(w http.ResponseWriter, r *http.Request, _ *access) {
@@ -166,6 +177,7 @@ type api struct {
 
 	nodePort   *NodePort
 	disconnect func(name string)
+	backups    *backup.Manager
 }
 
 // discoveryStatus lists what discovery last found for each upstream.

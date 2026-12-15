@@ -11,7 +11,9 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/null-variable/proxelo/internal/auth"
+	"github.com/null-variable/proxelo/internal/backup"
 	"github.com/null-variable/proxelo/internal/deploy"
 	"github.com/null-variable/proxelo/internal/distrib"
 	"github.com/null-variable/proxelo/internal/model"
@@ -66,7 +69,9 @@ const ownerPassword = "owner-password-1"
 // newClient returns a client logged in as the owner created through setup.
 func newClient(t *testing.T) *client {
 	t.Helper()
-	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"), nil)
+	controlDir := filepath.Join(t.TempDir(), "data", "control")
+	os.MkdirAll(controlDir, 0o700)
+	st, err := store.Open(filepath.Join(controlDir, backup.DB), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +79,17 @@ func newClient(t *testing.T) *client {
 	d := &fakeDistributor{}
 	log := slog.New(slog.DiscardHandler)
 	dep := deploy.New(st, d, nil, deploy.DefaultGuard, log)
-	srv := httptest.NewServer(Handler(st, d, dep, nil, Options{AdminAddr: "127.0.0.1:9443"}, log))
+	backups := backup.NewManager(controlDir, filepath.Join(filepath.Dir(controlDir), "backups"),
+		func(ctx context.Context) ([]byte, error) {
+			b, err := st.Value(ctx, "backup.schedule")
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, nil
+			}
+			return b, err
+		},
+		func(ctx context.Context, b []byte) error { return st.Put(ctx, "backup.schedule", b) },
+		log)
+	srv := httptest.NewServer(Handler(st, d, dep, nil, Options{AdminAddr: "127.0.0.1:9443", Backups: backups}, log))
 	t.Cleanup(srv.Close)
 	jar, _ := cookiejar.New(nil)
 	c := &client{t: t, srv: srv, d: d, st: st, http: &http.Client{Jar: jar}}
@@ -123,7 +138,9 @@ func (c *client) do(method, path string, body any, header map[string]string, out
 	if err != nil {
 		c.t.Fatal(err)
 	}
-	if out != nil && len(raw) > 0 {
+	if p, ok := out.(*[]byte); ok {
+		*p = raw
+	} else if out != nil && len(raw) > 0 {
 		if err := json.Unmarshal(raw, out); err != nil {
 			c.t.Fatalf("%s %s: %v: %s", method, path, err, raw)
 		}
@@ -821,4 +838,110 @@ func TestNodeTokens(t *testing.T) {
 		t.Fatalf("deleted token still accepted: %v", err)
 	}
 	wantStatus(t, c.do("DELETE", "/api/v1/nodes/tokens/"+id, nil, nil, nil), http.StatusNotFound)
+}
+
+func TestBackups(t *testing.T) {
+	c := newClient(t)
+	var list struct {
+		Items    []backup.Info   `json:"items"`
+		Schedule backup.Schedule `json:"schedule"`
+	}
+	wantStatus(t, c.do("GET", "/api/v1/backups", nil, nil, &list), http.StatusOK)
+	if len(list.Items) != 0 || list.Schedule != backup.DefaultSchedule {
+		t.Fatalf("initial = %+v", list)
+	}
+	var b backup.Info
+	wantStatus(t, c.do("POST", "/api/v1/backups", nil, nil, &b), http.StatusCreated)
+	if b.Kind != "manual" || b.Size == 0 {
+		t.Fatalf("created %+v", b)
+	}
+
+	// The download restores to the same database.
+	var raw []byte
+	resp := c.do("GET", "/api/v1/backups/"+b.Name, nil, nil, &raw)
+	wantStatus(t, resp, http.StatusOK)
+	if ct := resp.Header.Get("Content-Type"); ct != "application/gzip" {
+		t.Errorf("content type %q", ct)
+	}
+	dst := t.TempDir()
+	if _, err := backup.Restore(context.Background(), dst, bytes.NewReader(raw), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	rst, err := store.Open(filepath.Join(dst, backup.DB), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rst.Close()
+	if us, err := rst.Users(context.Background()); err != nil || len(us) != 1 || us[0].Name != "owner" {
+		t.Errorf("restored users = %v, %v", us, err)
+	}
+
+	wantStatus(t, c.do("GET", "/api/v1/backups/..%2Fcontrol%2Fproxelo.db", nil, nil, nil), http.StatusNotFound)
+	wantStatus(t, c.do("PUT", "/api/v1/backups/schedule", map[string]any{"enabled": true, "everyHours": 0, "keep": 3}, nil, nil), http.StatusBadRequest)
+	var s backup.Schedule
+	wantStatus(t, c.do("PUT", "/api/v1/backups/schedule", map[string]any{"enabled": true, "everyHours": 12, "keep": 3}, nil, &s), http.StatusOK)
+	wantStatus(t, c.do("GET", "/api/v1/backups/schedule", nil, nil, &s), http.StatusOK)
+	if s != (backup.Schedule{Enabled: true, EveryHours: 12, Keep: 3}) {
+		t.Errorf("schedule = %+v", s)
+	}
+
+	// Admins take backups; only the owner schedules them; editors see none.
+	ed := c.login("ed", "editor")
+	wantStatus(t, ed.do("GET", "/api/v1/backups", nil, nil, nil), http.StatusForbidden)
+	wantStatus(t, ed.do("GET", "/api/v1/backups/"+b.Name, nil, nil, nil), http.StatusForbidden)
+	adm := c.login("ad", "admin")
+	wantStatus(t, adm.do("POST", "/api/v1/backups", nil, nil, nil), http.StatusCreated)
+	wantStatus(t, adm.do("PUT", "/api/v1/backups/schedule", map[string]any{"enabled": false, "everyHours": 1, "keep": 1}, nil, nil), http.StatusForbidden)
+
+	wantStatus(t, c.do("DELETE", "/api/v1/backups/"+b.Name, nil, nil, nil), http.StatusNoContent)
+	wantStatus(t, c.do("DELETE", "/api/v1/backups/"+b.Name, nil, nil, nil), http.StatusNotFound)
+	wantStatus(t, c.do("GET", "/api/v1/backups", nil, nil, &list), http.StatusOK)
+	if len(list.Items) != 1 {
+		t.Errorf("after delete: %+v", list.Items)
+	}
+}
+
+// A listener's nodes are checked against the nodes the control plane knows.
+func TestUnknownNodeWarning(t *testing.T) {
+	c := newClient(t)
+	ctx := context.Background()
+	if err := c.st.NodeSeen(ctx, "edge-1"); err != nil {
+		t.Fatal(err)
+	}
+	var known struct {
+		Items []string `json:"items"`
+	}
+	wantStatus(t, c.do("GET", "/api/v1/nodes/known", nil, nil, &known), http.StatusOK)
+	// edge-1 was seen, node-a is connected (fake distributor).
+	if !slices.Equal(known.Items, []string{"edge-1", "node-a"}) {
+		t.Fatalf("known = %v", known.Items)
+	}
+	cs := c.begin("nodes")
+	c.create("listeners", map[string]any{"name": "a", "spec": map[string]any{"address": "0.0.0.0:8080", "nodes": []string{"edge-1", "egde-1", "elsewhere"}}})
+	var v struct {
+		Valid    bool `json:"valid"`
+		Warnings []struct {
+			Path    string `json:"path"`
+			Message string `json:"message"`
+		} `json:"warnings"`
+	}
+	wantStatus(t, c.do("POST", "/api/v1/changesets/"+cs+"/validate", nil, nil, &v), http.StatusOK)
+	var got []string
+	for _, w := range v.Warnings {
+		if strings.Contains(w.Path, ".spec.nodes[") {
+			got = append(got, w.Path[strings.Index(w.Path, ".spec"):]+": "+w.Message)
+		}
+	}
+	want := []string{
+		`.spec.nodes[1]: no proxy has connected as node "egde-1", so nothing serves this there; did you mean "edge-1"?`,
+		`.spec.nodes[2]: no proxy has connected as node "elsewhere", so nothing serves this there`,
+	}
+	if !v.Valid || !slices.Equal(got, want) {
+		t.Errorf("valid %v, warnings:\n%s", v.Valid, strings.Join(got, "\n"))
+	}
+	wantStatus(t, c.do("DELETE", "/api/v1/nodes/known/edge-1", nil, nil, nil), http.StatusNoContent)
+	wantStatus(t, c.do("GET", "/api/v1/nodes/known", nil, nil, &known), http.StatusOK)
+	if !slices.Equal(known.Items, []string{"node-a"}) {
+		t.Errorf("after forgetting: %v", known.Items)
+	}
 }

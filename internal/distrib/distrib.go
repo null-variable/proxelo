@@ -120,12 +120,22 @@ type Distributor struct {
 
 	// wasm gives the bytes of a module by SHA-256; nil when none are kept.
 	wasm func(ctx context.Context, sha string) ([]byte, error)
+	// connected is told the ID of every proxy that connects.
+	connected func(nodeID string)
 }
 
 // wasmChunk is the size of the pieces a module is sent in.
 const wasmChunk = 1 << 20
 
 // SetWasmSource sets where module bytes come from.
+// OnConnect has f called with the node ID of every proxy that connects,
+// off the connection's path.
+func (d *Distributor) OnConnect(f func(nodeID string)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.connected = f
+}
+
 func (d *Distributor) SetWasmSource(f func(ctx context.Context, sha string) ([]byte, error)) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
@@ -241,6 +251,11 @@ func (d *Distributor) Sync(stream distribv1.DistributionService_SyncServer) erro
 	}
 	n := d.register(hello, remote)
 	defer d.unregister(n)
+	d.mu.Lock()
+	if f := d.connected; f != nil {
+		go f(hello.GetNodeId())
+	}
+	d.mu.Unlock()
 	d.log.Info("proxy connected", "node", hello.GetNodeId(), "version", hello.GetProxyVersion(), "activeRevision", hello.GetActiveRevision())
 
 	ctx, cancel := context.WithCancel(stream.Context())

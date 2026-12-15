@@ -178,6 +178,7 @@ export function ResourceEdit({ kind, id }: { kind: Kind; id: string }) {
     staleTime: isNew ? Infinity : 0,
   });
   const refs = useRefs(app.changeset);
+  const knownNodes = useQuery({ queryKey: ["nodes-known"], queryFn: () => api.get<Items<string>>("/nodes/known"), enabled: kind === "listeners" || kind === "streams" });
   const [doc, setDoc] = useState<Draft | null>(null);
   const [raw, setRaw] = useState("");
   const [view, setView] = useState<"form" | "raw">("form");
@@ -338,7 +339,7 @@ export function ResourceEdit({ kind, id }: { kind: Kind; id: string }) {
       <Card title="Specification">
         {view === "form" ? (
           <fieldset className="fieldset-plain" disabled={!canEdit}>
-            {def && <SchemaForm root={app.schema} def={def} value={doc.spec ?? {}} refs={refs.data ?? {}} errors={errors} onChange={(spec) => setDoc({ ...doc, spec })} />}
+            {def && <SchemaForm root={app.schema} def={def} value={doc.spec ?? {}} refs={refs.data ?? {}} errors={errors} nodes={knownNodes.data?.items} onChange={(spec) => setDoc({ ...doc, spec })} />}
           </fieldset>
         ) : (
           <>

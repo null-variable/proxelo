@@ -16,6 +16,9 @@ interface Ctx {
   root: RootSchema;
   refs: Refs;
   errors: FieldError[];
+  // Node IDs the control plane knows, suggested for "nodes" fields;
+  // undefined when unknown.
+  nodes?: string[];
 }
 
 
@@ -25,10 +28,10 @@ function errorAt(errors: FieldError[], path: string): string | undefined {
   return errors.find((e) => e.path === path)?.message;
 }
 
-export function SchemaForm({ root, def, value, onChange, refs, errors }: { root: RootSchema; def: string; value: Obj; onChange: (v: Obj) => void; refs: Refs; errors: FieldError[] }) {
+export function SchemaForm({ root, def, value, onChange, refs, errors, nodes }: { root: RootSchema; def: string; value: Obj; onChange: (v: Obj) => void; refs: Refs; errors: FieldError[]; nodes?: string[] }) {
   const s = root.$defs[def];
   if (!s) return <p className="danger-text">Unknown schema {def}</p>;
-  return <ObjectFields ctx={{ root, refs, errors }} s={s} value={value ?? {}} onChange={onChange} path="spec" />;
+  return <ObjectFields ctx={{ root, refs, errors, nodes }} s={s} value={value ?? {}} onChange={onChange} path="spec" />;
 }
 
 function ObjectFields({ ctx, s, value, onChange, path }: { ctx: Ctx; s: Schema; value: Obj; onChange: (v: Obj) => void; path: string }) {
@@ -105,6 +108,10 @@ function Prop({ ctx, name, s, value, onChange, path, required }: { ctx: Ctx; nam
         {desc && <span className="field__hint">{desc}</span>}
       </div>
     );
+  }
+
+  if (r.type === "array" && name === "nodes") {
+    return <NodesField ctx={ctx} title={title} desc={desc} value={(value as string[]) ?? []} onChange={onChange} path={path} err={err} />;
   }
 
   if (r.type === "array") {
@@ -300,6 +307,50 @@ function MapField({ ctx, s, value, onChange, path }: { ctx: Ctx; s: Schema; valu
       <div>
         <button type="button" className="btn btn--sm" onClick={() => update([...entries, ["", ""]])}>Add</button>
       </div>
+    </div>
+  );
+}
+
+// NodesField picks node IDs: known ones as checkboxes, others typed in and
+// flagged when no proxy has connected with them.
+function NodesField({ ctx, title, desc, value, onChange, path, err }: { ctx: Ctx; title: string; desc?: string; value: string[]; onChange: (v: string[] | undefined) => void; path: string; err?: string }) {
+  const id = useId();
+  const known = ctx.nodes ?? [];
+  const options = [...new Set([...known, ...value])];
+  const set = (v: string[]) => onChange(v.length ? v : undefined);
+  const add = (raw: string) => {
+    const v = raw.trim();
+    if (v && !value.includes(v)) set([...value, v]);
+  };
+  return (
+    <div className="field">
+      <span className="field__label" id={id}>{title} <span className="muted">(optional)</span></span>
+      <div className="row" role="group" aria-labelledby={id}>
+        {options.length === 0 && <span className="muted small">No proxy has connected yet.</span>}
+        {options.map((n) => {
+          const unknown = ctx.nodes !== undefined && !known.includes(n);
+          return (
+            <label key={n} className="row small" title={unknown ? "No proxy has connected as this node" : undefined}>
+              <input type="checkbox" checked={value.includes(n)} onChange={(e) => set(e.target.checked ? [...value, n] : value.filter((x) => x !== n))} />
+              <span className={"mono" + (unknown ? " danger-text" : "")}>{n}</span>
+              {unknown && <span className="badge badge--outline">unknown</span>}
+            </label>
+          );
+        })}
+      </div>
+      <input className="input input--sm mono mt-sm" aria-label={`Add another ${title.toLowerCase()} ID`} placeholder="Other node ID, then Enter" list={`${id}-known`}
+        onKeyDown={(e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            add(e.currentTarget.value);
+            e.currentTarget.value = "";
+          }
+        }} />
+      <datalist id={`${id}-known`}>{known.map((n) => <option key={n} value={n} />)}</datalist>
+      {err ? <span className="field__error" role="alert">{err}</span> : (
+        value.flatMap((_, i) => errorAt(ctx.errors, `${path}[${i}]`) ?? []).map((m) => <span key={m} className="field__error" role="alert">{m}</span>)
+      )}
+      {!value.length && <span className="field__hint">{desc ?? "Empty: every proxy."} None checked: every proxy.</span>}
     </div>
   );
 }

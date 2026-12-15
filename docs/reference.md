@@ -312,6 +312,12 @@ overlap, for example an `0.0.0.0:443` listener on `edge-1` with other
 certificates than the one on `edge-2`, and a node binds only the addresses
 meant for it.
 
+Validation warns about a node ID that no proxy has connected with and no
+node token names, and suggests the closest known one, so a typo such as
+`egde-1` does not quietly serve nowhere. The console's Nodes field offers
+the known IDs as checkboxes. A node that is gone for good can be forgotten
+under Nodes › Offline nodes.
+
 To upgrade the proxy binary without dropping connections, replace the file
 and send SIGUSR2 to the proxy (or to `proxelo up`, which then supervises the
 new process). The new process takes over the listening sockets from the
@@ -407,6 +413,8 @@ changed.
 | `POST /api/v1/cache/{policy}:purge` | Remove cached responses of a `cache` policy on every connected proxy: `{"keys"}`, `{"prefixes"}`, `{"tags"}` (upstream `Cache-Tag`) or `{"all":true}`; answers per node. Operator |
 | `GET`/`POST /api/v1/wasm[?name=]`, `DELETE /api/v1/wasm/{sha256}` | WebAssembly modules for `wasm` and `waf` policies: list, upload (the module as the body), delete one no policy uses. Proxies receive the modules a snapshot needs before it |
 | `GET /api/v1/nodes` | Connected proxies: active, last sent and last rejected revision, and whether they came over the node port |
+| `GET /api/v1/nodes/known`, `DELETE /api/v1/nodes/known/{id}` | Node IDs that have connected or have a token, which `nodes` fields are checked against; forget one that is gone for good. Viewer to list, admin to forget |
+| `GET`/`POST /api/v1/backups`, `GET`/`DELETE /api/v1/backups/{name}`, `GET`/`PUT /api/v1/backups/schedule` | List, take, download and delete backups; the schedule (`{"enabled":true,"everyHours":24,"keep":7}`). Admin; owner to change the schedule |
 | `GET`/`POST /api/v1/nodes/tokens`, `DELETE /api/v1/nodes/tokens/{id}` | Node tokens for proxies on other hosts; the list and a new token come with the node port address and certificate fingerprint. Admin |
 | `GET /api/v1/traffic?window=5m` | Requests, 5xx, upstream attempts and failures summed over every proxy (window up to 15m) |
 | `GET /api/v1/schema` | JSON Schema of every resource spec, generated from `internal/model` (`go generate ./internal/model`) |
@@ -498,3 +506,16 @@ ran on the data directory (kept in `<data>/control/version`), it first
 writes `<data>/backups/auto-<UTC time>-<old>-to-<new>.tar.gz` and keeps the
 newest five, so an update, such as one Watchtower pulls, can be undone by
 restoring that file with the previous image.
+
+**Settings › Backups** in the console (admins) does the same while the
+control plane runs, writing into `<data>/backups/`:
+
+- **Back up now** writes `manual-<UTC time>.tar.gz`.
+- Each backup can be downloaded or deleted from the list.
+- The owner can turn on a schedule: every N hours (1–720) it writes
+  `scheduled-<UTC time>.tar.gz` and keeps the newest N (1–365).
+- Manual and upgrade backups are never pruned.
+- Downloads hold password hashes and private keys, and each one is written
+  to the audit log.
+- Restoring stays the `proxelo restore` step above, with the control plane
+  stopped.

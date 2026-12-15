@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	"github.com/null-variable/proxelo/internal/auth"
 	"github.com/null-variable/proxelo/internal/distrib"
@@ -81,5 +82,43 @@ func (a *api) deleteNodeToken(w http.ResponseWriter, r *http.Request) {
 		a.disconnect(t.Name)
 	}
 	a.audit(r, "node.token.delete", t.ID, map[string]any{"name": t.Name})
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// knownNodes are the node IDs that ever connected, have a token or are
+// connected now: what a listener's nodes are checked against.
+func (a *api) knownNodes(r *http.Request) ([]string, error) {
+	known, err := a.st.KnownNodes(r.Context())
+	if err != nil {
+		return nil, err
+	}
+	for _, n := range a.d.Nodes() {
+		known = append(known, n.NodeID)
+	}
+	slices.Sort(known)
+	return slices.Compact(known), nil
+}
+
+// knownNodesList answers GET /nodes/known, for the console's node picker.
+func (a *api) knownNodesList(w http.ResponseWriter, r *http.Request) {
+	known, err := a.knownNodes(r)
+	if err != nil {
+		a.fail(w, err)
+		return
+	}
+	if known == nil {
+		known = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"items": known})
+}
+
+// forgetNode drops a node ID that no longer connects from the known list.
+func (a *api) forgetNode(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := a.st.ForgetNode(r.Context(), id); err != nil {
+		a.fail(w, err)
+		return
+	}
+	a.audit(r, "node.forget", id, nil)
 	w.WriteHeader(http.StatusNoContent)
 }

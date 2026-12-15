@@ -1,21 +1,21 @@
-// Settings: account (password, TOTP), API tokens, users, single sign-on and
-// the audit log.
+// Settings: account (password, TOTP), API tokens, users, single sign-on,
+// backups and the audit log.
 import { useState, type FormEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { Link } from "@tanstack/react-router";
-import { GROUP_ROLES, KINDS, ROLE_RANK, ROLES, type AdoptPlan, type AuditEntry, type Group, type Items, type Kind, type OIDCSettings, type Resource, type Role, type Token, type User } from "../api/types";
+import { GROUP_ROLES, KINDS, ROLE_RANK, ROLES, type AdoptPlan, type AuditEntry, type Group, type Items, type Kind, type BackupInfo, type BackupSchedule, type OIDCSettings, type Resource, type Role, type Token, type User } from "../api/types";
 import { useApp } from "../app/context";
-import { Card, Dialog, Empty, ErrorBanner, Field, Loading, PageHeader, SettingRow, Status, fmtTime, timeAgo, toast, toastError } from "../components/ui";
+import { Card, Dialog, Empty, ErrorBanner, Field, Loading, PageHeader, SettingRow, Status, Toggle, fmtTime, timeAgo, toast, toastError } from "../components/ui";
 
-type Tab = "account" | "tokens" | "groups" | "users" | "sso" | "audit";
+type Tab = "account" | "tokens" | "groups" | "users" | "sso" | "backups" | "audit";
 
 export function Settings() {
   const app = useApp();
   const [tab, setTab] = useState<Tab>("account");
   const tabs: { id: Tab; label: string }[] = [{ id: "account", label: "Account" }, { id: "tokens", label: "API tokens" }];
   if (app.canAny("viewer")) tabs.push({ id: "groups", label: "Groups" });
-  if (app.can("admin")) tabs.push({ id: "users", label: "Users" }, { id: "sso", label: "Single sign-on" }, { id: "audit", label: "Audit log" });
+  if (app.can("admin")) tabs.push({ id: "users", label: "Users" }, { id: "sso", label: "Single sign-on" }, { id: "backups", label: "Backups" }, { id: "audit", label: "Audit log" });
   return (
     <div className="stack">
       <PageHeader title="Settings" />
@@ -33,6 +33,7 @@ export function Settings() {
           {tab === "groups" && <Groups />}
           {tab === "users" && <Users />}
           {tab === "sso" && <SSO />}
+          {tab === "backups" && <Backups />}
           {tab === "audit" && <Audit />}
         </div>
       </div>
@@ -237,6 +238,116 @@ function Tokens() {
         </Dialog>
       )}
     </Card>
+  );
+}
+
+function fmtSize(n: number): string {
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KiB`;
+  return `${(n / 1024 / 1024).toFixed(1)} MiB`;
+}
+
+const BACKUP_KINDS: Record<BackupInfo["kind"], string> = { manual: "Manual", scheduled: "Scheduled", auto: "Before upgrade" };
+
+// Backups of the control plane's database and node certificate, kept in
+// <data>/backups. Restoring is `proxelo restore` with the control plane
+// stopped, so the console only takes, downloads and deletes them.
+function Backups() {
+  const app = useApp();
+  const list = useQuery({ queryKey: ["backups"], queryFn: () => api.get<Items<BackupInfo> & { schedule: BackupSchedule }>("/backups") });
+  const [sched, setSched] = useState<BackupSchedule | null>(null);
+  const [deleting, setDeleting] = useState<BackupInfo | null>(null);
+  const { busy, run } = useAction();
+  const items = list.data?.items ?? [];
+  const current = sched ?? list.data?.schedule;
+  const owner = app.can("owner");
+
+  const create = () =>
+    run(async () => {
+      const b = await api.post<BackupInfo>("/backups");
+      toast("Backup taken", `${b.name} (${fmtSize(b.size)})`);
+      await list.refetch();
+    });
+  const saveSchedule = (e: FormEvent) => {
+    e.preventDefault();
+    if (!current) return;
+    void run(async () => {
+      await api.put("/backups/schedule", current);
+      toast(current.enabled ? `Backups every ${current.everyHours} h, keeping ${current.keep}` : "Scheduled backups off");
+      setSched(null);
+      await list.refetch();
+    });
+  };
+  const remove = (b: BackupInfo) =>
+    run(async () => {
+      await api.del(`/backups/${encodeURIComponent(b.name)}`);
+      toast(`${b.name} deleted`);
+      setDeleting(null);
+      await list.refetch();
+    });
+
+  return (
+    <>
+      <Card title="Schedule">
+        {!current ? <Loading /> : (
+          <form className="stack" onSubmit={saveSchedule}>
+            <SettingRow title="Scheduled backups" text="Taken by the control plane while it runs; older scheduled backups beyond the count kept are deleted.">
+              <Toggle checked={current.enabled} label="Scheduled backups" disabled={!owner} onChange={(v) => setSched({ ...current, enabled: v })} />
+            </SettingRow>
+            <div className="row">
+              <Field id="bk-h" label="Every (hours)" hint="1 to 720; 24 is daily.">
+                <input id="bk-h" className="input" type="number" min={1} max={720} disabled={!owner} value={current.everyHours} onChange={(e) => setSched({ ...current, everyHours: Number(e.target.value) })} />
+              </Field>
+              <Field id="bk-k" label="Keep" hint="1 to 365 scheduled backups.">
+                <input id="bk-k" className="input" type="number" min={1} max={365} disabled={!owner} value={current.keep} onChange={(e) => setSched({ ...current, keep: Number(e.target.value) })} />
+              </Field>
+            </div>
+            {owner ? (
+              <div><button className="btn btn--primary" disabled={busy || !sched}>Save schedule</button></div>
+            ) : <p className="muted small">Only the owner changes the schedule.</p>}
+          </form>
+        )}
+      </Card>
+      <Card title="Backups" flush actions={<button className="btn btn--sm" disabled={busy} onClick={create}>Back up now</button>}>
+        <div className="card__body">
+          <p className="muted small">
+            A backup holds the database (resources, revisions, users, password hashes, certificate keys) and the node port certificate; keep downloads private.
+            Restore with the control plane stopped: <span className="mono">proxelo restore &lt;file&gt;</span>.
+          </p>
+        </div>
+        <ErrorBanner error={list.error} />
+        {list.isPending ? <div className="card__body"><Loading /></div> : items.length === 0 ? (
+          <div className="card__body"><Empty title="No backups" text="Back up now, or turn on the schedule." /></div>
+        ) : (
+          <div className="data-table-wrap">
+            <table className="data-table">
+              <thead><tr><th>Name</th><th>Kind</th><th>Size</th><th>Taken</th><th /></tr></thead>
+              <tbody>
+                {items.map((b) => (
+                  <tr key={b.name}>
+                    <td className="mono small">{b.name}</td>
+                    <td>{BACKUP_KINDS[b.kind]}</td>
+                    <td className="nowrap">{fmtSize(b.size)}</td>
+                    <td className="nowrap" title={fmtTime(b.createdAt)}>{timeAgo(b.createdAt)}</td>
+                    <td className="row-actions">
+                      <a className="btn btn--sm" href={`/api/v1/backups/${encodeURIComponent(b.name)}`} download>Download</a>
+                      <button className="btn btn--danger-text btn--sm" disabled={busy} onClick={() => setDeleting(b)}>Delete</button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      {deleting && (
+        <Dialog title={`Delete ${deleting.name}`} text="The file is removed from the data directory." onClose={() => setDeleting(null)}
+          actions={<>
+            <button className="btn" onClick={() => setDeleting(null)}>Cancel</button>
+            <button className="btn btn--destructive" disabled={busy} onClick={() => remove(deleting)}>Delete</button>
+          </>} />
+      )}
+    </>
   );
 }
 

@@ -244,6 +244,19 @@ export interface NodeStatus {
   unhealthy?: UnhealthyTarget[];
 }
 
+export interface BackupInfo {
+  name: string;
+  kind: "manual" | "scheduled" | "auto";
+  size: number;
+  createdAt: string;
+}
+
+export interface BackupSchedule {
+  enabled: boolean;
+  everyHours: number;
+  keep: number;
+}
+
 export interface NodeToken {
   id: string;
   name: string;

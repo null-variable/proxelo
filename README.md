@@ -214,7 +214,7 @@ path of an edit to traffic, and the security boundaries.
 | Security | Coraza WAF with the OWASP Core Rule Set, proxy-wasm plugins |
 | Caching | `proxy_cache` semantics: lock, stale-while-revalidate, background update, purge by key, prefix or `Cache-Tag` |
 | Responses | header policies, `sub_filter`, SSI, gzip, charset, bandwidth limits, mirroring |
-| Operations | commit-confirm, rollback, Live Tap, simulator, topology view, Prometheus metrics, audit log, break-glass socket, proxies on several hosts over a TLS node port, backup and restore with an automatic backup before each new version |
+| Operations | commit-confirm, rollback, Live Tap, simulator, topology view, Prometheus metrics, audit log, break-glass socket, proxies on several hosts over a TLS node port, backup and restore, with backups from the console, on a schedule and before each new version |
 
 [docs/reference.md](docs/reference.md) describes each feature, every API
 endpoint and the console screens.
@@ -282,8 +282,9 @@ docker compose down        # stop; add -v to delete the volumes
 ```
 
 Each new version backs up the database to `<data>/backups` before it
-starts; [docs/reference.md](docs/reference.md#backup-and-restore) has
-restore.
+starts. Settings › Backups in the console takes backups, downloads them and
+schedules them. [docs/reference.md](docs/reference.md#backup-and-restore)
+has restore.
 
 The `proxelo` image alone runs `proxelo control` and carries
 `proxelo-proxy` for dry-loads and the request simulator.
