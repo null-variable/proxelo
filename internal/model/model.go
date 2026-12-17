@@ -827,9 +827,23 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 // original; internal routes are reachable.
 type Mirror struct {
 	// Paths such as "/copy".
-	URIs []string `json:"uris"`
+	URIs []string `json:"uris,omitempty"`
+	// Routes of the site the copy starts in, keeping the original's URI,
+	// as a named location; internal routes fit. At least one of URIs and
+	// Routes.
+	Routes []MirrorRoute `json:"routes,omitempty"`
 	// Send copies without the request body (mirror_request_body off).
 	NoRequestBody bool `json:"noRequestBody,omitempty"`
+}
+
+// MirrorRoute copies requests to a route, a share of them when Percent is
+// set.
+type MirrorRoute struct {
+	// Route ID.
+	Route string `json:"route"`
+	// Share of requests copied, such as "20%" or "0.5%" (two decimals at
+	// most). Empty: every request.
+	Percent string `json:"percent,omitempty"`
 }
 
 // Match selects requests by path (nginx location) and, optionally, by
@@ -1260,6 +1274,14 @@ type ProxyTimeouts struct {
 	Connect string `json:"connect,omitempty"`
 	Send    string `json:"send,omitempty"`
 	Read    string `json:"read,omitempty"`
+	// The whole response of each try must arrive within this long of
+	// sending the request: before its head it is a timeout (504, or the
+	// next target), after it the client's connection is closed. Empty: no
+	// limit.
+	Response string `json:"response,omitempty"`
+	// The same for the whole request, from its arrival and across tries.
+	// Empty: no limit.
+	Request string `json:"request,omitempty"`
 }
 
 // Retry is nginx proxy_next_upstream. Nil: on error and timeout.

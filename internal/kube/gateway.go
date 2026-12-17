@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/null-variable/proxelo/internal/model"
 )
@@ -464,7 +465,7 @@ func sortedRoutes[T any](items []T, meta func(*T) objectMeta) []*T {
 func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]routeResult) {
 	for _, hr := range sortedRoutes(b.w.routes, func(r *httpRoute) objectMeta { return r.Metadata }) {
 		source := "HTTPRoute/" + hr.Metadata.key()
-		rs := b.attach("HTTPRoute", hr.Metadata, hr.Spec.ParentRefs, hr.Spec.Hostnames, ruleRefs(hr.Spec.Rules, func(r httpRouteRule) []backendRef { return r.BackendRefs }), listeners, func(a acceptedListener, hosts []string) problem {
+		rs := b.attach("HTTPRoute", hr.Metadata, hr.Spec.ParentRefs, hr.Spec.Hostnames, ruleRefs(hr.Spec.Rules, func(r httpRouteRule) []backendRef { return plainRefs(r.BackendRefs) }), listeners, func(a acceptedListener, hosts []string) problem {
 			var first problem
 			for _, h := range hosts {
 				s := b.site(a.l, h)
@@ -555,19 +556,19 @@ func grpcPath(typ, service, method *string) model.PathMatch {
 	return model.PathMatch{Type: model.PathPrefix, Value: "/"}
 }
 
-// grpcRuleSpec is ruleSpec for a GRPCRoute rule: header modifiers only,
-// and the backends spoken to with gRPC.
+// grpcRuleSpec is ruleSpec for a GRPCRoute rule: header modifiers and
+// mirrors only, and the backends spoken to with gRPC.
 func (b *builder) grpcRuleSpec(m objectMeta, filters []httpFilter, refs []backendRef, source string) (model.RouteSpec, problem) {
 	for _, f := range filters {
-		if f.Type != "RequestHeaderModifier" && f.Type != "ResponseHeaderModifier" {
+		if f.Type != "RequestHeaderModifier" && f.Type != "ResponseHeaderModifier" && f.Type != "RequestMirror" {
 			return b.unavailable(model.RouteSpec{}), problem{"UnsupportedValue", "filter " + f.Type + " is not supported on GRPCRoute"}
 		}
 	}
-	spec, p := b.ruleSpec(m, "GRPCRoute", httpRouteRule{Filters: filters, BackendRefs: refs}, source)
-	if spec.Action.Type == model.ActionProxy {
-		spec.Action = model.Action{Type: model.ActionGrpc, Grpc: spec.Action.Proxy}
+	hrefs := make([]httpBackendRef, len(refs))
+	for i, r := range refs {
+		hrefs[i].backendRef = r
 	}
-	return spec, p
+	return b.ruleSpec(m, "GRPCRoute", httpRouteRule{Filters: filters, BackendRefs: hrefs}, source)
 }
 
 // l4Routes adds TLSRoutes (by SNI name on a passthrough stream), TCPRoutes
@@ -790,23 +791,45 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, source
 			if u.Path != nil && u.Path.ReplaceFullPath != nil {
 				spec.Rewrite = append(spec.Rewrite, model.Rewrite{Regex: "^.*$", Replacement: *u.Path.ReplaceFullPath, Flag: model.RewriteBreak})
 			}
+		case "RequestMirror":
+			// Added once the rule's header policy is known.
 		default:
 			return spec, problem{"UnsupportedValue", "filter " + f.Type + " is not supported"}
 		}
 	}
-	if hasHeaders {
-		pol := &model.Policy{Meta: meta(model.PolicyKind, m.Name+"-headers", "policy/"+source+fmt.Sprint(policyOps)), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &policyOps}}
-		if es := model.Validate(pol); len(es) > 0 {
-			return spec, problem{"UnsupportedValue", es.Err().Error()}
+	// The filters of a single backend apply like the rule's; several
+	// backends with filters each get their own branch below.
+	if len(rule.BackendRefs) == 1 {
+		ops, p := backendOps(rule.BackendRefs[0].Filters)
+		if !p.ok() {
+			return b.unavailable(spec), p
 		}
-		b.policies[pol.ID] = pol
-		b.from(pol.ID, source)
-		spec.Policies = []string{pol.ID}
+		if len(rule.BackendRefs[0].Filters) > 0 {
+			mergeOps(&policyOps.Request, ops.Request)
+			mergeOps(&policyOps.Response, ops.Response)
+			hasHeaders = true
+		}
+	}
+	if hasHeaders {
+		id, p := b.headerPolicy(m, policyOps, source)
+		if !p.ok() {
+			return spec, p
+		}
+		spec.Policies = []string{id}
 	}
 	if spec.Action.Type == model.ActionReturn {
 		return spec, problem{}
 	}
-	bs, p := b.backends(m, kind, rule.BackendRefs)
+	grpc := kind == "GRPCRoute"
+	for i, f := range rule.Filters {
+		if f.Type != "RequestMirror" || f.RequestMirror == nil {
+			continue
+		}
+		if p := b.mirror(m, kind, i, f, grpc, &spec, source); !p.ok() {
+			return b.unavailable(spec), p
+		}
+	}
+	bs, p := b.backends(m, kind, plainRefs(rule.BackendRefs))
 	if !p.ok() {
 		return b.unavailable(spec), p
 	}
@@ -816,12 +839,197 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, source
 	if len(bs) > 1 && !slices.ContainsFunc(bs, func(x backend) bool { return x.weight > 0 }) {
 		return b.unavailable(spec), problem{}
 	}
+	var timeouts model.ProxyTimeouts
+	if t := rule.Timeouts; t != nil {
+		var p problem
+		if timeouts.Request, p = gatewayDuration(t.Request); !p.ok() {
+			return b.unavailable(spec), p
+		}
+		if timeouts.Response, p = gatewayDuration(t.BackendRequest); !p.ok() {
+			return b.unavailable(spec), p
+		}
+	}
+	filtered := slices.ContainsFunc(rule.BackendRefs, func(r httpBackendRef) bool { return len(r.Filters) > 0 })
+	mixed := slices.ContainsFunc(bs, func(x backend) bool { return x.h2c != bs[0].h2c })
+	if len(bs) > 1 && (filtered || mixed) {
+		return b.branches(m, rule, bs, grpc, timeouts, spec, source)
+	}
+	act, p := b.proxyTo(bs, grpc, timeouts, source)
+	if !p.ok() {
+		return b.unavailable(spec), p
+	}
+	spec.Action = act
+	return spec, problem{}
+}
+
+// headerPolicy makes the headers policy of ops and returns its ID.
+func (b *builder) headerPolicy(m objectMeta, ops model.HeadersPolicy, source string) (string, problem) {
+	pol := &model.Policy{Meta: meta(model.PolicyKind, m.Name+"-headers", "policy/"+source+fmt.Sprint(ops)), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &ops}}
+	if es := model.Validate(pol); len(es) > 0 {
+		return "", problem{"UnsupportedValue", es.Err().Error()}
+	}
+	b.policies[pol.ID] = pol
+	b.from(pol.ID, source)
+	return pol.ID, problem{}
+}
+
+// backendOps converts the filters of one backendRef, which may only
+// modify headers.
+func backendOps(filters []httpFilter) (model.HeadersPolicy, problem) {
+	var ops model.HeadersPolicy
+	for _, f := range filters {
+		switch {
+		case f.Type == "RequestHeaderModifier" && f.RequestHeaderModifier != nil:
+			mergeOps(&ops.Request, headerOps(*f.RequestHeaderModifier))
+		case f.Type == "ResponseHeaderModifier" && f.ResponseHeaderModifier != nil:
+			mergeOps(&ops.Response, headerOps(*f.ResponseHeaderModifier))
+		default:
+			return ops, problem{"UnsupportedValue", "backendRef filter " + f.Type + " is not supported"}
+		}
+	}
+	return ops, problem{}
+}
+
+// proxyTo is the action sending requests to bs: gRPC for GRPCRoutes and
+// Service ports with appProtocol kubernetes.io/h2c, both HTTP/2 without
+// TLS, else HTTP/1.1.
+func (b *builder) proxyTo(bs []backend, grpc bool, t model.ProxyTimeouts, source string) (model.Action, problem) {
 	up, err := b.upstream(bs, source)
 	if err != "" {
-		return b.unavailable(spec), problem{"BackendNotFound", err}
+		return model.Action{}, problem{"BackendNotFound", err}
 	}
-	spec.Action = model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: up}}
+	pa := &model.ProxyAction{Upstream: up, Timeouts: t}
+	if grpc || bs[0].h2c {
+		return model.Action{Type: model.ActionGrpc, Grpc: pa}, problem{}
+	}
+	return model.Action{Type: model.ActionProxy, Proxy: pa}, problem{}
+}
+
+// branches sends each request to one of the weighted backends bs, picked
+// by a split of $request_id, through a branch route per backend with that
+// backend's filters and protocol. The branches are if blocks of the rule's
+// routes, which route() gives each placement its own copy of.
+func (b *builder) branches(m objectMeta, rule httpRouteRule, bs []backend, grpc bool, t model.ProxyTimeouts, spec model.RouteSpec, source string) (model.RouteSpec, problem) {
+	var total int64
+	for _, be := range bs {
+		total += int64(be.weight)
+	}
+	key := fmt.Sprintf("%s/%v", source, bs)
+	lk := &model.Lookup{Meta: meta(model.LookupKind, m.Name+"-split", "lookup/"+key)}
+	lk.Spec = model.LookupSpec{Type: model.LookupSplit, Variable: "k8s_split_" + hash(key, 12), Source: "$request_id", Split: &model.SplitClients{}}
+	var ifs []model.Rewrite
+	last := -1
+	for i, be := range bs {
+		if be.weight > 0 {
+			last = i
+		}
+	}
+	for i, be := range bs {
+		if be.weight == 0 {
+			continue
+		}
+		act, p := b.proxyTo([]backend{be}, grpc, t, source)
+		if !p.ok() {
+			return b.unavailable(spec), p
+		}
+		branch := model.RouteSpec{Action: act}
+		ops, p := backendOps(rule.BackendRefs[i].Filters)
+		if !p.ok() {
+			return b.unavailable(spec), p
+		}
+		if len(rule.BackendRefs[i].Filters) > 0 {
+			id, p := b.headerPolicy(m, ops, source)
+			if !p.ok() {
+				return b.unavailable(spec), p
+			}
+			branch.Policies = []string{id}
+		}
+		if i == 0 || spec.Action.Type == "" {
+			spec.Action = act
+		}
+		bp := int64(be.weight) * 10000 / total
+		percent := fmt.Sprintf("%d.%02d%%", bp/100, bp%100)
+		if i == last {
+			percent = "*"
+		} else if bp == 0 {
+			continue
+		}
+		v := strconv.Itoa(i)
+		lk.Spec.Split.Buckets = append(lk.Spec.Split.Buckets, model.SplitBucket{Percent: percent, Value: v})
+		placeholder := fmt.Sprintf("branch/%s/%d", key, i)
+		b.pending[placeholder] = branch
+		ifs = append(ifs, model.Rewrite{If: &model.RewriteIf{Value: "$" + lk.Spec.Variable, Op: model.IfEqual, Operand: v, Route: placeholder}})
+	}
+	if es := model.Validate(lk); len(es) > 0 {
+		return b.unavailable(spec), problem{"UnsupportedValue", es.Err().Error()}
+	}
+	b.lookups[lk.ID] = lk
+	b.from(lk.ID, source)
+	// Before the rule's own rewrites, which may end with a break.
+	spec.Rewrite = append(ifs, spec.Rewrite...)
 	return spec, problem{}
+}
+
+// mirror adds the RequestMirror filter f (the i-th of the rule) to spec:
+// a copy of each request, or of a share of them, goes to its backend
+// through a route of its own with the rule's header policy.
+func (b *builder) mirror(m objectMeta, kind string, i int, f httpFilter, grpc bool, spec *model.RouteSpec, source string) problem {
+	rm := f.RequestMirror
+	bs, p := b.backends(m, kind, []backendRef{rm.BackendRef})
+	if !p.ok() {
+		return p
+	}
+	bp := int32(10000)
+	switch {
+	case rm.Percent != nil:
+		bp = *rm.Percent * 100
+	case rm.Fraction != nil:
+		d := int32(100)
+		if rm.Fraction.Denominator != nil {
+			d = *rm.Fraction.Denominator
+		}
+		if d <= 0 || rm.Fraction.Numerator < 0 || rm.Fraction.Numerator > d {
+			return problem{"UnsupportedValue", "requestMirror fraction must be between 0 and 1"}
+		}
+		bp = int32(int64(rm.Fraction.Numerator) * 10000 / int64(d))
+	}
+	if bp <= 0 {
+		return problem{}
+	}
+	act, p := b.proxyTo(bs, grpc, model.ProxyTimeouts{}, source)
+	if !p.ok() {
+		return p
+	}
+	ms := model.RouteSpec{Action: act, Policies: spec.Policies}
+	id, p := b.extraRoute(m.Name+"-mirror", fmt.Sprintf("mirror/%s/%d/%v", source, i, ms), ms, source)
+	if !p.ok() {
+		return p
+	}
+	if spec.Mirror == nil {
+		spec.Mirror = &model.Mirror{}
+	}
+	mr := model.MirrorRoute{Route: id}
+	if bp < 10000 {
+		mr.Percent = fmt.Sprintf("%d.%02d%%", bp/100, bp%100)
+	}
+	spec.Mirror.Routes = append(spec.Mirror.Routes, mr)
+	return problem{}
+}
+
+// gatewayDuration converts a Gateway API duration; "0s" turns the timeout
+// off, which is no limit.
+func gatewayDuration(d *string) (string, problem) {
+	if d == nil {
+		return "", problem{}
+	}
+	v, err := time.ParseDuration(*d)
+	if err != nil || v < 0 {
+		return "", problem{"UnsupportedValue", fmt.Sprintf("timeout %q is not a duration", *d)}
+	}
+	if v == 0 {
+		return "", problem{}
+	}
+	return v.String(), problem{}
 }
 
 // backends resolves a route's backendRefs to Service ports.
@@ -849,7 +1057,13 @@ func (b *builder) backends(m objectMeta, kind string, refs []backendRef) ([]back
 		if ref.Weight != nil {
 			w = *ref.Weight
 		}
-		bs = append(bs, backend{ns: bns, name: ref.Name, port: *ref.Port, weight: w})
+		h2c := false
+		for _, sp := range b.w.services[bns+"/"+ref.Name].Spec.Ports {
+			if sp.Port == *ref.Port {
+				h2c = sp.AppProtocol == "kubernetes.io/h2c"
+			}
+		}
+		bs = append(bs, backend{ns: bns, name: ref.Name, port: *ref.Port, weight: w, h2c: h2c})
 	}
 	return bs, problem{}
 }
@@ -888,4 +1102,12 @@ func headerOps(m headerModifier) model.HeaderOps {
 	}
 	o.Remove = m.Remove
 	return o
+}
+
+func plainRefs(refs []httpBackendRef) []backendRef {
+	out := make([]backendRef, len(refs))
+	for i, r := range refs {
+		out[i] = r.backendRef
+	}
+	return out
 }

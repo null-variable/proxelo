@@ -38,13 +38,14 @@ spec:
             - /var/lib/proxelo
             - --control
             - {{ include "proxelo.fullname" . }}-node.{{ .Release.Namespace }}.svc:{{ .Values.nodePort.service.port }}
-            - --control-fingerprint
-            - $(PROXELO_CONTROL_FINGERPRINT)
+            # Files, not env vars: a mounted Secret follows a new token or
+            # node port certificate, which the proxy reads when it
+            # reconnects.
+            - --control-fingerprint-file
+            - /run/proxelo-node/fingerprint
             # A member of the pool: listeners naming the pool serve here.
             - --node-id
             - {{ $d.pool }}/$(POD_NAME)
-            # A file, not an env var: a mounted Secret follows a new token,
-            # which the proxy reads when it reconnects.
             - --node-token-file
             - /run/proxelo-node/token
             - --metrics
@@ -55,8 +56,6 @@ spec:
           env:
             - name: POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
-            - name: PROXELO_CONTROL_FINGERPRINT
-              valueFrom: {secretKeyRef: {name: {{ include "proxelo.fullname" . }}-node, key: fingerprint}}
           ports:
             {{- range .Values.proxy.service.ports }}
             - {name: {{ .name }}, containerPort: {{ .port }}, protocol: {{ .protocol }}}
@@ -82,7 +81,7 @@ spec:
         - name: node
           secret:
             secretName: {{ include "proxelo.fullname" . }}-node
-            items: [{key: token, path: token}]
+            items: [{key: token, path: token}, {key: fingerprint, path: fingerprint}]
       {{- with $d.nodeSelector }}
       nodeSelector: {{- toYaml . | nindent 8 }}
       {{- end }}

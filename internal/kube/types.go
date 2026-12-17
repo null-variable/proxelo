@@ -89,8 +89,9 @@ type service struct {
 		ClusterIP    string `json:"clusterIP,omitempty"`
 		ExternalName string `json:"externalName,omitempty"`
 		Ports        []struct {
-			Name string `json:"name,omitempty"`
-			Port int32  `json:"port"`
+			Name        string `json:"name,omitempty"`
+			Port        int32  `json:"port"`
+			AppProtocol string `json:"appProtocol,omitempty"`
 		} `json:"ports,omitempty"`
 	} `json:"spec"`
 	Status struct {
@@ -208,7 +209,18 @@ type routeParentStatus struct {
 type httpRouteRule struct {
 	Matches     []httpRouteMatch `json:"matches,omitempty"`
 	Filters     []httpFilter     `json:"filters,omitempty"`
-	BackendRefs []backendRef     `json:"backendRefs,omitempty"`
+	BackendRefs []httpBackendRef `json:"backendRefs,omitempty"`
+	Timeouts    *struct {
+		Request        *string `json:"request,omitempty"`
+		BackendRequest *string `json:"backendRequest,omitempty"`
+	} `json:"timeouts,omitempty"`
+}
+
+// httpBackendRef is a backendRef with filters of its own, applied to the
+// requests sent to it.
+type httpBackendRef struct {
+	backendRef
+	Filters []httpFilter `json:"filters,omitempty"`
 }
 
 type httpRouteMatch struct {
@@ -259,6 +271,14 @@ type httpFilter struct {
 		Hostname *string       `json:"hostname,omitempty"`
 		Path     *pathModifier `json:"path,omitempty"`
 	} `json:"urlRewrite,omitempty"`
+	RequestMirror *struct {
+		BackendRef backendRef `json:"backendRef"`
+		Percent    *int32     `json:"percent,omitempty"`
+		Fraction   *struct {
+			Numerator   int32  `json:"numerator"`
+			Denominator *int32 `json:"denominator,omitempty"`
+		} `json:"fraction,omitempty"`
+	} `json:"requestMirror,omitempty"`
 }
 
 type referenceGrant struct {

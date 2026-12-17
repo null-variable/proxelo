@@ -1009,8 +1009,10 @@ func TestCompileFiltersMirrorInternal(t *testing.T) {
 		}
 	}
 	for path, m := range map[string]*model.Mirror{
-		"spec.mirror.uris":    {},
-		"spec.mirror.uris[0]": {URIs: []string{"copy"}},
+		"spec.mirror":                   {},
+		"spec.mirror.uris[0]":           {URIs: []string{"copy"}},
+		"spec.mirror.routes[0].route":   {Routes: []model.MirrorRoute{{}}},
+		"spec.mirror.routes[0].percent": {Routes: []model.MirrorRoute{{Route: "rt_x", Percent: "101%"}}},
 	} {
 		r := validConfig().Routes[0]
 		r.Spec.Mirror = m
@@ -2730,5 +2732,44 @@ func TestNodeAddresses(t *testing.T) {
 		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == p }) {
 			t.Errorf("%s: %v", p, es)
 		}
+	}
+}
+
+// TestCompileMirrorRoutesAndDeadlines covers mirror copies started in a
+// route, with a share, and the proxy response and request timeouts.
+func TestCompileMirrorRoutesAndDeadlines(t *testing.T) {
+	c := validConfig()
+	c.Routes = append(c.Routes, &model.Route{Meta: meta("rt_copy", "copy"), Spec: model.RouteSpec{
+		Match:    model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}},
+		Internal: true,
+		Action:   model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "up_api"}},
+	}})
+	api := c.Routes[0]
+	api.Spec.Mirror = &model.Mirror{Routes: []model.MirrorRoute{{Route: "rt_copy"}, {Route: "rt_copy", Percent: "12.5%"}}}
+	api.Spec.Action.Proxy.Timeouts = model.ProxyTimeouts{Response: "2s", Request: "1m"}
+	for _, r := range c.Routes {
+		if es := model.Validate(r); es != nil {
+			t.Fatalf("%s: %v", r.ID, es)
+		}
+	}
+	snap, err := Compile(c, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := snap.GetSites()[0]
+	if n := len(site.GetNamedRoutes()); n != 1 {
+		t.Fatalf("named routes = %d, want the copy route once", n)
+	}
+	r := site.GetRoutes()[0]
+	mr := r.GetMirror().GetRoutes()
+	if len(mr) != 2 || mr[0].GetNamed() != 0 || mr[0].BasisPoints != nil || mr[1].GetNamed() != 0 || mr[1].GetBasisPoints() != 1250 {
+		t.Errorf("mirror routes = %v", mr)
+	}
+	if p := r.GetAction().GetProxy(); p.GetResponseTimeoutMs() != 2000 || p.GetRequestTimeoutMs() != 60000 {
+		t.Errorf("timeouts = %d %d", p.GetResponseTimeoutMs(), p.GetRequestTimeoutMs())
+	}
+	c.Routes[0].Spec.Mirror.Routes[0].Route = "rt_none"
+	if _, err := Compile(c, 1); err == nil || !strings.Contains(err.Error(), "mirror.routes[0].route") {
+		t.Errorf("unknown mirror route: %v", err)
 	}
 }

@@ -2858,6 +2858,13 @@
           "type": "boolean",
           "description": "Send copies without the request body (mirror_request_body off)."
         },
+        "routes": {
+          "type": "array",
+          "description": "Routes of the site the copy starts in, keeping the original's URI, as a named location; internal routes fit. At least one of URIs and Routes.",
+          "items": {
+            "$ref": "#/$defs/MirrorRoute"
+          }
+        },
         "uris": {
           "type": "array",
           "description": "Paths such as \"/copy\".",
@@ -2868,10 +2875,30 @@
       },
       "x-order": [
         "uris",
+        "routes",
         "noRequestBody"
+      ]
+    },
+    "MirrorRoute": {
+      "type": "object",
+      "description": "MirrorRoute copies requests to a route, a share of them when Percent is set.",
+      "properties": {
+        "percent": {
+          "type": "string",
+          "description": "Share of requests copied, such as \"20%\" or \"0.5%\" (two decimals at most). Empty: every request."
+        },
+        "route": {
+          "type": "string",
+          "description": "Route ID.",
+          "x-ref": "routes"
+        }
+      },
+      "x-order": [
+        "route",
+        "percent"
       ],
       "required": [
-        "uris"
+        "route"
       ]
     },
     "ModernBrowser": {
@@ -3289,6 +3316,14 @@
         "read": {
           "type": "string"
         },
+        "request": {
+          "type": "string",
+          "description": "The same for the whole request, from its arrival and across tries. Empty: no limit."
+        },
+        "response": {
+          "type": "string",
+          "description": "The whole response of each try must arrive within this long of sending the request: before its head it is a timeout (504, or the next target), after it the client's connection is closed. Empty: no limit."
+        },
         "send": {
           "type": "string"
         }
@@ -3296,7 +3331,9 @@
       "x-order": [
         "connect",
         "send",
-        "read"
+        "read",
+        "response",
+        "request"
       ]
     },
     "QUIC": {

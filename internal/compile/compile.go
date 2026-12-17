@@ -957,6 +957,17 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 	out.Internal = r.Spec.Internal
 	if m := r.Spec.Mirror; m != nil {
 		out.Mirror = &snapshotv1.Mirror{Uris: m.URIs, RequestBody: !m.NoRequestBody}
+		for i, mr := range m.Routes {
+			n, ok := st.namedRoute(fmt.Sprintf("routes[%s].spec.mirror.routes[%d].route", r.ID, i), mr.Route)
+			if !ok {
+				continue
+			}
+			to := &snapshotv1.MirrorRoute{Named: n}
+			if bp, ok := model.ParsePercent(mr.Percent); ok {
+				to.BasisPoints = &bp
+			}
+			out.Mirror.Routes = append(out.Mirror.Routes, to)
+		}
 	}
 
 	a := r.Spec.Action
@@ -1071,11 +1082,13 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	leastTimeIn(st.c, path, st.upstreams.items[ui], false)
 	dynamicIn(st.c, path, st.upstreams.items[ui], p.Target)
 	pa := &snapshotv1.ProxyAction{
-		Upstream:         ui,
-		Target:           p.Target,
-		ConnectTimeoutMs: millis(p.Timeouts.Connect),
-		SendTimeoutMs:    millis(p.Timeouts.Send),
-		ReadTimeoutMs:    millis(p.Timeouts.Read),
+		Upstream:          ui,
+		Target:            p.Target,
+		ConnectTimeoutMs:  millis(p.Timeouts.Connect),
+		SendTimeoutMs:     millis(p.Timeouts.Send),
+		ReadTimeoutMs:     millis(p.Timeouts.Read),
+		ResponseTimeoutMs: millis(p.Timeouts.Response),
+		RequestTimeoutMs:  millis(p.Timeouts.Request),
 	}
 	if rt := p.Retry; rt != nil {
 		pa.NextUpstreamTries = rt.Tries

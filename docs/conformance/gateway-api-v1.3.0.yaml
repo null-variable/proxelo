@@ -1,5 +1,5 @@
 apiVersion: gateway.networking.k8s.io/v1
-date: "2026-12-17T14:39:21+09:00"
+date: "2026-12-17T16:47:31+09:00"
 gatewayAPIChannel: experimental
 gatewayAPIVersion: v1.3.0
 implementation:
@@ -30,11 +30,14 @@ profiles:
     result: success
     statistics:
       Failed: 0
-      Passed: 12
+      Passed: 20
       Skipped: 0
     supportedFeatures:
     - GatewayHTTPListenerIsolation
+    - HTTPRouteBackendProtocolH2C
     - HTTPRouteBackendProtocolWebSocket
+    - HTTPRouteBackendRequestHeaderModification
+    - HTTPRouteBackendTimeout
     - HTTPRouteHostRewrite
     - HTTPRouteMethodMatching
     - HTTPRouteParentRefPort
@@ -42,6 +45,10 @@ profiles:
     - HTTPRoutePathRewrite
     - HTTPRoutePortRedirect
     - HTTPRouteQueryParamMatching
+    - HTTPRouteRequestMirror
+    - HTTPRouteRequestMultipleMirrors
+    - HTTPRouteRequestPercentageMirror
+    - HTTPRouteRequestTimeout
     - HTTPRouteResponseHeaderModification
     - HTTPRouteSchemeRedirect
     unsupportedFeatures:
@@ -49,13 +56,8 @@ profiles:
     - GatewayInfrastructurePropagation
     - GatewayPort8080
     - GatewayStaticAddresses
-    - HTTPRouteBackendProtocolH2C
-    - HTTPRouteBackendRequestHeaderModification
-    - HTTPRouteBackendTimeout
     - HTTPRouteDestinationPortMatching
-    - HTTPRouteRequestMirror
-    - HTTPRouteRequestMultipleMirrors
-    - HTTPRouteRequestPercentageMirror
-    - HTTPRouteRequestTimeout
   name: GATEWAY-HTTP
   summary: Core tests succeeded. Extended tests succeeded.
+succeededProvisionalTests:
+- HTTPRouteRequestPercentageMirror

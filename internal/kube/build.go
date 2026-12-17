@@ -55,7 +55,14 @@ type builder struct {
 	upstreams map[string]*model.Upstream // by ID
 	certs     map[string]*model.Certificate
 	policies  map[string]*model.Policy
+	lookups   map[string]*model.Lookup
 	routes    []*model.Route
+	// extra are routes outside every site's list: mirror targets and the
+	// branches of rules with per-backend settings, reached by ID.
+	extra map[string]bool
+	// pending are branch routes by placeholder ID, which route() makes
+	// for each route of the rule.
+	pending   map[string]model.RouteSpec
 	forwarded string // ID of the forwarded-headers policy
 
 	// sources names the objects behind each resource, so an error the
@@ -81,7 +88,8 @@ func newBuilder(w *world, listenHost string) *builder {
 		w: w, listenHost: listenHost,
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
-		policies: map[string]*model.Policy{}, sources: map[string][]string{},
+		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
@@ -149,6 +157,9 @@ func (b *builder) config() model.Config {
 	}
 	for _, p := range sortedValues(b.policies) {
 		c.Policies = append(c.Policies, p)
+	}
+	for _, l := range sortedValues(b.lookups) {
+		c.Lookups = append(c.Lookups, l)
 	}
 	c.Routes = b.routes
 	return c
@@ -354,6 +365,9 @@ type backend struct {
 	ns, name string
 	port     int32 // the Service port
 	weight   int32
+	// The Service port's appProtocol is kubernetes.io/h2c: HTTP/2
+	// without TLS.
+	h2c bool
 }
 
 // upstream makes the upstream for backends: the Service's ready endpoints
@@ -428,6 +442,24 @@ func pathMatches(kind, value string) []model.PathMatch {
 	return []model.PathMatch{{Type: model.PathExact, Value: v}, {Type: model.PathPrefix, Value: v + "/"}}
 }
 
+// extraRoute adds a route no site lists, reached by its ID, and returns
+// the ID; the same spec and key give the same route.
+func (b *builder) extraRoute(readable, key string, spec model.RouteSpec, source string) (string, problem) {
+	if spec.Match.Path.Value == "" {
+		spec.Match.Path = model.PathMatch{Type: model.PathPrefix, Value: "/"}
+	}
+	r := &model.Route{Meta: meta(model.RouteKind, readable, "route/"+key), Spec: spec}
+	if !b.extra[r.ID] {
+		if es := model.Validate(r); len(es) > 0 {
+			return "", problem{"UnsupportedValue", es.Err().Error()}
+		}
+		b.extra[r.ID] = true
+		b.routes = append(b.routes, r)
+	}
+	b.from(r.ID, source)
+	return r.ID, problem{}
+}
+
 // route adds a route to s unless one with the same match is there: the
 // first object to claim a match keeps it.
 func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, key, source string) bool {
@@ -437,7 +469,28 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, key, 
 	}
 	s.routes[sig] = true
 	spec.Match = m
-	r := &model.Route{Meta: meta(model.RouteKind, strings.TrimPrefix(s.site.Name, "k8s-")+m.Path.Value, "route/"+s.site.ID+"/"+sig+"/"+key), Spec: spec}
+	rkey := "route/" + s.site.ID + "/" + sig + "/" + key
+	// An if block's route belongs to one route: each gets its own copy.
+	if slices.ContainsFunc(spec.Rewrite, func(rw model.Rewrite) bool { return rw.If != nil && b.pending[rw.If.Route].Action.Type != "" }) {
+		spec.Rewrite = slices.Clone(spec.Rewrite)
+		for i, rw := range spec.Rewrite {
+			if rw.If == nil {
+				continue
+			}
+			branch, ok := b.pending[rw.If.Route]
+			if !ok {
+				continue
+			}
+			id, p := b.extraRoute(strings.TrimPrefix(s.site.Name, "k8s-")+"-branch", rw.If.Route+"/"+rkey, branch, source)
+			if !p.ok() {
+				return false
+			}
+			f := *rw.If
+			f.Route = id
+			spec.Rewrite[i].If = &f
+		}
+	}
+	r := &model.Route{Meta: meta(model.RouteKind, strings.TrimPrefix(s.site.Name, "k8s-")+m.Path.Value, rkey), Spec: spec}
 	if es := model.Validate(r); len(es) > 0 {
 		return false
 	}

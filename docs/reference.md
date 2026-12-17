@@ -299,8 +299,9 @@ proxelo-proxy run --data /var/lib/proxelo --node-id edge-1 \
   --node-token-file /etc/proxelo/node.token
 ```
 
-`PROXELO_NODE_TOKEN` can carry the token instead of the file. The proxy
-pins the certificate by its fingerprint, so no CA is involved, and the
+`PROXELO_NODE_TOKEN` can carry the token instead of the file, and
+`--control-fingerprint-file` the fingerprint; both files are read again on
+each reconnect. The proxy pins the certificate by its fingerprint, so no CA is involved, and the
 control plane accepts a token only for the node it was made for: `--node-id`
 must be that name, or `<name>/<member>` for one of several proxies sharing
 the token as a pool (the Helm chart's proxy Deployment runs so). A pool
@@ -361,7 +362,10 @@ With `proxy.deployment.enabled` the proxies run as a Deployment of their own
 - The controller keeps a node token for node pool `proxy.deployment.pool`
   (default `proxies`) and the node port fingerprint in the Secret
   `<release>-proxelo-node`. It recreates the Secret when it is deleted and
-  makes a new token when the token is revoked in the console.
+  makes a new token when the token is revoked in the console. The pods
+  mount both as files and read them again on each reconnect
+  (`--node-token-file`, `--control-fingerprint-file`), so neither change
+  needs a restart.
 - Each pod joins as `<pool>/<pod name>`. A listener, stream or mail server
   whose `nodes` names the pool serves on every member.
 - `GET /ready` on the metrics port answers 200 once a snapshot serves,
@@ -417,10 +421,20 @@ How Kubernetes objects map to Proxelo:
   - RequestRedirect becomes a redirect.
   - URLRewrite (hostname, `ReplaceFullPath`, `ReplacePrefixMatch`)
     becomes a rewrite; RequestRedirect's path replacements a redirect.
+  - RequestMirror copies each request, or its `percent` or `fraction`
+    of them, to its backend; the answers are dropped.
+  - Filters on a `backendRef` (header modifiers) apply only to the
+    requests sent to that backend.
   - Other filters leave the rule out and are reported in the route's status.
+- **Timeouts**: a rule's `timeouts.request` bounds the whole request and
+  `timeouts.backendRequest` each try at a backend. Past either the client
+  gets 504, or, once the response started, a closed connection; `0s` is
+  no limit.
 - **Backends**: a single backend follows the Service's ready endpoints
   through EndpointSlices. Weighted `backendRefs` go to the Services'
-  cluster IPs by weight.
+  cluster IPs by weight. A Service port with `appProtocol:
+  kubernetes.io/h2c` is spoken to in HTTP/2 without TLS; GRPCRoute
+  backends always are.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Listener isolation**: a request goes only to routes of the most
   specific listener on its port whose hostname matches it.
@@ -451,11 +465,11 @@ changed.
   the `GATEWAY-HTTP` and `GATEWAY-GRPC` core profiles pass, with the
   extended features listener isolation, method and query matching,
   response header modification, port, scheme and path redirects, host
-  and path rewrites, `parentRef` ports and WebSocket backends. gRPC
-  clients reach plain HTTP listeners over h2c. Not passed yet:
-  `GATEWAY-TLS` (a TLS passthrough listener cannot share a port with an
-  HTTPS one), HTTP/2 (h2c) backends for HTTPRoute, mirrors, timeouts and
-  backend request header modification.
+  and path rewrites, `parentRef` ports, WebSocket and h2c backends,
+  request mirrors (several, and by percentage), request and backend
+  timeouts, and header modification per backend. gRPC clients reach plain
+  HTTP listeners over h2c. Not passed yet: `GATEWAY-TLS` (a TLS
+  passthrough listener cannot share a port with an HTTPS one).
 
 ## API
 

@@ -876,3 +876,107 @@ func TestIsolate(t *testing.T) {
 		}
 	}
 }
+
+// TestGatewayBackendFeatures covers h2c backends, backendRef filters,
+// request mirrors and rule timeouts, down to the revision they make.
+func TestGatewayBackendFeatures(t *testing.T) {
+	ctx := context.Background()
+	api, k, st, _ := setup(t)
+	api.mu.Lock()
+	api.objects["/apis/networking.k8s.io/v1/ingresses"] = nil
+	api.objects["/api/v1/services"] = append(api.objects["/api/v1/services"],
+		obj(t, `{"metadata":{"namespace":"shop","name":"h2"},"spec":{"clusterIP":"10.0.0.13","ports":[{"name":"h2c","port":8081,"appProtocol":"kubernetes.io/h2c"}]}}`))
+	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"gw","generation":1},"spec":{"gatewayClassName":"proxelo","listeners":[{"name":"http","port":80,"protocol":"HTTP"}]}}`),
+	}
+	api.objects["/apis/gateway.networking.k8s.io/v1/httproutes"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"web"},"spec":{"parentRefs":[{"name":"gw"}],"hostnames":["web.example.com"],"rules":[
+			{"matches":[{"path":{"type":"PathPrefix","value":"/h2"}}],"backendRefs":[{"name":"h2","port":8081}]},
+			{"matches":[{"path":{"type":"PathPrefix","value":"/split"}}],"backendRefs":[
+				{"name":"web","port":80,"weight":1,"filters":[{"type":"RequestHeaderModifier","requestHeaderModifier":{"set":[{"name":"Backend","value":"web"}]}}]},
+				{"name":"api","port":8080,"weight":3,"filters":[{"type":"RequestHeaderModifier","requestHeaderModifier":{"set":[{"name":"Backend","value":"api"}]}}]}]},
+			{"matches":[{"path":{"type":"PathPrefix","value":"/mirror"}}],"filters":[
+				{"type":"RequestMirror","requestMirror":{"backendRef":{"name":"api","port":8080}}},
+				{"type":"RequestMirror","requestMirror":{"backendRef":{"name":"h2","port":8081},"fraction":{"numerator":25,"denominator":50}}}],
+				"backendRefs":[{"name":"web","port":80}]},
+			{"matches":[{"path":{"type":"PathPrefix","value":"/slow"}}],"timeouts":{"request":"500ms","backendRequest":"250ms"},"backendRefs":[{"name":"web","port":80}]},
+			{"matches":[{"path":{"type":"PathPrefix","value":"/unlimited"}}],"timeouts":{"request":"0s"},"backendRefs":[{"name":"web","port":80}]}]}}`),
+	}
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/httproutes/web/status"]); !strings.Contains(s, `"reason":"ResolvedRefs"`) || strings.Contains(s, `"status":"False"`) {
+		t.Fatalf("route status = %s", s)
+	}
+	head, _ := st.Head(ctx)
+	byID := map[string]*model.Route{}
+	for _, r := range head.Routes {
+		byID[r.ID] = r
+	}
+	ups := map[string]*model.Upstream{}
+	for _, u := range head.Upstreams {
+		ups[u.ID] = u
+	}
+	pols := map[string]*model.Policy{}
+	for _, p := range head.Policies {
+		pols[p.ID] = p
+	}
+	svc := func(a model.Action) string {
+		id, _ := a.Upstream()
+		return ups[id].Spec.Discovery.Selector[0]
+	}
+	listed := map[string]*model.Route{}
+	for _, s := range head.Sites {
+		for _, id := range s.Spec.Routes {
+			r := byID[id]
+			listed[r.Spec.Match.Path.Value] = r
+		}
+	}
+	// h2c: HTTP/2 without TLS, which the grpc action speaks.
+	if r := listed["/h2"]; r.Spec.Action.Type != model.ActionGrpc || svc(r.Spec.Action) != "shop/h2" {
+		t.Errorf("/h2 = %+v", r.Spec.Action)
+	}
+	// Filtered weighted backends: a split by $request_id picks a branch
+	// with that backend's headers.
+	split := listed["/split"]
+	if len(head.Lookups) != 1 || head.Lookups[0].Spec.Source != "$request_id" {
+		t.Fatalf("lookups = %+v", head.Lookups)
+	}
+	lk := head.Lookups[0].Spec
+	if b := lk.Split.Buckets; len(b) != 2 || b[0].Percent != "25.00%" || b[0].Value != "0" || b[1].Percent != "*" || b[1].Value != "1" {
+		t.Errorf("buckets = %+v", lk.Split.Buckets)
+	}
+	var branches []string
+	for _, rw := range split.Spec.Rewrite {
+		if rw.If == nil || rw.If.Value != "$"+lk.Variable {
+			continue
+		}
+		br := byID[rw.If.Route]
+		if br == nil {
+			t.Fatalf("branch %s missing", rw.If.Route)
+		}
+		h := pols[br.Spec.Policies[0]].Spec.Headers.Request.Set["Backend"]
+		branches = append(branches, rw.If.Operand+"="+svc(br.Spec.Action)+"/"+h)
+	}
+	if want := []string{"0=shop/web/web", "1=shop/api/api"}; !slices.Equal(branches, want) {
+		t.Errorf("branches = %v, want %v", branches, want)
+	}
+	// Mirrors: routes of their own, all of the requests or a share.
+	mr := listed["/mirror"].Spec.Mirror
+	if mr == nil || len(mr.Routes) != 2 {
+		t.Fatalf("mirror = %+v", mr)
+	}
+	if to := byID[mr.Routes[0].Route]; mr.Routes[0].Percent != "" || to.Spec.Action.Type != model.ActionProxy || svc(to.Spec.Action) != "shop/api" {
+		t.Errorf("mirror 0 = %+v", mr.Routes[0])
+	}
+	if to := byID[mr.Routes[1].Route]; mr.Routes[1].Percent != "50.00%" || to.Spec.Action.Type != model.ActionGrpc {
+		t.Errorf("mirror 1 = %+v", mr.Routes[1])
+	}
+	if tm := listed["/slow"].Spec.Action.Proxy.Timeouts; tm.Request != "500ms" || tm.Response != "250ms" {
+		t.Errorf("timeouts = %+v", tm)
+	}
+	if tm := listed["/unlimited"].Spec.Action.Proxy.Timeouts; tm != (model.ProxyTimeouts{}) {
+		t.Errorf("0s timeouts = %+v", tm)
+	}
+}

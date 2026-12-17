@@ -2092,8 +2092,17 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 	checkIDs(es, "spec.policies", s.Policies)
 	s.HTTP.validate(es, "spec.http")
 	if m := s.Mirror; m != nil {
-		if len(m.URIs) == 0 {
-			es.add("spec.mirror.uris", "at least one path is required")
+		if len(m.URIs) == 0 && len(m.Routes) == 0 {
+			es.add("spec.mirror", "at least one path or route is required")
+		}
+		for i, mr := range m.Routes {
+			p := fmt.Sprintf("spec.mirror.routes[%d]", i)
+			if mr.Route == "" {
+				es.add(p+".route", "must not be empty")
+			}
+			if _, ok := ParsePercent(mr.Percent); mr.Percent != "" && !ok {
+				es.add(p+".percent", "must be a percentage such as 20%% or 0.5%%")
+			}
 		}
 		for i, u := range m.URIs {
 			p := fmt.Sprintf("spec.mirror.uris[%d]", i)
@@ -2284,6 +2293,8 @@ func (p *ProxyAction) validate(es *FieldErrors, path string) {
 	checkDuration(es, path+".timeouts.connect", t.Connect)
 	checkDuration(es, path+".timeouts.send", t.Send)
 	checkDuration(es, path+".timeouts.read", t.Read)
+	checkDuration(es, path+".timeouts.response", t.Response)
+	checkDuration(es, path+".timeouts.request", t.Request)
 	if r := p.Retry; r != nil {
 		for i, on := range r.On {
 			if _, ok := RetryConditions[on]; !ok {
