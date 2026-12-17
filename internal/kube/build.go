@@ -86,7 +86,9 @@ func newBuilder(w *world, listenHost string) *builder {
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
 		Headers: &model.HeadersPolicy{Request: model.HeaderOps{Set: map[string]string{
-			"Host":              "$host",
+			// The client's Host as sent, port included, as the Gateway
+			// API asks; $host would drop the port.
+			"Host":              "$http_host",
 			"X-Real-IP":         "$remote_addr",
 			"X-Forwarded-For":   "$proxy_add_x_forwarded_for",
 			"X-Forwarded-Proto": "$scheme",
@@ -108,6 +110,24 @@ func (b *builder) config() model.Config {
 			s := b.site(l, "")
 			s.site.Spec.Return = &model.ReturnAction{Status: 404}
 		}
+	}
+	// Within one path the proxy takes the first route whose conditions
+	// hold. The Gateway API ranks a method match first, then more header
+	// matches, then more query matches; ties keep the older route and rule
+	// order they were added in.
+	byID := make(map[string]*model.Route, len(b.routes))
+	for _, r := range b.routes {
+		byID[r.ID] = r
+	}
+	for _, s := range b.sites {
+		slices.SortStableFunc(s.site.Spec.Routes, func(x, y string) int {
+			mx, my := byID[x].Spec.Match, byID[y].Spec.Match
+			return cmp.Or(
+				cmp.Compare(len(my.Methods), len(mx.Methods)),
+				cmp.Compare(len(my.Headers), len(mx.Headers)),
+				cmp.Compare(len(my.Query), len(mx.Query)),
+			)
+		})
 	}
 	var c model.Config
 	for _, l := range sortedValues(b.listeners) {

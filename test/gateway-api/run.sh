@@ -1,0 +1,22 @@
+#!/bin/sh
+# Runs the Gateway API conformance suite against a cluster where the chart
+# is installed with kubernetes.gatewayClass.create=true and the Gateway API
+# experimental CRDs, writing the report to docs/conformance. The proxy
+# Service must forward ports 80, 443, 8080 and 8090.
+#
+#   test/gateway-api/run.sh [gateway-api version]
+set -eu
+version=${1:-v1.3.0}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+src=$(mktemp -d)
+trap 'rm -rf "$src"' EXIT
+git clone -q --depth 1 -b "$version" https://github.com/kubernetes-sigs/gateway-api "$src"
+cd "$src/conformance"
+go test . -run TestConformance -timeout 90m -count=1 -args \
+  --gateway-class=proxelo \
+  --conformance-profiles=GATEWAY-HTTP,GATEWAY-GRPC \
+  --supported-features=Gateway,HTTPRoute,ReferenceGrant,GRPCRoute,GatewayHTTPListenerIsolation,HTTPRouteQueryParamMatching,HTTPRouteMethodMatching,HTTPRouteResponseHeaderModification,HTTPRoutePortRedirect,HTTPRouteSchemeRedirect,HTTPRoutePathRedirect,HTTPRouteHostRewrite,HTTPRoutePathRewrite,HTTPRouteParentRefPort,HTTPRouteBackendProtocolWebSocket \
+  --organization=null-variable --project=proxelo --url=https://github.com/null-variable/proxelo \
+  --version="$(git -C "$root" describe --tags --always)" \
+  --contact=https://github.com/null-variable/proxelo/issues \
+  --report-output="$root/docs/conformance/gateway-api-$version.yaml"

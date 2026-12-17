@@ -496,22 +496,27 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 				condOf("Programmed", l.programmed, "Programmed", gen, prev),
 				cond("Conflicted", false, "NoConflicts", "", gen, prev),
 			}
-			allOK = allOK && l.accepted.ok() && l.refs.ok()
+			allOK = allOK && l.accepted.ok() && l.refs.ok() && l.programmed.ok()
 			st.Listeners = append(st.Listeners, ls)
 		}
-		acc := problem{}
-		if !r.accepted {
-			acc = problem{"Invalid", r.reason}
+		// A listener with problems does not stop the Gateway: it stays
+		// Accepted (reason ListenersNotValid) and Programmed with the rest.
+		acc := cond("Accepted", true, "Accepted", "", gen, g.Status.Conditions)
+		switch {
+		case !r.accepted:
+			acc = cond("Accepted", false, "Invalid", r.reason, gen, g.Status.Conditions)
+		case !allOK:
+			acc = cond("Accepted", true, "ListenersNotValid", "some listeners have problems; see their conditions", gen, g.Status.Conditions)
 		}
 		prog := problem{}
-		if !allOK {
-			prog = problem{"Invalid", "some listeners are not programmed"}
+		if !r.accepted {
+			prog = problem{"Invalid", r.reason}
 		}
 		if len(addrs) == 0 && k.cfg.PublishService != "" {
 			prog = problem{"AddressNotAssigned", "the Service " + k.cfg.PublishService + " has no load balancer address yet"}
 		}
 		st.Conditions = []condition{
-			condOf("Accepted", acc, "Accepted", gen, g.Status.Conditions),
+			acc,
 			condOf("Programmed", prog, "Programmed", gen, g.Status.Conditions),
 		}
 		if sameGatewayStatus(g.Status, st) {

@@ -385,7 +385,7 @@ What it serves:
 
   | Protocol | Routes | Becomes |
   |---|---|---|
-  | `HTTP` | HTTPRoute | a listener |
+  | `HTTP` | HTTPRoute, GRPCRoute (h2c) | a listener |
   | `HTTPS` (`tls.mode: Terminate`) | HTTPRoute, GRPCRoute | a TLS listener with the Secret |
   | `TLS` (`tls.mode: Passthrough`) | TLSRoute | a TCP stream routing by SNI name (`sslPreread`), TLS untouched |
   | `TCP` | TCPRoute | a TCP stream |
@@ -410,16 +410,22 @@ How Kubernetes objects map to Proxelo:
   - `RegularExpression` is an anchored regex.
   - `ImplementationSpecific` is a plain prefix.
 - **Matches**: HTTPRoute header, query and method matches become route
-  conditions.
+  conditions, ordered as the Gateway API ranks them (a method match, then
+  more header matches, then more query matches win).
 - **Filters**:
   - RequestHeaderModifier and ResponseHeaderModifier become a policy.
   - RequestRedirect becomes a redirect.
-  - URLRewrite with a hostname or `ReplaceFullPath` becomes a rewrite.
+  - URLRewrite (hostname, `ReplaceFullPath`, `ReplacePrefixMatch`)
+    becomes a rewrite; RequestRedirect's path replacements a redirect.
   - Other filters leave the rule out and are reported in the route's status.
 - **Backends**: a single backend follows the Service's ready endpoints
   through EndpointSlices. Weighted `backendRefs` go to the Services'
   cluster IPs by weight.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
+- **Listener isolation**: a request goes only to routes of the most
+  specific listener on its port whose hostname matches it.
+- **Host**: the client's Host header reaches the backend as sent, port
+  included.
 - **Unknown hosts** get a 404.
 
 Each sync is one revision, authored `kubernetes`, and only when something
@@ -433,9 +439,23 @@ changed.
   applies. Objects show what they could not use:
   - Ingresses: a Warning Event (`kubectl describe ingress`), once per
     generation.
-  - Gateways and routes: in their status conditions.
+  - Gateways and routes: in their status conditions. A listener with a
+    problem (an unknown route kind, a missing certificate) leaves the
+    Gateway `Accepted` (reason `ListenersNotValid`) and `Programmed`; the
+    other listeners serve. Routes still attach to a listener whose
+    certificate is missing and are counted, but nothing serves there.
 - **Status**: Ingress `status.loadBalancer` and Gateway `status.addresses`
   carry the proxy Service's load balancer address.
+- **Gateway API conformance** (v1.3.0, [report](conformance/gateway-api-v1.3.0.yaml), rerun with
+  `test/gateway-api/run.sh`):
+  the `GATEWAY-HTTP` and `GATEWAY-GRPC` core profiles pass, with the
+  extended features listener isolation, method and query matching,
+  response header modification, port, scheme and path redirects, host
+  and path rewrites, `parentRef` ports and WebSocket backends. gRPC
+  clients reach plain HTTP listeners over h2c. Not passed yet:
+  `GATEWAY-TLS` (a TLS passthrough listener cannot share a port with an
+  HTTPS one), HTTP/2 (h2c) backends for HTTPRoute, mirrors, timeouts and
+  backend request header modification.
 
 ## API
 

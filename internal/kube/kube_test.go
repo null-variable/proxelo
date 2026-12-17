@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -542,6 +543,103 @@ func TestStreamsAndGRPC(t *testing.T) {
 	}
 }
 
+// TestListenerProblems: a listener with problems leaves the Gateway
+// Accepted and Programmed, reports why, and still counts its routes.
+func TestListenerProblems(t *testing.T) {
+	ctx := context.Background()
+	api, k, st, _ := setup(t)
+	api.mu.Lock()
+	api.objects["/apis/networking.k8s.io/v1/ingresses"] = nil
+	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"gw","generation":1},"spec":{"gatewayClassName":"proxelo","listeners":[
+			{"name":"mixed","port":80,"protocol":"HTTP","allowedRoutes":{"kinds":[{"kind":"InvalidRoute"},{"kind":"HTTPRoute"}]}},
+			{"name":"nocert","port":443,"protocol":"HTTPS","tls":{"certificateRefs":[{"name":"missing"}]}}]}}`),
+	}
+	api.objects["/apis/gateway.networking.k8s.io/v1/httproutes"] = []any{
+		// Rules in the wrong order for the proxy's first match: the one
+		// with more header matches must come first.
+		obj(t, `{"metadata":{"namespace":"shop","name":"web"},"spec":{"parentRefs":[{"name":"gw","sectionName":"mixed"}],"hostnames":["web.example.com"],"rules":[
+			{"backendRefs":[{"name":"web","port":80}]},
+			{"matches":[{"headers":[{"name":"version","value":"two"}]}],"backendRefs":[{"name":"web","port":80}]},
+			{"matches":[{"headers":[{"name":"version","value":"two"},{"name":"color","value":"orange"}]}],"backendRefs":[{"name":"web","port":80}]},
+			{"matches":[{"method":"POST"}],"backendRefs":[{"name":"web","port":80}]}]}}`),
+		obj(t, `{"metadata":{"namespace":"shop","name":"secure"},"spec":{"parentRefs":[{"name":"gw","sectionName":"nocert"}],"rules":[{"backendRefs":[{"name":"missing","port":80}]}]}}`),
+	}
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var patch struct{ Status gatewayStatus }
+	if err := json.Unmarshal([]byte(mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/gateways/gw/status"])), &patch); err != nil {
+		t.Fatal(err)
+	}
+	gw := patch.Status
+	conds := func(cs []condition) string {
+		var out []string
+		for _, c := range cs {
+			out = append(out, c.Type+"="+c.Status+"/"+c.Reason)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := conds(gw.Conditions); got != "Accepted=True/ListenersNotValid Programmed=True/Programmed" {
+		t.Errorf("gateway = %s", got)
+	}
+	want := map[string]string{
+		// The valid kind is still taken and its route served.
+		"mixed": "Accepted=True/Accepted ResolvedRefs=False/InvalidRouteKinds Programmed=True/Programmed Conflicted=False/NoConflicts kinds=[HTTPRoute] attached=1",
+		// Not served, but the route is attached.
+		"nocert": "Accepted=True/Accepted ResolvedRefs=False/InvalidCertificateRef Programmed=False/Invalid Conflicted=False/NoConflicts kinds=[HTTPRoute GRPCRoute] attached=1",
+	}
+	for _, l := range gw.Listeners {
+		var kinds []string
+		for _, k := range l.SupportedKinds {
+			kinds = append(kinds, k.Kind)
+		}
+		if got := fmt.Sprintf("%s kinds=%v attached=%d", conds(l.Conditions), kinds, l.AttachedRoutes); got != want[l.Name] {
+			t.Errorf("listener %s = %s", l.Name, got)
+		}
+	}
+	// The route on the listener that serves nothing still reports its
+	// unresolved backend.
+	if hr := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/httproutes/secure/status"]); !strings.Contains(hr, `"reason":"BackendNotFound","status":"False","type":"ResolvedRefs"`) {
+		t.Errorf("secure status = %s", hr)
+	}
+	head, _ := st.Head(ctx)
+	var hosts []string
+	for _, s := range head.Sites {
+		for _, h := range s.Spec.Hostnames {
+			hosts = append(hosts, h.Value)
+		}
+	}
+	if !slices.Equal(hosts, []string{"web.example.com"}) {
+		t.Errorf("served hosts = %v", hosts)
+	}
+	routes := map[string]*model.Route{}
+	for _, r := range head.Routes {
+		routes[r.ID] = r
+	}
+	var order []string
+	for _, s := range head.Sites {
+		for _, id := range s.Spec.Routes {
+			m := routes[id].Spec.Match
+			order = append(order, fmt.Sprintf("m%d h%d", len(m.Methods), len(m.Headers)))
+		}
+	}
+	if want := []string{"m1 h0", "m0 h2", "m0 h1", "m0 h0"}; !slices.Equal(order, want) {
+		t.Errorf("route order = %v, want %v", order, want)
+	}
+	for _, p := range head.Policies {
+		if h := p.Spec.Headers; h != nil && h.Request.Set["Host"] != "$http_host" {
+			t.Errorf("Host forwarded as %q", h.Request.Set["Host"])
+		}
+	}
+	for _, l := range head.Listeners {
+		if strings.HasSuffix(l.Spec.Address, ":443") {
+			t.Errorf("listener without a certificate serves: %+v", l.Spec)
+		}
+	}
+}
+
 func TestWatch(t *testing.T) {
 	var gotRV []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -710,5 +808,71 @@ func TestEnsureNodeSecret(t *testing.T) {
 	}
 	if made != 2 || len(api.puts) != 3 {
 		t.Errorf("fingerprint change: %d tokens, %d writes", made, len(api.puts))
+	}
+}
+
+// TestReplacePrefix checks ReplacePrefixMatch against the Gateway API's
+// table, through the rewrite rule it becomes.
+func TestReplacePrefix(t *testing.T) {
+	str := func(s string) *string { return &s }
+	for _, c := range []struct{ prefix, with, path, want string }{
+		{"/foo", "/xyz", "/foo/bar", "/xyz/bar"},
+		{"/foo", "/xyz/", "/foo/bar", "/xyz/bar"},
+		{"/foo/", "/xyz", "/foo/bar", "/xyz/bar"},
+		{"/foo", "/xyz", "/foo", "/xyz"},
+		{"/foo", "/xyz", "/foo/", "/xyz/"},
+		{"/foo", "", "/foo/bar", "/bar"},
+		{"/foo", "", "/foo/", "/"},
+		{"/foo", "", "/foo", "/"},
+		{"/foo", "/", "/foo/", "/"},
+		{"/foo", "/", "/foo", "/"},
+	} {
+		rule := httpRouteRule{Filters: []httpFilter{{Type: "URLRewrite"}}}
+		rule.Filters[0].URLRewrite = &struct {
+			Hostname *string       `json:"hostname,omitempty"`
+			Path     *pathModifier `json:"path,omitempty"`
+		}{Path: &pathModifier{Type: "ReplacePrefixMatch", ReplacePrefixMatch: str(c.with)}}
+		m := httpRouteMatch{Path: &struct {
+			Type  *string `json:"type,omitempty"`
+			Value *string `json:"value,omitempty"`
+		}{Type: str("PathPrefix"), Value: str(c.prefix)}}
+		var spec model.RouteSpec
+		if p := replacePrefix(rule, m, &spec); !p.ok() {
+			t.Fatal(p)
+		}
+		got := c.path
+		for _, rw := range spec.Rewrite {
+			re := regexp.MustCompile(rw.Regex)
+			if sm := re.FindStringSubmatch(got); sm != nil {
+				rest := ""
+				if len(sm) > 1 {
+					rest = sm[1]
+				}
+				got = strings.ReplaceAll(rw.Replacement, "$1", rest)
+				break
+			}
+		}
+		if got != c.want {
+			t.Errorf("%s with %q on %s = %s, want %s", c.prefix, c.with, c.path, got, c.want)
+		}
+	}
+}
+
+func TestIsolate(t *testing.T) {
+	l := &model.Listener{}
+	str := func(s string) *string { return &s }
+	mk := func(h *string) acceptedListener { return acceptedListener{l: l, spec: gatewayListener{Hostname: h}} }
+	all := []acceptedListener{mk(nil), mk(str("*.example.com")), mk(str("*.foo.example.com")), mk(str("abc.foo.example.com"))}
+	hosts := []string{"bar.com", "*.example.com", "x.example.com", "x.foo.example.com", "abc.foo.example.com"}
+	// Each listener keeps the names no more specific one claims.
+	for i, want := range [][]string{
+		{"bar.com"},
+		{"*.example.com", "x.example.com"},
+		{"x.foo.example.com"},
+		{"abc.foo.example.com"},
+	} {
+		if got := isolate(all[i], hostnames(all[i].spec.Hostname, hosts), all); !slices.Equal(got, want) {
+			t.Errorf("listener %d: %v, want %v", i, got, want)
+		}
 	}
 }

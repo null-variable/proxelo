@@ -282,20 +282,22 @@ type grpcRoute struct {
 	Spec     struct {
 		ParentRefs []parentRef `json:"parentRefs,omitempty"`
 		Hostnames  []string    `json:"hostnames,omitempty"`
-		Rules      []struct {
-			Matches []struct {
-				Method *struct {
-					Type    *string `json:"type,omitempty"`
-					Service *string `json:"service,omitempty"`
-					Method  *string `json:"method,omitempty"`
-				} `json:"method,omitempty"`
-				Headers []valueMatch `json:"headers,omitempty"`
-			} `json:"matches,omitempty"`
-			Filters     []httpFilter `json:"filters,omitempty"`
-			BackendRefs []backendRef `json:"backendRefs,omitempty"`
-		} `json:"rules,omitempty"`
+		Rules      []grpcRule  `json:"rules,omitempty"`
 	} `json:"spec"`
 	Status routeStatus `json:"status"`
+}
+
+type grpcRule struct {
+	Matches []struct {
+		Method *struct {
+			Type    *string `json:"type,omitempty"`
+			Service *string `json:"service,omitempty"`
+			Method  *string `json:"method,omitempty"`
+		} `json:"method,omitempty"`
+		Headers []valueMatch `json:"headers,omitempty"`
+	} `json:"matches,omitempty"`
+	Filters     []httpFilter `json:"filters,omitempty"`
+	BackendRefs []backendRef `json:"backendRefs,omitempty"`
 }
 
 // l4Route is a TLSRoute, TCPRoute or UDPRoute: hostnames only on TLSRoute.
@@ -304,11 +306,13 @@ type l4Route struct {
 	Spec     struct {
 		ParentRefs []parentRef `json:"parentRefs,omitempty"`
 		Hostnames  []string    `json:"hostnames,omitempty"`
-		Rules      []struct {
-			BackendRefs []backendRef `json:"backendRefs,omitempty"`
-		} `json:"rules,omitempty"`
+		Rules      []l4Rule    `json:"rules,omitempty"`
 	} `json:"spec"`
 	Status routeStatus `json:"status"`
+}
+
+type l4Rule struct {
+	BackendRefs []backendRef `json:"backendRefs,omitempty"`
 }
 
 type backendRef struct {

@@ -54,11 +54,14 @@ type acceptedListener struct {
 	stream *streamBuild    // TLS passthrough, TCP and UDP
 	res    *listenerResult
 	cert   *model.Certificate
+	// inert listeners have unresolved references: routes attach to them
+	// and are counted, as the Gateway API asks, but nothing serves.
+	inert bool
 }
 
 // protocolKinds are the route kinds each listener protocol takes.
 var protocolKinds = map[string][]string{
-	"HTTP":  {"HTTPRoute"},
+	"HTTP":  {"HTTPRoute", "GRPCRoute"}, // gRPC over h2c
 	"HTTPS": {"HTTPRoute", "GRPCRoute"},
 	"TLS":   {"TLSRoute"},
 	"TCP":   {"TCPRoute"},
@@ -109,8 +112,11 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 			lr, a, ok := b.gatewayListener(g, ls)
 			if ok {
 				accepted = append(accepted, a)
+			} else if lr.accepted.ok() && len(lr.kinds) > 0 {
+				a.inert = true
+				accepted = append(accepted, a)
 			}
-			if !lr.accepted.ok() || !lr.refs.ok() {
+			if !ok {
 				lr.programmed = problem{"Invalid", "the listener is not programmed"}
 			}
 			res.listeners = append(res.listeners, lr)
@@ -146,14 +152,17 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 		lr.kinds = append(lr.kinds, routeGroupKind{Group: gatewayGroup, Kind: k})
 	}
 	if ls.AllowedRoutes != nil && len(ls.AllowedRoutes.Kinds) > 0 {
+		// Any kind it cannot take makes ResolvedRefs false; the listener
+		// still serves the kinds it can.
 		lr.kinds = nil
 		for _, k := range ls.AllowedRoutes.Kinds {
 			if slices.Contains(supported, k.Kind) && (k.Group == nil || *k.Group == gatewayGroup) {
 				lr.kinds = append(lr.kinds, routeGroupKind{Group: gatewayGroup, Kind: k.Kind})
+			} else {
+				lr.refs = problem{"InvalidRouteKinds", fmt.Sprintf("a %s listener takes %s", ls.Protocol, strings.Join(supported, " and "))}
 			}
 		}
 		if len(lr.kinds) == 0 {
-			lr.refs = problem{"InvalidRouteKinds", fmt.Sprintf("a %s listener takes %s", ls.Protocol, strings.Join(supported, " and "))}
 			return lr, acceptedListener{}, false
 		}
 	}
@@ -298,7 +307,50 @@ func hostnames(listener *string, route []string) []string {
 			out = append(out, l)
 		}
 	}
+	// Several route wildcards can narrow to the listener's one name.
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// isolate drops the hosts a more specific listener on the same port
+// claims (listener isolation): a request for abc.foo.example.com is only
+// routed by the routes of a listener for that name, even when a listener
+// for *.example.com or without a hostname takes routes naming it.
+func isolate(a acceptedListener, hosts []string, listeners []acceptedListener) []string {
+	mine := ""
+	if a.spec.Hostname != nil {
+		mine = *a.spec.Hostname
+	}
+	var out []string
+	for _, h := range hosts {
+		taken := false
+		for _, o := range listeners {
+			if o.l != a.l || o.spec.Hostname == nil || *o.spec.Hostname == "" || *o.spec.Hostname == mine {
+				continue
+			}
+			oh := *o.spec.Hostname
+			if specificity(oh) > specificity(mine) && (oh == h || wildMatch(oh, h)) {
+				taken = true
+				break
+			}
+		}
+		if !taken {
+			out = append(out, h)
+		}
+	}
 	return out
+}
+
+// specificity ranks listener hostnames: none, then wildcards by length,
+// then exact names.
+func specificity(h string) int {
+	switch {
+	case h == "":
+		return 0
+	case strings.HasPrefix(h, "*."):
+		return 1 + len(h)
+	}
+	return 1 << 20
 }
 
 // wildMatch reports whether the wildcard pattern "*.x" covers host.
@@ -309,9 +361,18 @@ func wildMatch(pattern, host string) bool {
 
 // attach finds the accepted listeners a route of kind is a child of and
 // calls add with each and the hostnames it serves there (nil for an L4
-// route without hostnames); add returns a backend problem. It returns the
-// route's result per parentRef of Proxelo's Gateways.
-func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHosts []string, listeners []acceptedListener, add func(a acceptedListener, hosts []string) problem) []routeResult {
+// route without hostnames); add returns a backend problem. refs are the
+// route's backendRefs per rule, checked on listeners that serve nothing.
+// It returns the route's result per parentRef of Proxelo's Gateways.
+func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHosts []string, refs [][]backendRef, listeners []acceptedListener, add func(a acceptedListener, hosts []string) problem) []routeResult {
+	check := func() problem {
+		for _, r := range refs {
+			if _, p := b.backends(m, kind, r); !p.ok() {
+				return p
+			}
+		}
+		return problem{}
+	}
 	ns := m.Namespace
 	var out []routeResult
 	for _, pr := range parents {
@@ -352,9 +413,20 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 				if hosts = hostnames(a.spec.Hostname, routeHosts); len(hosts) == 0 {
 					continue
 				}
+				if a.l != nil {
+					hosts = isolate(a, hosts, listeners)
+				}
 			}
 			attached++
 			a.res.attached++
+			if a.inert {
+				// Nothing serves here, but the route's own references
+				// are still reported.
+				if p := check(); !p.ok() && rr.refs.ok() {
+					rr.refs = p
+				}
+				continue
+			}
 			if p := add(a, hosts); !p.ok() && rr.refs.ok() {
 				rr.refs = p
 			}
@@ -372,6 +444,14 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 	return out
 }
 
+func ruleRefs[R any](rules []R, refs func(R) []backendRef) [][]backendRef {
+	out := make([][]backendRef, len(rules))
+	for i, r := range rules {
+		out[i] = refs(r)
+	}
+	return out
+}
+
 func sortedRoutes[T any](items []T, meta func(*T) objectMeta) []*T {
 	out := make([]*T, len(items))
 	for i := range items {
@@ -384,7 +464,7 @@ func sortedRoutes[T any](items []T, meta func(*T) objectMeta) []*T {
 func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]routeResult) {
 	for _, hr := range sortedRoutes(b.w.routes, func(r *httpRoute) objectMeta { return r.Metadata }) {
 		source := "HTTPRoute/" + hr.Metadata.key()
-		rs := b.attach("HTTPRoute", hr.Metadata, hr.Spec.ParentRefs, hr.Spec.Hostnames, listeners, func(a acceptedListener, hosts []string) problem {
+		rs := b.attach("HTTPRoute", hr.Metadata, hr.Spec.ParentRefs, hr.Spec.Hostnames, ruleRefs(hr.Spec.Rules, func(r httpRouteRule) []backendRef { return r.BackendRefs }), listeners, func(a acceptedListener, hosts []string) problem {
 			var first problem
 			for _, h := range hosts {
 				s := b.site(a.l, h)
@@ -408,7 +488,7 @@ func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]
 func (b *builder) grpcRoutes(listeners []acceptedListener, results map[string][]routeResult) {
 	for _, gr := range sortedRoutes(b.w.grpcRoutes, func(r *grpcRoute) objectMeta { return r.Metadata }) {
 		source := "GRPCRoute/" + gr.Metadata.key()
-		rs := b.attach("GRPCRoute", gr.Metadata, gr.Spec.ParentRefs, gr.Spec.Hostnames, listeners, func(a acceptedListener, hosts []string) problem {
+		rs := b.attach("GRPCRoute", gr.Metadata, gr.Spec.ParentRefs, gr.Spec.Hostnames, ruleRefs(gr.Spec.Rules, func(r grpcRule) []backendRef { return r.BackendRefs }), listeners, func(a acceptedListener, hosts []string) problem {
 			var first problem
 			for _, h := range hosts {
 				s := b.site(a.l, h)
@@ -495,7 +575,7 @@ func (b *builder) grpcRuleSpec(m objectMeta, filters []httpFilter, refs []backen
 func (b *builder) l4Routes(kind string, routes []l4Route, listeners []acceptedListener, results map[string][]routeResult) {
 	for _, r := range sortedRoutes(routes, func(r *l4Route) objectMeta { return r.Metadata }) {
 		source := kind + "/" + r.Metadata.key()
-		rs := b.attach(kind, r.Metadata, r.Spec.ParentRefs, r.Spec.Hostnames, listeners, func(a acceptedListener, hosts []string) problem {
+		rs := b.attach(kind, r.Metadata, r.Spec.ParentRefs, r.Spec.Hostnames, ruleRefs(r.Spec.Rules, func(r l4Rule) []backendRef { return r.BackendRefs }), listeners, func(a acceptedListener, hosts []string) problem {
 			if len(r.Spec.Rules) == 0 {
 				return problem{}
 			}
@@ -540,12 +620,76 @@ func (b *builder) rules(s *siteBuild, hr *httpRoute, source string) problem {
 			matches = []httpRouteMatch{{}}
 		}
 		for mi, m := range matches {
+			spec := spec
+			if p := replacePrefix(rule, m, &spec); !p.ok() && first.ok() {
+				first = p
+			}
 			for _, match := range b.match(m) {
 				b.route(s, match, spec, fmt.Sprintf("%s/%d/%d", source, ri, mi), source)
 			}
 		}
 	}
 	return first
+}
+
+// replacePrefix applies a ReplacePrefixMatch of the rule's URLRewrite or
+// RequestRedirect, which depends on the match's path prefix, to spec.
+func replacePrefix(rule httpRouteRule, m httpRouteMatch, spec *model.RouteSpec) problem {
+	var with *string
+	redirect := false
+	for _, f := range rule.Filters {
+		switch {
+		case f.Type == "URLRewrite" && f.URLRewrite != nil && f.URLRewrite.Path != nil:
+			with = f.URLRewrite.Path.ReplacePrefixMatch
+		case f.Type == "RequestRedirect" && f.RequestRedirect != nil && f.RequestRedirect.Path != nil:
+			with, redirect = f.RequestRedirect.Path.ReplacePrefixMatch, true
+		}
+	}
+	if with == nil {
+		return problem{}
+	}
+	prefix := "/"
+	if m.Path != nil && m.Path.Value != nil {
+		prefix = *m.Path.Value
+	}
+	if m.Path != nil && m.Path.Type != nil && *m.Path.Type != "PathPrefix" {
+		return problem{"UnsupportedValue", "replacePrefixMatch needs a PathPrefix match"}
+	}
+	// What follows the prefix ($1) keeps its leading "/", so /foo/bar
+	// with prefix /foo and replacement /xyz becomes /xyz/bar; an empty
+	// rest leaves the replacement, or "/" for an empty one.
+	regex := "^" + regexp.QuoteMeta(strings.TrimRight(prefix, "/")) + "(/.*)?$"
+	repl := strings.TrimRight(*with, "/")
+	if !redirect {
+		spec.Rewrite = append(spec.Rewrite,
+			model.Rewrite{Regex: regex, Replacement: repl + "$1", Flag: model.RewriteBreak})
+		if repl == "" {
+			// "/foo" with nothing left: the path is "/".
+			spec.Rewrite = append([]model.Rewrite{{Regex: "^" + regexp.QuoteMeta(strings.TrimRight(prefix, "/")) + "/?$", Replacement: "/", Flag: model.RewriteBreak}}, spec.Rewrite...)
+		}
+		return problem{}
+	}
+	// The redirect's Location is the return text with the path
+	// replaced; the rest of it (scheme, host, port) stays.
+	ret := spec.Action.Return
+	if ret == nil {
+		return problem{}
+	}
+	base := strings.TrimSuffix(ret.Text, "$request_uri")
+	flag := model.RewriteRedirect
+	if ret.Status == 301 {
+		flag = model.RewritePermanent
+	}
+	path := repl + "$1"
+	if repl == "" {
+		path = "$1"
+	}
+	rw := model.Rewrite{Regex: regex, Replacement: base + path, Flag: flag}
+	if repl == "" {
+		spec.Rewrite = append(spec.Rewrite, model.Rewrite{Regex: "^" + regexp.QuoteMeta(strings.TrimRight(prefix, "/")) + "/?$", Replacement: base + "/", Flag: flag})
+	}
+	spec.Rewrite = append(spec.Rewrite, rw)
+	return problem{}
 }
 
 // match converts an HTTPRoute match; a path prefix gives two routes, as
@@ -596,12 +740,12 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, source
 		switch f.Type {
 		case "RequestHeaderModifier":
 			if f.RequestHeaderModifier != nil {
-				policyOps.Request = headerOps(*f.RequestHeaderModifier)
+				mergeOps(&policyOps.Request, headerOps(*f.RequestHeaderModifier))
 				hasHeaders = true
 			}
 		case "ResponseHeaderModifier":
 			if f.ResponseHeaderModifier != nil {
-				policyOps.Response = headerOps(*f.ResponseHeaderModifier)
+				mergeOps(&policyOps.Response, headerOps(*f.ResponseHeaderModifier))
 				hasHeaders = true
 			}
 		case "RequestRedirect":
@@ -715,6 +859,20 @@ func (b *builder) backends(m objectMeta, kind string, refs []backendRef) ([]back
 func (b *builder) unavailable(spec model.RouteSpec) model.RouteSpec {
 	spec.Action = model.Action{Type: model.ActionReturn, Return: &model.ReturnAction{Status: 500}}
 	return spec
+}
+
+// mergeOps adds the operations of o to dst; filters of one rule combine
+// (a URLRewrite hostname and a RequestHeaderModifier both set request
+// headers).
+func mergeOps(dst *model.HeaderOps, o model.HeaderOps) {
+	for k, v := range o.Set {
+		if dst.Set == nil {
+			dst.Set = map[string]string{}
+		}
+		dst.Set[k] = v
+	}
+	dst.Add = append(dst.Add, o.Add...)
+	dst.Remove = append(dst.Remove, o.Remove...)
 }
 
 func headerOps(m headerModifier) model.HeaderOps {
