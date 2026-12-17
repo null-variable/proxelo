@@ -137,6 +137,14 @@ func (b *builder) config() model.Config {
 			)
 		})
 	}
+	// A passthrough stream on an HTTPS listener's port gives up its own
+	// address: the listener hands it the connections whose SNI it routes.
+	for key, l := range b.listeners {
+		if st, ok := b.streams["tcp/"+key]; ok && l.Spec.TLS != nil && len(st.st.Spec.Routes) > 0 {
+			l.Spec.Passthrough = st.st.ID
+			st.st.Spec.Address = ""
+		}
+	}
 	var c model.Config
 	for _, l := range sortedValues(b.listeners) {
 		c.Listeners = append(c.Listeners, l)
@@ -208,7 +216,8 @@ func (b *builder) listener(port int32, tls bool) (*model.Listener, bool) {
 	if l, ok := b.listeners[key]; ok {
 		return l, (l.Spec.TLS != nil) == tls
 	}
-	if _, ok := b.streams["tcp/"+key]; ok {
+	// HTTPS shares its port with TLS passthrough, told apart by SNI.
+	if st, ok := b.streams["tcp/"+key]; ok && !(tls && st.st.Spec.SSLPreread) {
 		return nil, false
 	}
 	kind := "http"
@@ -233,7 +242,7 @@ func (b *builder) stream(port int32, protocol string) (*streamBuild, bool) {
 	net := "tcp"
 	if protocol == "udp" {
 		net = "udp"
-	} else if _, ok := b.listeners[key]; ok {
+	} else if l, ok := b.listeners[key]; ok && !(protocol == "tls" && l.Spec.TLS != nil) {
 		return nil, false
 	}
 	if st, ok := b.streams[net+"/"+key]; ok {

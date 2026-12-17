@@ -352,16 +352,36 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		tcp.claim(fmt.Sprintf("listeners[%s].spec.address", l.ID), "listener "+l.ID, l.Spec.Address, l.Spec.Nodes)
 	}
 	udp := &bound{c: c}
-	streams := newIndex(c, "streams", cfg.Streams).items
+	streamIx := newIndex(c, "streams", cfg.Streams)
+	streams := streamIx.items
 	for _, st := range streams {
 		b := tcp
 		if st.Spec.Protocol == model.StreamUDP {
 			b = udp
 		}
-		b.claim(fmt.Sprintf("streams[%s].spec.address", st.ID), "stream "+st.ID, st.Spec.Address, st.Spec.Nodes)
+		if st.Spec.Address != "" {
+			b.claim(fmt.Sprintf("streams[%s].spec.address", st.ID), "stream "+st.ID, st.Spec.Address, st.Spec.Nodes)
+		}
 	}
 	(&site{c: c, upstreams: upstreams, policies: policies, snap: snap, logs: logs, zones: zs}).
 		streams(streams, cert)
+	// Streams compile in index order, so an index is also their position.
+	for i, l := range listeners.items {
+		id := l.Spec.Passthrough
+		if id == "" {
+			continue
+		}
+		path := fmt.Sprintf("listeners[%s].spec.passthrough", l.ID)
+		si, ok := streamIx.resolve(c, path, "stream", id)
+		if !ok {
+			continue
+		}
+		if st := streams[si]; st.Spec.Protocol == model.StreamUDP || !st.Spec.SSLPreread {
+			c.add(path, "stream %q must be tcp with sslPreread", id)
+			continue
+		}
+		snap.Listeners[i].Passthrough = proto.Uint32(si)
+	}
 	mails := newIndex(c, "mails", cfg.Mails).items
 	for _, m := range mails {
 		tcp.claim(fmt.Sprintf("mails[%s].spec.address", m.ID), "mail "+m.ID, m.Spec.Address, m.Spec.Nodes)

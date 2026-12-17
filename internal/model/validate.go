@@ -125,6 +125,9 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 		es.add("spec.address", "%s", err)
 	}
 	s.Socket.validate(es, "spec.socket")
+	if s.Passthrough != "" && s.TLS == nil {
+		es.add("spec.passthrough", "requires tls")
+	}
 	if t := s.TLS; t != nil {
 		checkTLSVersions(es, "spec.tls", t.MinVersion, t.MaxVersion)
 		if t.DHParams != "" {
@@ -224,7 +227,11 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	checkNodes(es, s.Nodes)
 	s.Socket.validate(es, "spec.socket")
 	s.ListenSocket.validate(es, "spec.listenSocket")
-	if err := checkHostPort(s.Address); err != "" {
+	if s.Address == "" {
+		if s.Protocol == StreamUDP || !s.SSLPreread {
+			es.add("spec.address", "is required unless a tcp stream with sslPreread serves a listener's passthrough")
+		}
+	} else if err := checkHostPort(s.Address); err != "" {
 		es.add("spec.address", "%s", err)
 	}
 	switch s.Protocol {

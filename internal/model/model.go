@@ -109,6 +109,11 @@ type ListenerSpec struct {
 	DefaultSite string `json:"defaultSite,omitempty"`
 	// TLS termination. Nil: plain TCP.
 	TLS *ListenerTLS `json:"tls,omitempty"`
+	// Stream ID for TLS passthrough on this port; requires tls. A client
+	// whose SNI name one of the stream's routes matches is handed to that
+	// stream with its TLS untouched; others are terminated here. The
+	// stream must be TCP with sslPreread and usually has no address.
+	Passthrough string `json:"passthrough,omitempty"`
 	// Offer HTTP/2 through ALPN; requires TLS.
 	HTTP2 bool `json:"http2,omitempty"`
 	// Streams an HTTP/2 connection may have open at once
@@ -2306,8 +2311,9 @@ const (
 
 type StreamSpec struct {
 	// host:port. A TCP stream must not share it with a listener on the
-	// same node.
-	Address string `json:"address"`
+	// same node. Empty: bound nowhere; a TCP stream with sslPreread then
+	// serves only the TLS passthrough of the listeners naming it.
+	Address string `json:"address,omitempty"`
 	// Node IDs of the proxies that serve this (their --node-id); empty:
 	// every proxy. The same address may be used again for other nodes.
 	Nodes []string `json:"nodes,omitempty"`

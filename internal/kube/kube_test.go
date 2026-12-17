@@ -453,7 +453,8 @@ func TestStreamsAndGRPC(t *testing.T) {
 			{"name":"db","port":5432,"protocol":"TCP"},
 			{"name":"dns","port":5353,"protocol":"UDP"},
 			{"name":"grpc","port":9443,"protocol":"HTTPS","tls":{"certificateRefs":[{"name":"shop-tls"}]}},
-			{"name":"bad","port":8444,"protocol":"TLS","tls":{"mode":"Terminate"}}]}}`),
+			{"name":"bad","port":8444,"protocol":"TLS","tls":{"mode":"Terminate"}},
+			{"name":"web","port":8443,"protocol":"HTTPS","tls":{"certificateRefs":[{"name":"shop-tls"}]}}]}}`),
 	}
 	api.objects["/apis/gateway.networking.k8s.io/v1alpha2/tlsroutes"] = []any{
 		obj(t, `{"metadata":{"namespace":"shop","name":"a","creationTimestamp":"2027-01-01T00:00:00Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"hostnames":["a.example.com","*.b.example.com"],"rules":[{"backendRefs":[{"name":"api","port":8080}]}]}}`),
@@ -467,6 +468,9 @@ func TestStreamsAndGRPC(t *testing.T) {
 	}
 	api.objects["/apis/gateway.networking.k8s.io/v1alpha2/udproutes"] = []any{
 		obj(t, `{"metadata":{"namespace":"shop","name":"dns"},"spec":{"parentRefs":[{"name":"l4","sectionName":"dns"}],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`),
+	}
+	api.objects["/apis/gateway.networking.k8s.io/v1/httproutes"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"site"},"spec":{"parentRefs":[{"name":"l4","sectionName":"web"}],"hostnames":["www.example.com"],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`),
 	}
 	api.objects["/apis/gateway.networking.k8s.io/v1/grpcroutes"] = []any{
 		obj(t, `{"metadata":{"namespace":"shop","name":"rpc"},"spec":{"parentRefs":[{"name":"l4","sectionName":"grpc"}],"hostnames":["rpc.example.com"],"rules":[
@@ -492,9 +496,20 @@ func TestStreamsAndGRPC(t *testing.T) {
 	if len(streams) != 3 {
 		t.Fatalf("streams = %v", keys(streams))
 	}
-	pass := streams["0.0.0.0:8443"]
-	if !pass.Spec.SSLPreread || pass.Spec.Protocol != model.StreamTCP {
-		t.Errorf("passthrough = %+v", pass.Spec)
+	// The passthrough stream shares 8443 with the HTTPS listener, which
+	// hands it the connections it routes by SNI.
+	pass := streams[""]
+	if pass == nil || !pass.Spec.SSLPreread || pass.Spec.Protocol != model.StreamTCP {
+		t.Fatalf("passthrough = %+v; streams %q", pass, keys(streams))
+	}
+	var shared *model.Listener
+	for _, l := range head.Listeners {
+		if l.Spec.Address == "0.0.0.0:8443" {
+			shared = l
+		}
+	}
+	if shared == nil || shared.Spec.TLS == nil || shared.Spec.Passthrough != pass.ID {
+		t.Errorf("listener on 8443 = %+v", shared)
 	}
 	var got []string
 	for _, r := range pass.Spec.Routes {

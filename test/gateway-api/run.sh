@@ -14,8 +14,8 @@ git clone -q --depth 1 -b "$version" https://github.com/kubernetes-sigs/gateway-
 cd "$src/conformance"
 go test . -run TestConformance -timeout 90m -count=1 -args \
   --gateway-class=proxelo \
-  --conformance-profiles=GATEWAY-HTTP,GATEWAY-GRPC \
-  --supported-features=Gateway,HTTPRoute,ReferenceGrant,GRPCRoute,GatewayHTTPListenerIsolation,HTTPRouteQueryParamMatching,HTTPRouteMethodMatching,HTTPRouteResponseHeaderModification,HTTPRoutePortRedirect,HTTPRouteSchemeRedirect,HTTPRoutePathRedirect,HTTPRouteHostRewrite,HTTPRoutePathRewrite,HTTPRouteParentRefPort,HTTPRouteBackendProtocolWebSocket,HTTPRouteBackendProtocolH2C,HTTPRouteRequestMirror,HTTPRouteRequestMultipleMirrors,HTTPRouteRequestPercentageMirror,HTTPRouteRequestTimeout,HTTPRouteBackendTimeout,HTTPRouteBackendRequestHeaderModification \
+  --conformance-profiles=GATEWAY-HTTP,GATEWAY-GRPC,GATEWAY-TLS \
+  --supported-features=Gateway,HTTPRoute,ReferenceGrant,GRPCRoute,TLSRoute,GatewayHTTPListenerIsolation,HTTPRouteQueryParamMatching,HTTPRouteMethodMatching,HTTPRouteResponseHeaderModification,HTTPRoutePortRedirect,HTTPRouteSchemeRedirect,HTTPRoutePathRedirect,HTTPRouteHostRewrite,HTTPRoutePathRewrite,HTTPRouteParentRefPort,HTTPRouteBackendProtocolWebSocket,HTTPRouteBackendProtocolH2C,HTTPRouteRequestMirror,HTTPRouteRequestMultipleMirrors,HTTPRouteRequestPercentageMirror,HTTPRouteRequestTimeout,HTTPRouteBackendTimeout,HTTPRouteBackendRequestHeaderModification \
   --organization=null-variable --project=proxelo --url=https://github.com/null-variable/proxelo \
   --version="$(git -C "$root" describe --tags --always)" \
   --contact=https://github.com/null-variable/proxelo/issues \

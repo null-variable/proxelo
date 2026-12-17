@@ -401,6 +401,10 @@ What it serves:
     The backends are spoken to with gRPC (h2c).
   - A TLSRoute's hostnames are its SNI names. On one port the older route
     keeps a name; a TLSRoute without hostnames takes the rest.
+  - `TLS` and `HTTPS` listeners may share a port. The HTTPS listener's
+    `passthrough` then names the TLS stream, which has no address of its
+    own: the listener peeks the ClientHello, hands the names TLSRoutes
+    serve to the stream with TLS untouched, and terminates the rest.
   - TCPRoute and UDPRoute take the first rule's backends; one route per
     listener.
   - `allowedRoutes`, listener hostnames and `sectionName` apply.
@@ -462,14 +466,13 @@ changed.
   carry the proxy Service's load balancer address.
 - **Gateway API conformance** (v1.3.0, [report](conformance/gateway-api-v1.3.0.yaml), rerun with
   `test/gateway-api/run.sh`):
-  the `GATEWAY-HTTP` and `GATEWAY-GRPC` core profiles pass, with the
+  the `GATEWAY-HTTP`, `GATEWAY-GRPC` and `GATEWAY-TLS` core profiles pass, with the
   extended features listener isolation, method and query matching,
   response header modification, port, scheme and path redirects, host
   and path rewrites, `parentRef` ports, WebSocket and h2c backends,
   request mirrors (several, and by percentage), request and backend
   timeouts, and header modification per backend. gRPC clients reach plain
-  HTTP listeners over h2c. Not passed yet: `GATEWAY-TLS` (a TLS
-  passthrough listener cannot share a port with an HTTPS one).
+  HTTP listeners over h2c.
 
 ## API
 

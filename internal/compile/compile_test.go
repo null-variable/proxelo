@@ -2130,6 +2130,46 @@ func TestStreamExtras(t *testing.T) {
 	}
 }
 
+// A TLS listener's passthrough names an addressless sslPreread stream by
+// index; the stream binds nothing, so it claims no address.
+func TestListenerPassthrough(t *testing.T) {
+	cfg := validConfig()
+	up := cfg.Upstreams[0].ID
+	cfg.Listeners[0].Spec.TLS = &model.ListenerTLS{}
+	cfg.Listeners[0].Spec.Passthrough = "st_b"
+	cfg.Streams = []*model.Stream{
+		{Meta: meta("st_a", "a"), Spec: model.StreamSpec{Address: "127.0.0.1:9000", Routes: []model.StreamRoute{{Upstream: up}}}},
+		{Meta: meta("st_b", "b"), Spec: model.StreamSpec{SSLPreread: true, Routes: []model.StreamRoute{{Upstream: up,
+			ServerNames: []model.HostMatch{{Type: model.HostExact, Value: "db.example.com"}}}}}},
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if l := snap.GetListeners()[0]; l.Passthrough == nil || l.GetPassthrough() != 1 || snap.GetStreams()[1].GetAddress() != "" {
+		t.Errorf("listener = %v, streams = %v", l, snap.GetStreams())
+	}
+
+	cfg.Streams[1].Spec.SSLPreread = false
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "spec.address: is required unless") {
+		t.Errorf("addressless without sslPreread: %v", err)
+	}
+	cfg.Listeners[0].Spec.Passthrough = "st_a"
+	cfg.Streams[1].Spec.SSLPreread = true
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), `passthrough: stream "st_a" must be tcp with sslPreread`) {
+		t.Errorf("plain stream: %v", err)
+	}
+	cfg.Listeners[0].Spec.Passthrough = "st_none"
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "spec.passthrough") {
+		t.Errorf("missing stream: %v", err)
+	}
+	cfg.Listeners[0].Spec.TLS = nil
+	cfg.Listeners[0].Spec.Passthrough = "st_b"
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "spec.passthrough: requires tls") {
+		t.Errorf("plain listener: %v", err)
+	}
+}
+
 // Listen socket options, stream ALPN and handshake rejection, and
 // uwsgi_string reach the snapshot; the spec checks where they apply.
 func TestListenOptionsStreamTLSAndUwsgiString(t *testing.T) {

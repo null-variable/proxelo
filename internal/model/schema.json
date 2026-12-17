@@ -2180,6 +2180,10 @@
             "type": "string"
           }
         },
+        "passthrough": {
+          "type": "string",
+          "description": "Stream ID for TLS passthrough on this port; requires tls. A client whose SNI name one of the stream's routes matches is handed to that stream with its TLS untouched; others are terminated here. The stream must be TCP with sslPreread and usually has no address."
+        },
         "proxyProtocol": {
           "type": "boolean",
           "description": "Connections start with a PROXY protocol v1 or v2 header, read before TLS (nginx listen proxy_protocol); a connection without one is closed. It sets $proxy_protocol_addr and the others, and a realIp policy with header \"proxy_protocol\" takes its source as the client."
@@ -2220,6 +2224,7 @@
         "socket",
         "defaultSite",
         "tls",
+        "passthrough",
         "http2",
         "http2MaxStreams",
         "http3",
@@ -4311,7 +4316,7 @@
         },
         "address": {
           "type": "string",
-          "description": "host:port. A TCP stream must not share it with a listener on the same node."
+          "description": "host:port. A TCP stream must not share it with a listener on the same node. Empty: bound nowhere; a TCP stream with sslPreread then serves only the TLS passthrough of the listeners naming it."
         },
         "alpn": {
           "type": "array",
@@ -4534,7 +4539,6 @@
         "multipath"
       ],
       "required": [
-        "address",
         "routes"
       ]
     },
