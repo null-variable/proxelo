@@ -48,10 +48,6 @@ type Simulator interface {
 
 // Options configure the handler.
 type Options struct {
-	// Called after a certificate is created or changed, to issue ACME ones.
-	CertsChanged func()
-	// UpstreamsChanged is called after upstreams reach the head.
-	UpstreamsChanged func()
 	// Discovery gives what discovery last found per upstream. Nil: none.
 	Discovery func() []discovery.Status
 	// Admin API address, for the admin-access safety check.
@@ -71,7 +67,7 @@ type Options struct {
 // Handler returns the API handler. sim may be nil: applies then skip the
 // engine dry-load and /simulate answers 503.
 func Handler(st *store.Store, d Distributor, dep *deploy.Manager, sim Simulator, opts Options, log *slog.Logger) http.Handler {
-	a := &api{st: st, d: d, dep: dep, sim: sim, certsChanged: opts.CertsChanged, upstreamsChanged: opts.UpstreamsChanged, discovery: opts.Discovery, adminAddr: opts.AdminAddr, secureCookies: opts.SecureCookies, nodePort: opts.NodePort, disconnect: opts.Disconnect, backups: opts.Backups, log: log}
+	a := &api{st: st, d: d, dep: dep, sim: sim, discovery: opts.Discovery, adminAddr: opts.AdminAddr, secureCookies: opts.SecureCookies, nodePort: opts.NodePort, disconnect: opts.Disconnect, backups: opts.Backups, log: log}
 	mux := http.NewServeMux()
 	v, ed, op, adm := auth.Viewer, auth.Editor, auth.Operator, auth.Admin
 	g := auth.Guest
@@ -166,14 +162,12 @@ type api struct {
 	d             Distributor
 	dep           *deploy.Manager
 	sim           Simulator
-	certsChanged  func()
 	adminAddr     string
 	secureCookies bool
 	log           *slog.Logger
 	oidc          oidcClient
 
-	upstreamsChanged func()
-	discovery        func() []discovery.Status
+	discovery func() []discovery.Status
 
 	nodePort   *NodePort
 	disconnect func(name string)
@@ -187,22 +181,6 @@ func (a *api) discoveryStatus(w http.ResponseWriter, _ *http.Request) {
 		out = a.discovery()
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
-}
-
-// changed kicks ACME after a certificate reaches the head, and discovery
-// after an upstream does.
-func (a *api) changed(touched []store.ItemState) {
-	certs, ups := false, false
-	for _, it := range touched {
-		certs = certs || it.Kind == model.CertificateKind.Plural
-		ups = ups || it.Kind == model.UpstreamKind.Plural
-	}
-	if certs && a.certsChanged != nil {
-		a.certsChanged()
-	}
-	if ups && a.upstreamsChanged != nil {
-		a.upstreamsChanged()
-	}
 }
 
 // errorBody is the JSON body of every error response.

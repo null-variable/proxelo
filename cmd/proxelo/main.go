@@ -188,6 +188,9 @@ func control(args []string) error {
 		cfg, err := st.Head(ctx)
 		return cfg.Upstreams, err
 	}, dist, log)
+	// A new revision may add certificates to issue and upstreams to watch.
+	dep.OnRevision(certs.Kick)
+	dep.OnRevision(disc.Kick)
 
 	var kc *kube.Controller
 	if *kubeOn {
@@ -232,7 +235,7 @@ func control(args []string) error {
 		nodePort = &api.NodePort{Listen: *nodeListen, Fingerprint: distrib.Fingerprint(cert)}
 	}
 	root := http.NewServeMux()
-	root.Handle("/api/", api.Handler(st, dist, dep, sim, api.Options{CertsChanged: certs.Kick, UpstreamsChanged: disc.Kick, Discovery: disc.Statuses, AdminAddr: *listen, SecureCookies: *secureCookies, NodePort: nodePort, Disconnect: dist.Disconnect, Backups: backups}, log))
+	root.Handle("/api/", api.Handler(st, dist, dep, sim, api.Options{Discovery: disc.Statuses, AdminAddr: *listen, SecureCookies: *secureCookies, NodePort: nodePort, Disconnect: dist.Disconnect, Backups: backups}, log))
 	root.Handle("/", ui.Handler())
 	adm := admin.New(root, allowList, log)
 	if err := adm.Bind(*listen); err != nil {

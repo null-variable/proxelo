@@ -58,7 +58,15 @@ type Manager struct {
 	// wake asks Run to look at the pending revision again.
 	wake chan struct{}
 	mu   sync.Mutex
+
+	onRevision []func()
 }
+
+// OnRevision has f called after each new revision is published, whoever
+// made it (API, rollback, Kubernetes, ACME), so services that follow the
+// head (discovery, ACME) need not wait for their next poll. Call before
+// the manager is used.
+func (m *Manager) OnRevision(f func()) { m.onRevision = append(m.onRevision, f) }
 
 // New returns a manager. verify dry-loads snapshots; nil skips it.
 func New(st *store.Store, pub Publisher, verify store.Verify, guard Guard, log *slog.Logger) *Manager {
@@ -77,6 +85,9 @@ func (m *Manager) publish(rev *store.Revision) {
 	// reconnect, so a publish failure is logged rather than undone.
 	if err := m.pub.Publish(rev.Snapshot); err != nil {
 		m.log.Error("publishing snapshot", "revision", rev.Revision, "err", err)
+	}
+	for _, f := range m.onRevision {
+		f()
 	}
 }
 

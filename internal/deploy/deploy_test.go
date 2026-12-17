@@ -139,3 +139,19 @@ func TestIssuedCertificateWaitsForPending(t *testing.T) {
 		t.Fatalf("empty apply: %v, %d", err, pub.published)
 	}
 }
+
+func TestOnRevision(t *testing.T) {
+	m, st, pub := setup(t, DefaultGuard)
+	ctx := context.Background()
+	calls := 0
+	m.OnRevision(func() { calls++ })
+	if _, err := m.Apply(ctx, listenerChange(t, st, "a", "0.0.0.0:80"), "t", 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Rollback(ctx, 0, "t", "", 0); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || pub.published != 2 {
+		t.Fatalf("calls = %d, published = %d; want one per revision", calls, pub.published)
+	}
+}

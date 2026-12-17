@@ -331,11 +331,6 @@ func (a *api) apply(w http.ResponseWriter, r *http.Request, ac *access) {
 			confirm, forced = deploy.DefaultConfirmTimeout, true
 		}
 	}
-	items, err := a.st.Items(r.Context(), cs)
-	if err != nil {
-		a.fail(w, err)
-		return
-	}
 	res, err := a.resourceDiffs(r, cs)
 	if err != nil {
 		a.fail(w, err)
@@ -347,7 +342,6 @@ func (a *api) apply(w http.ResponseWriter, r *http.Request, ac *access) {
 		return
 	}
 	a.audit(r, "changeset.apply", cs, map[string]any{"revision": rev.Revision, "status": rev.Status, "resources": res})
-	a.changed(items)
 	writeJSON(w, http.StatusCreated, map[string]any{"revision": rev, "warnings": v.Warnings, "confirmForced": forced})
 }
 
