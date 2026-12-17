@@ -303,12 +303,13 @@ and `PROXELO_VERSION` sets the version `proxelo version` prints.
 
 ### Kubernetes
 
-The Helm chart in `charts/proxelo` installs the control plane and a proxy
+The Helm chart (published to `oci://ghcr.io/null-variable/charts/proxelo`,
+source in `charts/proxelo`) installs the control plane and a proxy
 behind a LoadBalancer Service. It also serves Ingresses of the `proxelo`
 IngressClass and Gateway API routes (HTTP, gRPC, TLS passthrough, TCP, UDP):
 
 ```sh
-helm install px charts/proxelo -n proxelo --create-namespace
+helm install px oci://ghcr.io/null-variable/charts/proxelo -n proxelo --create-namespace
 ```
 
 [docs/reference.md](docs/reference.md#kubernetes) covers what maps to what.

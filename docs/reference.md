@@ -332,14 +332,17 @@ without a successor. Under systemd, use `Type=notify`, `NotifyAccess=all` and
 
 ## Kubernetes
 
-The Helm chart in `charts/proxelo` runs the control plane and a proxy as two
+The Helm chart runs the control plane and a proxy as two
 containers of one StatefulSet pod. They share the control socket, and the
 SQLite database lives on the pod's volume. A LoadBalancer Service
 `<release>-proxelo-proxy` carries the traffic, and a ClusterIP Service
-`<release>-proxelo-admin` serves the console:
+`<release>-proxelo-admin` serves the console. Each release publishes the
+chart as `oci://ghcr.io/null-variable/charts/proxelo` with the release's
+version, whose default images are that release's; `charts/proxelo` is its
+source:
 
 ```sh
-helm install px charts/proxelo -n proxelo --create-namespace \
+helm install px oci://ghcr.io/null-variable/charts/proxelo -n proxelo --create-namespace \
   --set kubernetes.gatewayClass.create=true   # needs the Gateway API CRDs
 kubectl -n proxelo logs statefulset/px-proxelo -c control | grep -i "setup token"
 kubectl -n proxelo port-forward svc/px-proxelo-admin 9443
@@ -363,7 +366,7 @@ With `proxy.deployment.enabled` the proxies run as a Deployment of their own
   which the pods' readiness probe uses.
 
 ```sh
-helm install px charts/proxelo -n proxelo --create-namespace \
+helm install px oci://ghcr.io/null-variable/charts/proxelo -n proxelo --create-namespace \
   --set proxy.deployment.enabled=true --set proxy.deployment.replicas=3
 ```
 

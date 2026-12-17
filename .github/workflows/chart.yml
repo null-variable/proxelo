@@ -1,0 +1,39 @@
+# Publishes the Helm chart as an OCI artifact:
+#   helm install px oci://ghcr.io/null-variable/charts/proxelo --version X.Y.Z
+# A v* tag publishes the chart from that tag, versioned like the tag, so the
+# chart's default images are the release's. Run by hand with a tag to
+# publish one made before this workflow existed.
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to publish, e.g. v0.1.5
+        required: true
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: azure/setup-helm@v4
+      - name: Package
+        run: |
+          case "$TAG" in v[0-9]*.[0-9]*.[0-9]*) ;; *) echo "not a release tag: $TAG"; exit 1 ;; esac
+          v=${TAG#v}
+          helm lint charts/proxelo
+          helm package charts/proxelo --version "$v" --app-version "$v" -d /tmp/chart
+      - name: Push
+        run: |
+          echo "${{ github.token }}" | helm registry login ghcr.io -u "${{ github.actor }}" --password-stdin
+          helm push /tmp/chart/proxelo-*.tgz "oci://ghcr.io/${{ github.repository_owner }}/charts"
