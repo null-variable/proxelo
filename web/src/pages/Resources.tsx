@@ -178,7 +178,7 @@ export function ResourceEdit({ kind, id }: { kind: Kind; id: string }) {
     staleTime: isNew ? Infinity : 0,
   });
   const refs = useRefs(app.changeset);
-  const knownNodes = useQuery({ queryKey: ["nodes-known"], queryFn: () => api.get<Items<string>>("/nodes/known"), enabled: kind === "listeners" || kind === "streams" });
+  const knownNodes = useQuery({ queryKey: ["nodes-known"], queryFn: () => api.get<Items<string>>("/nodes/known"), enabled: (kind === "listeners" || kind === "streams") && app.can("viewer") });
   const [doc, setDoc] = useState<Draft | null>(null);
   const [raw, setRaw] = useState("");
   const [view, setView] = useState<"form" | "raw">("form");

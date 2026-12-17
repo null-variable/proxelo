@@ -215,8 +215,10 @@ They cannot reference anything else outside their groups, apply only change sets
 are all in groups where they are operators, and confirm only the revisions
 they applied. Each revision records the groups whose resources it changed:
 members list only those revisions, and change sets they opened or whose
-resources they can all read. Instance-wide views (nodes, fleet traffic) need
-an instance role. Group admins manage members up to their own role and create
+resources they can all read. Instance-wide views (nodes, fleet traffic, the
+simulator, export, WASM modules, service discovery) need an instance role
+of viewer or higher; a guest without a group role reaches only its own
+account and tokens. Group admins manage members up to their own role and create
 subgroups; a group's domains are changed from its parent.
 
 `POST /api/v1/groups/{id}/adopt?changeset=` moves resources into a group in

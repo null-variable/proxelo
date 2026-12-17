@@ -22,7 +22,7 @@ const RESOURCE_NAV: Kind[] = ["sites", "routes", "upstreams", "certificates", "p
 const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Overview", items: [{ to: "/", label: "Dashboard", icon: "dashboard" }, { to: "/nodes", label: "Nodes", icon: "nodes", instance: true }] },
   { group: "Configuration", items: [{ to: "/topology", label: "Topology", icon: "topology" }, ...RESOURCE_NAV.map((k): NavItem => ({ to: `/${k}`, label: KINDS[k].label, icon: k })), { to: "/wasm", label: "WASM modules", icon: "wasm", instance: true }] },
-  { group: "Operate", items: [{ to: "/changes", label: "Changes", icon: "changes", badge: true }, { to: "/tap", label: "Live Tap", icon: "tap" }, { to: "/simulator", label: "Simulator", icon: "simulator" }] },
+  { group: "Operate", items: [{ to: "/changes", label: "Changes", icon: "changes", badge: true }, { to: "/tap", label: "Live Tap", icon: "tap" }, { to: "/simulator", label: "Simulator", icon: "simulator", instance: true }] },
   { group: "Settings", items: [{ to: "/settings", label: "Settings", icon: "settings" }] },
 ];
 

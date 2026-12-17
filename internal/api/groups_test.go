@@ -255,3 +255,41 @@ func TestSharedWith(t *testing.T) {
 	// A group something is shared with cannot be deleted.
 	wantStatus(t, c.do("DELETE", "/api/v1/groups/"+team.ID, nil, nil, nil), http.StatusConflict)
 }
+
+// TestGuestReach pins what the reference promises a guest: its account
+// always, its groups' resources with a group role, never instance-wide views.
+func TestGuestReach(t *testing.T) {
+	c := newClient(t)
+	var shop store.Group
+	wantStatus(t, c.do("POST", "/api/v1/groups", map[string]any{"name": "shop"}, nil, &shop), http.StatusCreated)
+	member := c.login("ann", "guest")
+	wantStatus(t, c.do("PUT", "/api/v1/groups/"+shop.ID+"/members", map[string]any{"user": "ann", "role": "viewer"}, nil, nil), http.StatusOK)
+	lone := c.login("bob", "guest")
+	for _, tc := range []struct {
+		path         string
+		member, lone int
+	}{
+		{"/api/v1/auth/me", 200, 200},
+		{"/api/v1/auth/tokens", 200, 200},
+		{"/api/v1/groups", 200, 200},
+		{"/api/v1/sites", 200, 403},
+		{"/api/v1/listeners", 200, 403},
+		{"/api/v1/topology", 200, 403},
+		{"/api/v1/changesets", 200, 403},
+		{"/api/v1/revisions", 200, 403},
+		{"/api/v1/nodes", 403, 403},
+		{"/api/v1/nodes/known", 403, 403},
+		{"/api/v1/traffic", 403, 403},
+		{"/api/v1/wasm", 403, 403},
+		{"/api/v1/discovery", 403, 403},
+		{"/api/v1/export", 403, 403},
+	} {
+		if got := member.do("GET", tc.path, nil, nil, nil).StatusCode; got != tc.member {
+			t.Errorf("member GET %s = %d, want %d", tc.path, got, tc.member)
+		}
+		if got := lone.do("GET", tc.path, nil, nil, nil).StatusCode; got != tc.lone {
+			t.Errorf("lone GET %s = %d, want %d", tc.path, got, tc.lone)
+		}
+	}
+	wantStatus(t, member.do("POST", "/api/v1/simulate", map[string]any{}, nil, nil), http.StatusForbidden)
+}
