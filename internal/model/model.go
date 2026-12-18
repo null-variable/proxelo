@@ -1430,7 +1430,7 @@ type UpstreamTLS struct {
 }
 
 type Target struct {
-	// host:port
+	// host:port, or unix:/path for a Unix socket (nginx server unix:).
 	Address string `json:"address"`
 	// Zero means 1.
 	Weight uint32 `json:"weight,omitempty"`
@@ -1876,7 +1876,9 @@ type BasicAuthPolicy struct {
 type BasicUser struct {
 	Name string `json:"name"`
 	// A hash as htpasswd or openssl passwd makes: bcrypt, $apr1$, $1$, $5$,
-	// $6$, {SHA} or {SSHA}.
+	// $6$, {SHA} or {SSHA}; or as Caddy's basic_auth takes: an Argon2id PHC
+	// string ($argon2id$...) or its scrypt (N=32768, r=8, p=1) as
+	// "{SCRYPT}<base64 salt>$<base64 key>".
 	Hash string `json:"hash"`
 }
 

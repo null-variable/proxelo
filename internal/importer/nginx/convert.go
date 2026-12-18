@@ -1661,8 +1661,7 @@ func (c *converter) noteOr(d *Directive, note string) {
 	}
 }
 
-// upstream converts an upstream block. Servers are host:port; a unix: socket
-// is not supported.
+// upstream converts an upstream block. Servers are host:port or unix:/path.
 // blockResolver is the resolver and resolver_timeout of an http or stream
 // block, which its upstreams inherit; nil without a resolver.
 func blockResolver(b *Directive) *model.Resolver {
@@ -1742,11 +1741,14 @@ func (c *converter) upstream(d *Directive, inherited *model.Resolver) {
 		a := e.Args
 		switch e.Name {
 		case "server":
-			if len(a) == 0 || strings.HasPrefix(a[0], "unix:") {
-				c.note(e, importer.Unsupported, "unix sockets are not supported")
+			if len(a) == 0 {
+				c.note(e, importer.Unsupported, "needs an address")
 				continue
 			}
 			t := model.Target{Address: hostPort(a[0], "80")}
+			if strings.HasPrefix(a[0], "unix:") {
+				t.Address = a[0]
+			}
 			for _, x := range a[1:] {
 				k, v, _ := strings.Cut(x, "=")
 				switch k {

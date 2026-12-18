@@ -2387,6 +2387,8 @@ func TestDynamicUpstreams(t *testing.T) {
 		{model.UpstreamSpec{Dynamic: true, Targets: []model.Target{{Address: "a:1"}}}, "conflicts with targets"},
 		{model.UpstreamSpec{Dynamic: true, Discovery: &model.Discovery{}}, "conflicts with targets"},
 		{model.UpstreamSpec{Dynamic: true, Sticky: &model.Sticky{}}, "conflicts with targets"},
+		{model.UpstreamSpec{Targets: []model.Target{{Address: "unix:run/app.sock"}}}, "a unix socket path must be absolute"},
+		{model.UpstreamSpec{Targets: []model.Target{{Address: "unix:/run/app.sock", Resolve: true}}}, "resolve: does not apply to a unix socket"},
 	} {
 		if got := fmt.Sprint(model.Validate(&model.Upstream{Meta: meta("u", "u"), Spec: c.spec})); !strings.Contains(got, c.want) {
 			t.Errorf("%+v: %s", c.spec, got)
@@ -2394,6 +2396,9 @@ func TestDynamicUpstreams(t *testing.T) {
 	}
 	if es := model.Validate(&model.Upstream{Meta: meta("u", "u"), Spec: model.UpstreamSpec{Dynamic: true}}); es != nil {
 		t.Errorf("dynamic: %v", es)
+	}
+	if es := model.Validate(&model.Upstream{Meta: meta("u", "u"), Spec: model.UpstreamSpec{Targets: []model.Target{{Address: "unix:/run/app.sock"}}}}); es != nil {
+		t.Errorf("unix socket: %v", es)
 	}
 	r := cfg.Routes[0]
 	r.Spec.Action.Proxy.Redirects = &model.Redirects{Default: true}

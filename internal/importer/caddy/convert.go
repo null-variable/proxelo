@@ -1,15 +1,24 @@
 package caddy
 
 import (
+	"cmp"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"fmt"
 	"maps"
 	"math"
+	"math/big"
 	"net"
 	"path"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/null-variable/proxelo/internal/importer"
 	"github.com/null-variable/proxelo/internal/model"
@@ -28,14 +37,16 @@ import (
 // such as a DNS provider token.
 func Convert(tree []*Directive, files Files, env map[string]string) (model.Config, importer.Report) {
 	c := &converter{
-		env:       env,
-		files:     files,
-		names:     importer.Names{},
-		listeners: map[string]*model.Listener{},
-		upstreams: map[string]string{},
-		policies:  map[string]string{},
-		snippets:  map[string]*Directive{},
-		named:     map[string]*Directive{},
+		env:         env,
+		files:       files,
+		names:       importer.Names{},
+		listeners:   map[string]*model.Listener{},
+		upstreams:   map[string]string{},
+		policies:    map[string]string{},
+		snippets:    map[string]*Directive{},
+		named:       map[string]*Directive{},
+		namedRoutes: map[string]*Directive{},
+		invoked:     map[string]bool{},
 	}
 	c.report.Counts = map[importer.Class]int{}
 	if len(tree) > 0 {
@@ -48,6 +59,9 @@ func Convert(tree []*Directive, files Files, env map[string]string) (model.Confi
 			c.global(d)
 		case strings.HasPrefix(d.Name, "(") && strings.HasSuffix(d.Name, ")"):
 			c.snippets[strings.TrimSuffix(strings.TrimPrefix(d.Name, "("), ")")] = d
+		case strings.HasPrefix(d.Name, "&(") && strings.HasSuffix(d.Name, ")"):
+			c.namedRoutes[strings.TrimSuffix(strings.TrimPrefix(d.Name, "&("), ")")] = d
+			c.note(d, importer.Converted, "")
 		case d.Name == "import":
 			// A top-level import brings in site blocks or snippets.
 			for _, e := range c.expand(d) {
@@ -97,6 +111,9 @@ type converter struct {
 	// Policy key to ID, one policy per identical spec.
 	policies map[string]string
 	snippets map[string]*Directive
+	// Named routes &(name), and those already invoked.
+	namedRoutes map[string]*Directive
+	invoked     map[string]bool
 	// Named matchers of the site being converted.
 	named map[string]*Directive
 	// ACME certificate per sorted domain list.
@@ -113,10 +130,10 @@ type httpsSite struct {
 	site  *model.Site
 	names []string
 	// A tls block's settings: the DNS provider token and an uploaded
-	// certificate; "internal" leaves the site without a certificate.
+	// certificate; "internal" gets a self-signed one.
 	dns  *model.ACMEDNS
 	cert string
-	// No certificate is made: internal, or a DNS challenge without a token.
+	// tls internal: a self-signed certificate instead of ACME.
 	internal bool
 }
 
@@ -683,7 +700,7 @@ type handler struct {
 // first in this order takes requests two of them match.
 var directiveOrder = []string{
 	"redir", "try_files", "handle", "handle_path", "route", "abort", "error", "respond", "static_response",
-	"reverse_proxy", "php_fastcgi", "file_server",
+	"reverse_proxy", "php_fastcgi", "invoke", "file_server",
 }
 
 // matcher is a request matcher a route can express.
@@ -699,12 +716,22 @@ type matcher struct {
 	// Strip this prefix before the handler (handle_path).
 	strip string
 	none  bool
+	// file matcher: a file under the root, a template, must exist (or,
+	// with fileNot, must not).
+	file    string
+	fileNot bool
 }
+
+// hasFile reports a file condition, which only some directives take.
+func (m matcher) hasFile() bool { return m.file != "" }
 
 // handling are the directives that take a matcher: each becomes a route.
 var handling = map[string]bool{
 	"respond": true, "static_response": true, "reverse_proxy": true, "file_server": true, "abort": true, "error": true,
 	"php_fastcgi": true, "redir": true, "handle": true, "handle_path": true, "route": true, "try_files": true,
+	"invoke": true,
+	// Not handlers, but a matcher puts them under a condition.
+	"rewrite": true, "uri": true,
 }
 
 // block converts the directives of a site block or a handle block into
@@ -712,6 +739,7 @@ var handling = map[string]bool{
 func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]string, prefix string) {
 	var handlers []handler
 	var rewrites []model.Rewrite
+	var fileRewrites []condRewrite
 	var scoped []scopedDirective
 	// Named matchers first: Caddy defines them anywhere in the block.
 	for _, d := range body {
@@ -786,9 +814,18 @@ func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]
 			c.redir(d, args, m, &handlers, sc)
 		case "rewrite", "uri":
 			if rw, ok := c.rewrite(d, args); ok {
-				rewrites = append(rewrites, rw...)
+				if cond, note := c.rewriteCond(m); note != "" {
+					c.report.Entries[len(c.report.Entries)-1].Class = importer.Unsupported
+					c.report.Entries[len(c.report.Entries)-1].Note = note
+					c.report.Counts[importer.Converted]--
+					c.report.Counts[importer.Unsupported]++
+				} else if cond != nil {
+					fileRewrites = append(fileRewrites, condRewrite{cond: cond, m: m, steps: rw})
+				} else {
+					rewrites = append(rewrites, rw...)
+				}
 			}
-		case "respond", "reverse_proxy", "file_server", "abort", "error", "php_fastcgi", "static_response":
+		case "respond", "reverse_proxy", "file_server", "abort", "error", "php_fastcgi", "static_response", "invoke":
 			handlers = append(handlers, handler{d: d, match: m, sc: sc.clone()})
 		case "handle", "handle_path", "route":
 			if d.Name == "handle_path" {
@@ -824,13 +861,31 @@ func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]
 		case "metrics":
 			c.note(d, importer.Replaced, "the proxy serves Prometheus metrics on its --metrics address")
 			c.skipAll(d.Block, importer.Replaced, "")
-		case "templates", "push", "method", "invoke", "tracing", "intercept", "acme_server", "fs":
+		case "push":
+			c.note(d, importer.Replaced, "browsers dropped HTTP/2 server push; use 103 Early Hints or preload links")
+			c.skipAll(d.Block, importer.Replaced, "")
+		case "tracing":
+			c.note(d, importer.Replaced, "the proxy passes traceparent through; metrics are on its --metrics address")
+			c.skipAll(d.Block, importer.Replaced, "")
+		case "templates", "method", "intercept", "acme_server", "fs":
 			c.note(d, importer.Unsupported, "")
 			c.skipAll(d.Block, importer.Unsupported, "")
 		default:
 			c.note(d, importer.Unsupported, "")
 			c.skipAll(d.Block, importer.Unsupported, "")
 		}
+	}
+	// Rewrites under a matcher run when it holds; a file test needs the
+	// block's root, known only now.
+	for _, fr := range fileRewrites {
+		if fr.m.hasFile() {
+			if sc.root == "" {
+				continue
+			}
+			fr.cond = fileTest(fr.m, sc.root)
+		}
+		fr.cond.Then = fr.steps
+		rewrites = append(rewrites, model.Rewrite{If: fr.cond})
 	}
 	if len(rewrites) > 0 {
 		s.site.Spec.Rewrite = append(s.site.Spec.Rewrite, rewrites...)
@@ -1234,7 +1289,15 @@ func (c *converter) handlers(s *siteState, hs []handler, routes *[]string, prefi
 		}
 	}
 	seen, php := map[string]bool{}, map[string]bool{}
-	for _, h := range hs {
+	// The first route per match key and the index of its handler, for the
+	// file-matched handlers before it.
+	firstRoute, firstAt := map[string]string{}, map[string]int{}
+	var fileHs []int
+	for hi, h := range hs {
+		if h.match.hasFile() {
+			fileHs = append(fileHs, hi)
+			continue
+		}
 		m := h.match
 		if prefix != "" && m.path.Value == "" {
 			m.path = pathMatch(prefix)
@@ -1277,11 +1340,19 @@ func (c *converter) handlers(s *siteState, hs []handler, routes *[]string, prefi
 				r.Spec.HTTP = &model.HTTPSettings{MaxBodySize: inner.maxBody}
 			}
 			*routes = append(*routes, r.ID)
+			if i == 0 {
+				if _, ok := firstRoute[key]; !ok {
+					firstRoute[key], firstAt[key] = r.ID, hi
+				}
+			}
 			taken = true
 		}
 		// A handler that did not convert leaves its requests to the next.
 		seen[key] = taken
 		php[key] = taken && h.d.Name == "php_fastcgi"
+	}
+	for _, hi := range fileHs {
+		c.fileHandler(s, hs[hi], hi, routes, prefix, firstRoute, firstAt, seen)
 	}
 	// A route with a method or header condition needs a plain route on the
 	// same path for the requests it does not take: Caddy answers those
@@ -1427,10 +1498,27 @@ func (c *converter) matcher(tok string) (matcher, string) {
 				return matcher{none: true}, "header_regexp needs a field and a pattern"
 			}
 			m.headers = append(m.headers, model.ValueMatch{Name: a[0], Op: model.OpRegex, Value: a[1]})
+		case "file":
+			f, note := fileMatch(e)
+			if note != "" || m.file != "" {
+				return matcher{none: true}, cmp.Or(note, "one file matcher")
+			}
+			m.file = f
 		case "not":
 			inner := e.Block
 			if len(e.Args) > 0 {
-				inner = []*Directive{{Name: e.Args[0], Args: e.Args[1:], File: e.File, Line: e.Line}}
+				inner = []*Directive{{Name: e.Args[0], Args: e.Args[1:], File: e.File, Line: e.Line, Block: e.Block}}
+				if e.Args[0] == "file" {
+					inner[0].Block = nil
+				}
+			}
+			if len(inner) == 1 && inner[0].Name == "file" {
+				f, note := fileMatch(inner[0])
+				if note != "" || m.file != "" {
+					return matcher{none: true}, cmp.Or(note, "one file matcher")
+				}
+				m.file, m.fileNot = f, true
+				continue
 			}
 			var parts []string
 			for _, x := range inner {
@@ -1653,6 +1741,8 @@ func (c *converter) action(s *siteState, d *Directive, r *model.Route, sc *scope
 		return c.reverseProxy(s, d, args, r, sc, own)
 	case "php_fastcgi":
 		return c.phpFastCGI(d, args, r, sc, own)
+	case "invoke":
+		return c.invoke(s, d, args, r, sc, own)
 	case "handle", "handle_path", "route":
 		// A nested block: its routes become children of r when it is a
 		// prefix route, otherwise the first handler of the block is r's.
@@ -1724,7 +1814,7 @@ func (c *converter) phpFastCGI(d *Directive, args []string, r *model.Route, sc *
 	for _, t := range args {
 		addr, ok := fastcgiTarget(t)
 		if !ok {
-			note(d, importer.Unsupported, "the target "+t+" is not a host:port")
+			note(d, importer.Unsupported, "the target "+t+" is not a host:port or unix socket")
 			return false
 		}
 		u.Targets = append(u.Targets, model.Target{Address: addr})
@@ -1743,7 +1833,7 @@ func (c *converter) phpFastCGI(d *Directive, args []string, r *model.Route, sc *
 			for _, t := range e.Args {
 				addr, good := fastcgiTarget(t)
 				if !good {
-					ok, n = false, "the target "+t+" is not a host:port"
+					ok, n = false, "the target "+t+" is not a host:port or unix socket"
 					break
 				}
 				u.Targets = append(u.Targets, model.Target{Address: addr})
@@ -1834,17 +1924,33 @@ func (c *converter) phpFastCGI(d *Directive, args []string, r *model.Route, sc *
 	return true
 }
 
-// fastcgiTarget is a php_fastcgi target as host:port; Caddy's default
-// port is 9000. Unix sockets have no address.
+// fastcgiTarget is a php_fastcgi target as host:port, Caddy's default
+// port being 9000, or unix:/path.
 func fastcgiTarget(t string) (string, bool) {
 	t = strings.TrimPrefix(t, "fastcgi://")
-	if strings.HasPrefix(t, "unix/") || strings.HasPrefix(t, "{") || t == "" {
+	if sock, ok := unixSocket(t); ok {
+		return sock, sock != ""
+	}
+	if strings.HasPrefix(t, "{") || t == "" {
 		return "", false
 	}
 	if _, _, err := net.SplitHostPort(t); err == nil {
 		return t, true
 	}
 	return net.JoinHostPort(t, "9000"), true
+}
+
+// unixSocket converts Caddy's unix//path dial address to unix:/path; ok
+// says it is one, and an empty result that its path is not absolute.
+func unixSocket(addr string) (string, bool) {
+	path, ok := strings.CutPrefix(addr, "unix/")
+	if !ok {
+		return "", false
+	}
+	if !strings.HasPrefix(path, "/") || strings.Contains(path, "{") {
+		return "", true
+	}
+	return "unix:" + path, true
 }
 
 // tryFiles adds a try_files to the static route r of its file_server.
@@ -1870,7 +1976,17 @@ func (c *converter) tryFiles(d *Directive, r *model.Route, own bool) bool {
 		tf.Files = append(tf.Files, f)
 	}
 	for _, e := range d.Block {
-		if own {
+		if !own {
+			continue
+		}
+		switch {
+		case e.Name == "policy" && first(e.Args) == "first_exist":
+			c.note(e, importer.Converted, "")
+		case e.Name == "policy" && first(e.Args) == "first_exist_fallback":
+			c.note(e, importer.ConvertedWithNote, "the last file is the fallback either way")
+		case e.Name == "policy":
+			c.note(e, importer.Unsupported, "only first_exist: the proxy does not compare file sizes or times")
+		default:
 			c.note(e, importer.Unsupported, "")
 		}
 	}
@@ -2057,9 +2173,13 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 			note(d, importer.Unsupported, "scheme "+sch+" is not supported")
 			return false
 		}
-		if strings.HasPrefix(rest, "unix/") {
-			note(d, importer.Unsupported, "unix sockets are not supported")
-			return false
+		if sock, ok := unixSocket(rest); ok {
+			if tls != nil || sock == "" {
+				note(d, importer.Unsupported, "the target "+t+" is not a unix socket path or is over TLS")
+				return false
+			}
+			u.Targets = append(u.Targets, model.Target{Address: sock})
+			return true
 		}
 		if strings.Contains(rest, "{") {
 			// A target from the request: the dynamic upstream resolves
@@ -2580,25 +2700,30 @@ func (c *converter) requestHeader(d *Directive, args []string, sc *scope) {
 
 func (c *converter) basicAuth(d *Directive, args []string, sc *scope) {
 	b := &model.BasicAuthPolicy{Realm: "restricted"}
+	scrypt := false
 	for i, a := range args {
 		switch {
-		case i == 0 && (a == "bcrypt" || a == "scrypt"):
-			if a == "scrypt" {
-				c.note(d, importer.Unsupported, "scrypt hashes are not supported")
-				c.skipAll(d.Block, importer.Unsupported, "")
-				return
-			}
+		case i == 0 && (a == "bcrypt" || a == "argon2id" || a == "scrypt"):
+			scrypt = a == "scrypt"
 		default:
 			b.Realm = a
 		}
 	}
 	for _, e := range d.Block {
-		if len(e.Args) != 1 {
+		switch {
+		case scrypt && len(e.Args) == 2:
+			// <user> <base64 key> <base64 salt>, with Caddy's default
+			// parameters.
+			b.Users = append(b.Users, model.BasicUser{Name: e.Name, Hash: "{SCRYPT}" + e.Args[1] + "$" + e.Args[0]})
+			c.note(e, importer.Converted, "")
+		case scrypt:
+			c.note(e, importer.Unsupported, "needs a user, a hash and a salt")
+		case len(e.Args) == 1:
+			b.Users = append(b.Users, model.BasicUser{Name: e.Name, Hash: e.Args[0]})
+			c.note(e, importer.Converted, "")
+		default:
 			c.note(e, importer.Unsupported, "needs a user and a hash")
-			continue
 		}
-		b.Users = append(b.Users, model.BasicUser{Name: e.Name, Hash: e.Args[0]})
-		c.note(e, importer.Converted, "")
 	}
 	if len(b.Users) == 0 {
 		c.note(d, importer.Unsupported, "no users")
@@ -2628,7 +2753,14 @@ func (c *converter) forwardAuth(d *Directive, args []string, sc *scope) {
 		default:
 			return false
 		}
-		if strings.HasPrefix(rest, "unix/") || strings.HasPrefix(rest, "{") {
+		if sock, ok := unixSocket(rest); ok {
+			if tls != nil || sock == "" {
+				return false
+			}
+			u.Targets = append(u.Targets, model.Target{Address: sock})
+			return true
+		}
+		if strings.HasPrefix(rest, "{") {
 			return false
 		}
 		if i := strings.IndexByte(rest, '/'); i >= 0 {
@@ -2646,7 +2778,7 @@ func (c *converter) forwardAuth(d *Directive, args []string, sc *scope) {
 	}
 	for _, t := range args {
 		if !addTarget(t) {
-			c.note(d, importer.Unsupported, "the target "+t+" is not a host:port")
+			c.note(d, importer.Unsupported, "the target "+t+" is not a host:port or unix socket")
 			c.skipAll(d.Block, importer.Unsupported, "")
 			return
 		}
@@ -2953,7 +3085,7 @@ func (c *converter) tls(s *siteState, d *Directive) {
 	switch {
 	case len(a) == 1 && a[0] == "internal":
 		s.internal = true
-		c.note(d, importer.Unsupported, "internal certificates are not issued; upload one")
+		c.note(d, importer.ConvertedWithNote, "a self-signed certificate for the site's names replaces Caddy's local CA; clients must trust it")
 	case len(a) == 2:
 		chain, ok1 := c.files[c.abs(d.File, a[0])]
 		key, ok2 := c.files[c.abs(d.File, a[1])]
@@ -3250,13 +3382,17 @@ func (c *converter) finish() {
 			hs.site.Spec.Certificates = []string{hs.cert}
 			continue
 		}
+		if hs.internal {
+			c.selfSigned(hs)
+			continue
+		}
 		var domains []string
 		for _, n := range hs.names {
 			if !isIP(n) && n != "localhost" {
 				domains = append(domains, n)
 			}
 		}
-		if len(domains) == 0 || hs.internal {
+		if len(domains) == 0 {
 			continue
 		}
 		var found *acmeCert
@@ -3359,4 +3495,216 @@ var placeholderVars = map[string]string{
 	"upstream_hostport":                    "$upstream_addr",
 	"err.status_code":                      "$status",
 	"http.error.status_code":               "$status",
+}
+
+// invoke runs a named route &(name): its directives handle r's requests
+// as a route block in its place would. Caddy shares one handler chain
+// between the invokes to save memory; each invoke here gets its own
+// routes.
+func (c *converter) invoke(s *siteState, d *Directive, args []string, r *model.Route, sc *scope, own bool) bool {
+	if len(args) != 1 {
+		if own {
+			c.note(d, importer.Unsupported, "needs a route name")
+		}
+		return false
+	}
+	nr, ok := c.namedRoutes[args[0]]
+	if !ok {
+		if own {
+			c.note(d, importer.Unsupported, "no named route &("+args[0]+")")
+		}
+		return false
+	}
+	if own {
+		c.note(d, importer.Converted, "")
+	}
+	// The named route's lines are reported once, at its definition.
+	if c.invoked[args[0]] {
+		saved := c.report
+		c.report = importer.Report{Counts: map[importer.Class]int{}}
+		defer func() { c.report = saved }()
+	}
+	c.invoked[args[0]] = true
+	return c.action(s, &Directive{Name: "route", Block: nr.Block, IsBlock: true, File: nr.File, Line: nr.Line}, r, sc, false)
+}
+
+// fileMatch reads a file matcher: the file it tests, relative to the root,
+// is {path} or its one try_files entry. Caddy's other options pick among
+// several files, which a single test cannot.
+func fileMatch(e *Directive) (string, string) {
+	files := e.Args
+	for _, x := range e.Block {
+		switch x.Name {
+		case "try_files":
+			files = x.Args
+		case "root":
+			return "", "a file matcher with its own root is not supported"
+		case "try_policy":
+			if first(x.Args) != "first_exist" {
+				return "", "only try_policy first_exist"
+			}
+		default:
+			return "", "file matcher option " + x.Name + " is not supported"
+		}
+	}
+	switch len(files) {
+	case 0:
+		return "$uri", ""
+	case 1:
+		f := placeholders(files[0])
+		if !strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "$") {
+			f = "/" + f
+		}
+		return f, ""
+	}
+	return "", "a file matcher tests one file here"
+}
+
+// fileTest is the rewrite condition of a file matcher under root.
+func fileTest(m matcher, root string) *model.RewriteIf {
+	op := model.IfFile
+	if m.fileNot {
+		op = model.IfNoFile
+	}
+	return &model.RewriteIf{Value: strings.TrimSuffix(placeholders(root), "/") + m.file, Op: op}
+}
+
+// condRewrite is a rewrite under a matcher.
+type condRewrite struct {
+	cond  *model.RewriteIf
+	m     matcher
+	steps []model.Rewrite
+}
+
+// rewriteCond is the condition a rewrite's matcher puts it under: nil for
+// none; a placeholder for a file test, filled in with the root. note says
+// why the matcher cannot be one.
+func (c *converter) rewriteCond(m matcher) (*model.RewriteIf, string) {
+	if len(m.methods) > 0 || len(m.headers) > 0 || len(m.query) > 0 || len(m.expr) > 0 || len(m.more) > 0 {
+		return nil, "a rewrite takes only a path or file matcher here"
+	}
+	if m.hasFile() && m.path.Value != "" && m.path != (model.PathMatch{Type: model.PathPrefix, Value: "/"}) {
+		return nil, "a rewrite takes a path or a file matcher here, not both"
+	}
+	if m.hasFile() {
+		return &model.RewriteIf{}, ""
+	}
+	var re string
+	switch m.path.Type {
+	case "":
+		return nil, ""
+	case model.PathExact:
+		re = "^" + regexp.QuoteMeta(m.path.Value) + "$"
+	case model.PathPrefix, model.PathPrefixPriority:
+		if m.path.Value == "/" {
+			return nil, ""
+		}
+		re = "^" + regexp.QuoteMeta(m.path.Value)
+	case model.PathRegex:
+		re = m.path.Value
+	default:
+		return nil, "this path matcher is not supported on a rewrite"
+	}
+	return &model.RewriteIf{Value: "$uri", Op: model.IfRegex, Operand: re}, ""
+}
+
+// fileHandler converts a handler whose matcher tests a file. Caddy falls
+// through to the next handler when the test fails; here the next handler's
+// route (an empty 200 without one) tests the file first and, when it
+// holds, takes the handler's settings and action from an if route.
+func (c *converter) fileHandler(s *siteState, h handler, hi int, routes *[]string, prefix string, firstRoute map[string]string, firstAt map[string]int, seen map[string]bool) {
+	m := h.match
+	if len(m.more) > 0 || len(m.methods) > 0 || len(m.headers) > 0 || len(m.query) > 0 || len(m.expr) > 0 {
+		c.note(h.d, importer.Unsupported, "a file matcher takes only a path besides")
+		c.skipAll(h.d.Block, importer.Unsupported, "")
+		return
+	}
+	if h.sc.root == "" {
+		c.note(h.d, importer.Unsupported, "a file matcher needs a root")
+		c.skipAll(h.d.Block, importer.Unsupported, "")
+		return
+	}
+	if prefix != "" && m.path.Value == "" {
+		m.path = pathMatch(prefix)
+	}
+	if m.path.Value == "" {
+		m.path = model.PathMatch{Type: model.PathPrefix, Value: "/"}
+	}
+	key := matchKey(matcher{path: m.path})
+	if at, ok := firstAt[key]; ok && at < hi {
+		c.note(h.d, importer.Unsupported, "another handler takes the same requests first")
+		c.skipAll(h.d.Block, importer.Unsupported, "")
+		return
+	}
+	in := c.route(routeName(s.site.Name, m.path)+"-file", m.path)
+	inner := h.sc
+	if !c.action(s, h.d, in, &inner, true) {
+		c.cfg.Routes = slices.DeleteFunc(c.cfg.Routes, func(x *model.Route) bool { return x == in })
+		return
+	}
+	if len(in.Spec.Rewrite) > 0 || len(in.Spec.Children) > 0 {
+		c.cfg.Routes = slices.DeleteFunc(c.cfg.Routes, func(x *model.Route) bool { return x == in })
+		c.report.Entries[len(c.report.Entries)-1].Class = importer.Unsupported
+		c.report.Entries[len(c.report.Entries)-1].Note = "a handler under a file matcher must be one handler without rewrites"
+		return
+	}
+	in.Spec.Policies = append(in.Spec.Policies, c.scopePolicies(&inner, false)...)
+	id, ok := firstRoute[key]
+	var base *model.Route
+	if ok {
+		base = c.byID(id)
+	} else {
+		// Caddy answers 200 with an empty body when nothing else handles it.
+		base = c.route(routeName(s.site.Name, m.path), m.path)
+		base.Spec.Action = model.Action{Type: model.ActionReturn, Return: &model.ReturnAction{Status: 200}}
+		*routes = append(*routes, base.ID)
+		firstRoute[key], firstAt[key], seen[key] = base.ID, hi, true
+	}
+	cond := fileTest(m, h.sc.root)
+	cond.Route = in.ID
+	base.Spec.Rewrite = append([]model.Rewrite{{If: cond}}, base.Spec.Rewrite...)
+}
+
+// selfSigned gives a tls internal site an ECDSA P-256 certificate for its
+// names, valid for a year, in place of one from Caddy's local CA.
+func (c *converter) selfSigned(hs *httpsSite) {
+	tmpl := &x509.Certificate{
+		Subject:     pkix.Name{CommonName: "proxelo internal"},
+		NotBefore:   time.Now().Add(-time.Hour),
+		NotAfter:    time.Now().AddDate(1, 0, 0),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	for _, n := range hs.names {
+		if ip := net.ParseIP(n); ip != nil {
+			tmpl.IPAddresses = append(tmpl.IPAddresses, ip)
+		} else if n != "" {
+			tmpl.DNSNames = append(tmpl.DNSNames, n)
+		}
+	}
+	if len(tmpl.DNSNames) == 0 && len(tmpl.IPAddresses) == 0 {
+		tmpl.DNSNames = []string{"localhost"}
+	}
+	tmpl.Subject.CommonName = cmp.Or(first(tmpl.DNSNames), tmpl.Subject.CommonName)
+	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 127))
+	key, err2 := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil || err2 != nil {
+		c.note(hs.d, importer.Unsupported, "no self-signed certificate could be made")
+		return
+	}
+	tmpl.SerialNumber = serial
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	keyDER, err2 := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil || err2 != nil {
+		c.note(hs.d, importer.Unsupported, "no self-signed certificate could be made")
+		return
+	}
+	ct := &model.Certificate{Meta: meta(model.CertificateKind, c.names.Unique("certificates", tmpl.Subject.CommonName+"-internal"))}
+	ct.Spec = model.CertificateSpec{
+		Source:   model.CertUpload,
+		ChainPEM: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		KeyPEM:   string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER})),
+	}
+	c.cfg.Certificates = append(c.cfg.Certificates, ct)
+	hs.site.Spec.Certificates = []string{ct.ID}
 }

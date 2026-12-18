@@ -209,8 +209,16 @@ rate with that many requests of burst. `request_body max_size`, `vars`,
 `map` (a lookup per destination), `handle_errors` (error pages to a named
 route), `bind` and the `tls` options `protocols`, `ciphers`, `curves` and
 `client_auth` (for every site on the port) are converted too. WebSocket and
-other Upgrade requests pass through `reverse_proxy`. `templates`, the
-`file` matcher, unix socket targets and Caddy plugins other than
+other Upgrade requests pass through `reverse_proxy`. Named routes run where
+`invoke` names them. A `file` matcher becomes a file test on the route, so
+matched `rewrite`, `uri` and handlers apply only when the file exists (or,
+with `not`, does not). `try_files` takes `policy first_exist`.
+`basic_auth` accepts bcrypt, argon2id and scrypt hashes. `unix//path`
+targets of `reverse_proxy`, `php_fastcgi` and `forward_auth` become
+`unix:/path` targets. `tls internal` gets a self-signed certificate for the
+site's names in place of Caddy's local CA. `push` and `tracing` are dropped
+with a note;
+`templates`, `intercept`, `acme_server`, `fs` and Caddy plugins other than
 `rate_limit` are reported unsupported.
 
 ## Admin access

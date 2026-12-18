@@ -344,7 +344,7 @@
       "properties": {
         "hash": {
           "type": "string",
-          "description": "A hash as htpasswd or openssl passwd makes: bcrypt, $apr1$, $1$, $5$, $6$, {SHA} or {SSHA}."
+          "description": "A hash as htpasswd or openssl passwd makes: bcrypt, $apr1$, $1$, $5$, $6$, {SHA} or {SSHA}; or as Caddy's basic_auth takes: an Argon2id PHC string ($argon2id$...) or its scrypt (N=32768, r=8, p=1) as \"{SCRYPT}<base64 salt>$<base64 key>\"."
         },
         "name": {
           "type": "string"
@@ -4653,7 +4653,7 @@
       "properties": {
         "address": {
           "type": "string",
-          "description": "host:port"
+          "description": "host:port, or unix:/path for a Unix socket (nginx server unix:)."
         },
         "backup": {
           "type": "boolean",

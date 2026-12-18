@@ -6,6 +6,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -453,7 +454,7 @@ func TestSiteWideBasicAuthAndLog(t *testing.T) {
 
 func TestUnsupportedIsReported(t *testing.T) {
 	_, rep := convert(t, `x.example {
-	php_fastcgi unix//run/php/php-fpm.sock
+	php_fastcgi unix/run/php/php-fpm.sock
 	reverse_proxy {http.request.header.X-Backend} 10.0.0.1:80
 	templates
 }
@@ -690,7 +691,7 @@ func TestOnlySiteWithoutCertificate(t *testing.T) {
 // TestUnconvertedHandlerFallsThrough: a handler that does not convert
 // leaves its requests to the next one in directive order.
 func TestUnconvertedHandlerFallsThrough(t *testing.T) {
-	cfg, rep := convert(t, "www.example.com {\n\troot * /srv\n\tfile_server\n\tphp_fastcgi unix//run/php.sock\n}\n")
+	cfg, rep := convert(t, "www.example.com {\n\troot * /srv\n\tfile_server\n\tphp_fastcgi unix/run/php.sock\n}\n")
 	cl := classes(rep)
 	if cl["php_fastcgi"] != importer.Unsupported || cl["file_server"] != importer.Converted {
 		t.Errorf("classes: %v", cl)
@@ -1004,5 +1005,142 @@ func TestImportFromArchivedDirectory(t *testing.T) {
 	}
 	if want := "converted convertedWithNote unsupported"; strings.Join(got, " ") != want {
 		t.Errorf("import classes %v, want %s", got, want)
+	}
+}
+
+func TestUnixSocketTargets(t *testing.T) {
+	cfg, rep := convert(t, `u.example {
+	root * /srv
+	handle /api/* {
+		reverse_proxy unix//run/app.sock
+	}
+	handle /auth/* {
+		forward_auth unix//run/auth.sock {
+			uri /check
+		}
+		respond ok
+	}
+	handle {
+		php_fastcgi unix//run/php/php-fpm.sock
+	}
+}
+`)
+	if rep.Counts[importer.Unsupported] != 0 {
+		t.Errorf("unsupported: %+v", rep.Entries)
+	}
+	got := map[string]bool{}
+	for _, u := range cfg.Upstreams {
+		for _, tg := range u.Spec.Targets {
+			got[tg.Address] = true
+		}
+	}
+	for _, want := range []string{"unix:/run/app.sock", "unix:/run/auth.sock", "unix:/run/php/php-fpm.sock"} {
+		if !got[want] {
+			t.Errorf("no target %s in %v", want, got)
+		}
+	}
+	_, rep = convert(t, "x.example {\n\treverse_proxy https://unix//run/app.sock\n}\n")
+	if cl := classes(rep); cl["reverse_proxy"] != importer.Unsupported {
+		t.Errorf("TLS to a unix socket: %v", cl)
+	}
+}
+
+func TestTLSInternal(t *testing.T) {
+	cfg, rep := convert(t, "app.example, 10.0.0.5 {\n\ttls internal\n\trespond ok\n}\n")
+	if cl := classes(rep); cl["tls"] != importer.ConvertedWithNote {
+		t.Errorf("classes: %v", cl)
+	}
+	s := site(cfg, "app.example")
+	if len(s.Spec.Certificates) != 1 || len(cfg.Certificates) != 1 || cfg.Certificates[0].ID != s.Spec.Certificates[0] {
+		t.Fatalf("certificates: %v %v", s.Spec.Certificates, cfg.Certificates)
+	}
+	ct := cfg.Certificates[0].Spec
+	if ct.Source != model.CertUpload {
+		t.Errorf("source = %s", ct.Source)
+	}
+	pair, err := tls.X509KeyPair([]byte(ct.ChainPEM), []byte(ct.KeyPEM))
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if leaf.VerifyHostname("app.example") != nil || leaf.VerifyHostname("10.0.0.5") != nil {
+		t.Errorf("names: %v %v", leaf.DNSNames, leaf.IPAddresses)
+	}
+}
+
+func TestCaddyGaps(t *testing.T) {
+	cfg, rep := convert(t, `&(api) {
+	reverse_proxy 10.0.0.9:8080
+}
+
+g.example {
+	root * /srv
+	push
+	tracing
+	handle /api/* {
+		invoke api
+	}
+	handle /v2/* {
+		invoke api
+	}
+	@missing not file
+	rewrite @missing /index.html
+	try_files {path} /index.html {
+		policy first_exist
+	}
+	basic_auth scrypt {
+		bob c2VjcmV0a2V5 c2FsdA==
+	}
+	file_server
+}
+`)
+	cl := classes(rep)
+	for d, want := range map[string]importer.Class{
+		"invoke":     importer.Converted,
+		"push":       importer.Replaced,
+		"tracing":    importer.Replaced,
+		"rewrite":    importer.Converted,
+		"try_files":  importer.Converted,
+		"basic_auth": importer.Converted,
+	} {
+		if cl[d] != want {
+			t.Errorf("%s: %v, want %v (%+v)", d, cl[d], want, rep.Entries)
+		}
+	}
+	// One named route, two invokes: one upstream, its line reported once.
+	n := 0
+	for _, e := range rep.Entries {
+		if e.Directive == "reverse_proxy" {
+			n++
+		}
+	}
+	if n != 1 || len(cfg.Upstreams) != 1 || cfg.Upstreams[0].Spec.Targets[0].Address != "10.0.0.9:8080" {
+		t.Errorf("reverse_proxy entries %d, upstreams %+v", n, cfg.Upstreams)
+	}
+	proxied := 0
+	for _, r := range cfg.Routes {
+		if r.Spec.Action.Type == model.ActionProxy {
+			proxied++
+		}
+	}
+	if proxied != 2 {
+		t.Errorf("proxy routes = %d", proxied)
+	}
+	s := site(cfg, "g.example")
+	var noFile *model.RewriteIf
+	for _, rw := range s.Spec.Rewrite {
+		if rw.If != nil && rw.If.Op == model.IfNoFile {
+			noFile = rw.If
+		}
+	}
+	if noFile == nil || noFile.Value != "/srv$uri" || len(noFile.Then) != 1 || noFile.Then[0].Replacement != "/index.html" {
+		t.Errorf("not file test: %+v", noFile)
+	}
+	b := policies(cfg, s.Spec.Policies)[model.PolicyBasicAuth]
+	if b == nil || b.Spec.BasicAuth.Users[0].Hash != "{SCRYPT}c2FsdA==$c2VjcmV0a2V5" {
+		t.Errorf("basic_auth: %+v", b)
 	}
 }

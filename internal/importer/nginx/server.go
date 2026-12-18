@@ -1245,12 +1245,15 @@ func (c *converter) passUpstream(d *Directive, ssl *upstreamTLS, schemes ...stri
 		c.note(d, importer.Unsupported, "a target with variables is only for proxy_pass")
 		return "", false
 	}
-	if strings.HasPrefix(target, "unix:") {
-		c.note(d, importer.Unsupported, "unix sockets are not supported")
-		return "", false
-	}
 	host := target
-	if i := strings.Index(host, "/"); i >= 0 {
+	socket, _, unix := unixTarget(target)
+	if unix {
+		if tls {
+			c.note(d, importer.Unsupported, "TLS to a unix socket is not supported")
+			return "", false
+		}
+		host = socket
+	} else if i := strings.Index(host, "/"); i >= 0 {
 		host = host[:i]
 	}
 	id, ok := c.upstreams[host]
@@ -1260,8 +1263,12 @@ func (c *converter) passUpstream(d *Directive, ssl *upstreamTLS, schemes ...stri
 		if tls {
 			port = "443"
 		}
-		u := &model.Upstream{Meta: meta(model.UpstreamKind, c.name("upstreams", host))}
-		u.Spec.Targets = []model.Target{{Address: hostPort(host, port)}}
+		addr := socket
+		if !unix {
+			addr = hostPort(host, port)
+		}
+		u := &model.Upstream{Meta: meta(model.UpstreamKind, c.name("upstreams", strings.TrimPrefix(host, "unix:")))}
+		u.Spec.Targets = []model.Target{{Address: addr}}
 		id = u.ID
 		c.upstreams[host] = id
 		c.cfg.Upstreams = append(c.cfg.Upstreams, u)
@@ -1277,6 +1284,20 @@ func (c *converter) passUpstream(d *Directive, ssl *upstreamTLS, schemes ...stri
 	}
 	c.noteOr(d, note)
 	return id, true
+}
+
+// unixTarget splits an nginx unix:/path target, with an optional ":/uri"
+// after the path as proxy_pass http://unix:/path:/uri writes it, into the
+// unix:/path address and the URI part.
+func unixTarget(target string) (socket, uri string, ok bool) {
+	path, ok := strings.CutPrefix(target, "unix:")
+	if !ok {
+		return "", "", false
+	}
+	if i := strings.IndexByte(path, ':'); i >= 0 {
+		path, uri = path[:i], path[i+1:]
+	}
+	return "unix:" + path, uri, true
 }
 
 // proxyBase is the upstream settings of module m at sc.
@@ -1338,6 +1359,10 @@ func (c *converter) proxyPass(d *Directive, sc scope, r *model.Route) *model.Act
 		return nil
 	}
 	rest := strings.TrimPrefix(strings.TrimPrefix(target, "https://"), "http://")
+	if _, uri, ok := unixTarget(rest); ok {
+		// http://unix:/path:/uri: the URI part follows the socket's colon.
+		rest = "localhost" + uri
+	}
 	// nginx's default proxy_redirect maps the proxy_pass URL as written,
 	// with "/" for no URI part, to the location prefix or "/".
 	redirects := sc.redirects
@@ -1454,7 +1479,6 @@ func (c *converter) tunnelPass(d *Directive, sc scope) *model.Action {
 			c.note(d, importer.Converted, "")
 		}
 	} else {
-		// passUpstream refuses unix: sockets.
 		up, ok := c.passUpstream(d, nil, "")
 		if !ok {
 			return nil

@@ -732,7 +732,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 			}
 			seen[u.Name] = true
 			if !knownPasswordHash(u.Hash) {
-				es.add(p+".hash", "must be a bcrypt, $apr1$, $1$, $5$, $6$, {SHA} or {SSHA} hash")
+				es.add(p+".hash", "must be a bcrypt, $apr1$, $1$, $5$, $6$, $argon2id$, {SHA}, {SSHA} or {SCRYPT} hash")
 			}
 		}
 	case PolicyForwardAuth:
@@ -1640,7 +1640,7 @@ func validCIDR(s string) bool {
 }
 
 func knownPasswordHash(h string) bool {
-	for _, p := range []string{"$2a$", "$2b$", "$2y$", "$apr1$", "$1$", "$5$", "$6$", "{SHA}", "{SSHA}", "{PLAIN}"} {
+	for _, p := range []string{"$2a$", "$2b$", "$2y$", "$apr1$", "$1$", "$5$", "$6$", "$argon2id$", "{SHA}", "{SSHA}", "{SCRYPT}", "{PLAIN}"} {
 		if strings.HasPrefix(h, p) && len(h) > len(p) {
 			return true
 		}
@@ -2588,7 +2588,14 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 	primary := 0
 	for i, t := range s.Targets {
 		p := fmt.Sprintf("spec.targets[%d]", i)
-		if err := checkHostPort(t.Address); err != "" {
+		if path, ok := strings.CutPrefix(t.Address, "unix:"); ok {
+			if !strings.HasPrefix(path, "/") {
+				es.add(p+".address", "a unix socket path must be absolute")
+			}
+			if t.Resolve {
+				es.add(p+".resolve", "does not apply to a unix socket")
+			}
+		} else if err := checkHostPort(t.Address); err != "" {
 			es.add(p+".address", "%s", err)
 		}
 		if !t.Backup {

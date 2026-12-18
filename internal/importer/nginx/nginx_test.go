@@ -3100,8 +3100,16 @@ http {
 	if f.Type != model.ActionTunnel || f.Tunnel.Target != "" || f.Tunnel.Upstream == p.Upstream {
 		t.Errorf("/fixed = %+v", f.Tunnel)
 	}
+	unix := ""
 	if u := byPath["/unix"]; u != nil && u.Spec.Action.Type == model.ActionTunnel {
-		t.Errorf("/unix = %+v", u.Spec.Action)
+		for _, up := range cfg.Upstreams {
+			if up.ID == u.Spec.Action.Tunnel.Upstream {
+				unix = up.Spec.Targets[0].Address
+			}
+		}
+	}
+	if unix != "unix:/tmp/s" {
+		t.Errorf("/unix target = %q", unix)
 	}
 	want := map[string]string{
 		"tunnel_pass:10":             "converted ",
@@ -3109,7 +3117,7 @@ http {
 		"tunnel_buffer_size:13":      "replaced the proxy uses fixed buffers",
 		"tunnel_bind:21":             "converted ",
 		"tunnel_pass:21":             "converted ",
-		"tunnel_pass:22":             "unsupported unix sockets",
+		"tunnel_pass:22":             "converted ",
 		"tunnel_next_upstream:8":     "converted ",
 		"tunnel_connect_timeout:7":   "converted ",
 		"tunnel_socket_keepalive:15": "converted ",
@@ -3139,7 +3147,7 @@ http {
 			}
 		}
 	}
-	if tunnels != 3 {
+	if tunnels != 4 {
 		t.Errorf("tunnels in the snapshot = %d", tunnels)
 	}
 }
@@ -3468,6 +3476,47 @@ func TestDebianLayoutArchive(t *testing.T) {
 	for _, e := range rep.Entries {
 		if e.Directive == "include" && (e.Class != importer.ConvertedWithNote || !strings.Contains(e.Note, "matches no file")) {
 			t.Errorf("include entry %+v", e)
+		}
+	}
+}
+
+func TestUnixSocketTargets(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app {
+        server unix:/run/app.sock weight=2;
+        server 127.0.0.1:8080 backup;
+    }
+    server {
+        listen 80;
+        location / { proxy_pass http://app; }
+        location /direct/ { proxy_pass http://unix:/run/direct.sock:/v1/; }
+        location ~ \.php$ { fastcgi_pass unix:/run/php/php-fpm.sock; }
+    }
+}`})
+	if rep.Counts[importer.Unsupported] != 0 {
+		t.Errorf("unsupported: %+v", rep.Entries)
+	}
+	got := map[string]model.Target{}
+	for _, u := range cfg.Upstreams {
+		for _, tg := range u.Spec.Targets {
+			got[tg.Address] = tg
+		}
+	}
+	if got["unix:/run/app.sock"].Weight != 2 || !got["127.0.0.1:8080"].Backup {
+		t.Errorf("upstream app: %v", got)
+	}
+	for _, want := range []string{"unix:/run/direct.sock", "unix:/run/php/php-fpm.sock"} {
+		if _, ok := got[want]; !ok {
+			t.Errorf("no target %s in %v", want, got)
+		}
+	}
+	for _, r := range cfg.Routes {
+		if r.Spec.Match.Path.Value != "/direct/" {
+			continue
+		}
+		if len(r.Spec.Rewrite) != 1 || r.Spec.Rewrite[0].Replacement != "/v1/$1" {
+			t.Errorf("/direct/ rewrite: %+v", r.Spec.Rewrite)
 		}
 	}
 }
