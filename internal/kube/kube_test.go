@@ -995,3 +995,42 @@ func TestGatewayBackendFeatures(t *testing.T) {
 		t.Errorf("0s timeouts = %+v", tm)
 	}
 }
+
+func TestRedirectKeepsListenerPort(t *testing.T) {
+	b := &builder{}
+	redirect := func(f string, port int32) string {
+		var rule httpRouteRule
+		if err := json.Unmarshal([]byte(`{"filters":[{"type":"RequestRedirect","requestRedirect":`+f+`}]}`), &rule); err != nil {
+			t.Fatal(err)
+		}
+		spec, p := b.ruleSpec(objectMeta{}, "HTTPRoute", rule, port, "test")
+		if !p.ok() {
+			t.Fatal(p)
+		}
+		return spec.Action.Return.Text
+	}
+	for _, c := range []struct {
+		filter string
+		port   int32
+		want   string
+	}{
+		{`{}`, 8080, "$scheme://$host:8080$request_uri"},
+		{`{}`, 0, "$scheme://$host$request_uri"},
+		{`{"scheme":"https"}`, 8080, "https://$host$request_uri"},
+		{`{"port":8443}`, 8080, "$scheme://$host:8443$request_uri"},
+		{`{"hostname":"example.org"}`, 8080, "$scheme://example.org:8080$request_uri"},
+	} {
+		if got := redirect(c.filter, c.port); got != c.want {
+			t.Errorf("%s on %d = %q, want %q", c.filter, c.port, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		protocol string
+		port     int32
+		want     int32
+	}{{"HTTP", 80, 0}, {"HTTPS", 443, 0}, {"HTTP", 8080, 8080}, {"HTTP", 443, 443}, {"HTTPS", 80, 80}} {
+		if got := redirectPort(gatewayListener{Protocol: c.protocol, Port: c.port}); got != c.want {
+			t.Errorf("redirectPort(%s %d) = %d, want %d", c.protocol, c.port, got, c.want)
+		}
+	}
+}

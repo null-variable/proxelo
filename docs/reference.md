@@ -422,7 +422,8 @@ How Kubernetes objects map to Proxelo:
   more header matches, then more query matches win).
 - **Filters**:
   - RequestHeaderModifier and ResponseHeaderModifier become a policy.
-  - RequestRedirect becomes a redirect.
+  - RequestRedirect becomes a redirect. Without a scheme or port it keeps
+    the listener's port, unless that is 80 for HTTP or 443 for HTTPS.
   - URLRewrite (hostname, `ReplaceFullPath`, `ReplacePrefixMatch`)
     becomes a rewrite; RequestRedirect's path replacements a redirect.
   - RequestMirror copies each request, or its `percent` or `fraction`
@@ -466,13 +467,14 @@ changed.
   carry the proxy Service's load balancer address.
 - **Gateway API conformance** (v1.3.0, [report](conformance/gateway-api-v1.3.0.yaml), rerun with
   `test/gateway-api/run.sh`):
-  the `GATEWAY-HTTP`, `GATEWAY-GRPC` and `GATEWAY-TLS` core profiles pass, with the
-  extended features listener isolation, method and query matching,
-  response header modification, port, scheme and path redirects, host
-  and path rewrites, `parentRef` ports, WebSocket and h2c backends,
-  request mirrors (several, and by percentage), request and backend
-  timeouts, and header modification per backend. gRPC clients reach plain
-  HTTP listeners over h2c.
+  the `GATEWAY-HTTP`, `GATEWAY-GRPC` and `GATEWAY-TLS` core profiles pass,
+  as does UDPRoute, with the extended features listener isolation,
+  listeners on port 8080, method and query matching, response header
+  modification, port, scheme and path redirects, host and path rewrites,
+  `parentRef` ports (and routes refused for a port no listener has),
+  WebSocket and h2c backends, request mirrors (several, and by
+  percentage), request and backend timeouts, and header modification per
+  backend. gRPC clients reach plain HTTP listeners over h2c.
 
 ## API
 

@@ -472,7 +472,7 @@ func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]
 				if a.cert != nil {
 					b.addCert(a.l, s, a.cert)
 				}
-				if p := b.rules(s, hr, source); !p.ok() && first.ok() {
+				if p := b.rules(s, hr, redirectPort(a.spec), source); !p.ok() && first.ok() {
 					first = p
 				}
 			}
@@ -568,7 +568,7 @@ func (b *builder) grpcRuleSpec(m objectMeta, filters []httpFilter, refs []backen
 	for i, r := range refs {
 		hrefs[i].backendRef = r
 	}
-	return b.ruleSpec(m, "GRPCRoute", httpRouteRule{Filters: filters, BackendRefs: hrefs}, source)
+	return b.ruleSpec(m, "GRPCRoute", httpRouteRule{Filters: filters, BackendRefs: hrefs}, 0, source)
 }
 
 // l4Routes adds TLSRoutes (by SNI name on a passthrough stream), TCPRoutes
@@ -609,10 +609,10 @@ func (b *builder) ourGateway(ns, name string) bool {
 }
 
 // rules adds the rules of hr to s and returns the first backend problem.
-func (b *builder) rules(s *siteBuild, hr *httpRoute, source string) problem {
+func (b *builder) rules(s *siteBuild, hr *httpRoute, port int32, source string) problem {
 	var first problem
 	for ri, rule := range hr.Spec.Rules {
-		spec, p := b.ruleSpec(hr.Metadata, "HTTPRoute", rule, source)
+		spec, p := b.ruleSpec(hr.Metadata, "HTTPRoute", rule, port, source)
 		if !p.ok() && first.ok() {
 			first = p
 		}
@@ -733,7 +733,18 @@ func valueMatchOf(v valueMatch) model.ValueMatch {
 }
 
 // ruleSpec converts a rule's filters and backends into a route spec.
-func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, source string) (model.RouteSpec, problem) {
+// redirectPort is the port a RequestRedirect without scheme or port keeps:
+// the listener's, or 0 where it is the well-known port of its scheme.
+func redirectPort(ls gatewayListener) int32 {
+	if (ls.Protocol == "HTTP" && ls.Port == 80) || (ls.Protocol == "HTTPS" && ls.Port == 443) {
+		return 0
+	}
+	return ls.Port
+}
+
+// ruleSpec is a rule's route. port is the one a RequestRedirect that
+// names neither scheme nor port keeps (0 for none).
+func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port int32, source string) (model.RouteSpec, problem) {
 	var spec model.RouteSpec
 	var policyOps model.HeadersPolicy
 	hasHeaders := false
@@ -762,10 +773,13 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, source
 			if r.Hostname != nil {
 				host = *r.Hostname
 			}
-			// Without a port the redirect has none, so a scheme change
-			// lands on the scheme's well-known port.
-			if r.Port != nil {
+			// Without a port, a scheme change lands on the scheme's
+			// well-known port and no change keeps the listener's.
+			switch {
+			case r.Port != nil:
 				host += ":" + strconv.Itoa(int(*r.Port))
+			case r.Scheme == nil && port != 0:
+				host += ":" + strconv.Itoa(int(port))
 			}
 			path := "$request_uri"
 			if r.Path != nil && r.Path.ReplaceFullPath != nil {
