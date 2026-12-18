@@ -1,8 +1,10 @@
 #!/bin/sh
 # Runs the Gateway API conformance suite against a cluster where the chart
-# is installed with kubernetes.gatewayClass.create=true and the Gateway API
-# experimental CRDs, writing the report to docs/conformance. The proxy
-# Service must forward TCP ports 80, 443, 8080 and 8090 and UDP port 5300.
+# is installed with kubernetes.gatewayClass.create=true,
+# kubernetes.gatewayProxies.enabled=true (proxies per Gateway, whose
+# Services forward the listener ports) and the Gateway API experimental
+# CRDs, writing the report to docs/conformance. With serviceType ClusterIP
+# the suite must reach cluster IPs, as on OrbStack or kind with a route.
 #
 #   test/gateway-api/run.sh [gateway-api version]
 set -eu
@@ -15,7 +17,7 @@ cd "$src/conformance"
 go test . -run TestConformance -timeout 90m -count=1 -args \
   --gateway-class=proxelo \
   --conformance-profiles=GATEWAY-HTTP,GATEWAY-GRPC,GATEWAY-TLS \
-  --supported-features=Gateway,HTTPRoute,ReferenceGrant,GRPCRoute,TLSRoute,UDPRoute,GatewayPort8080,HTTPRouteDestinationPortMatching,GatewayHTTPListenerIsolation,HTTPRouteQueryParamMatching,HTTPRouteMethodMatching,HTTPRouteResponseHeaderModification,HTTPRoutePortRedirect,HTTPRouteSchemeRedirect,HTTPRoutePathRedirect,HTTPRouteHostRewrite,HTTPRoutePathRewrite,HTTPRouteParentRefPort,HTTPRouteBackendProtocolWebSocket,HTTPRouteBackendProtocolH2C,HTTPRouteRequestMirror,HTTPRouteRequestMultipleMirrors,HTTPRouteRequestPercentageMirror,HTTPRouteRequestTimeout,HTTPRouteBackendTimeout,HTTPRouteBackendRequestHeaderModification \
+  --supported-features=Gateway,GatewayInfrastructurePropagation,HTTPRoute,ReferenceGrant,GRPCRoute,TLSRoute,UDPRoute,GatewayPort8080,HTTPRouteDestinationPortMatching,GatewayHTTPListenerIsolation,HTTPRouteQueryParamMatching,HTTPRouteMethodMatching,HTTPRouteResponseHeaderModification,HTTPRoutePortRedirect,HTTPRouteSchemeRedirect,HTTPRoutePathRedirect,HTTPRouteHostRewrite,HTTPRoutePathRewrite,HTTPRouteParentRefPort,HTTPRouteBackendProtocolWebSocket,HTTPRouteBackendProtocolH2C,HTTPRouteRequestMirror,HTTPRouteRequestMultipleMirrors,HTTPRouteRequestPercentageMirror,HTTPRouteRequestTimeout,HTTPRouteBackendTimeout,HTTPRouteBackendRequestHeaderModification \
   --organization=null-variable --project=proxelo --url=https://github.com/null-variable/proxelo \
   --version="$(git -C "$root" describe --tags --always)" \
   --contact=https://github.com/null-variable/proxelo/issues \

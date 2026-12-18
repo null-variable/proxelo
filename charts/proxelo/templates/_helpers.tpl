@@ -19,9 +19,21 @@ app.kubernetes.io/name: {{ .Chart.Name }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end -}}
 
-{{/* The node port is on for remote proxies or the proxy Deployment. */}}
+{{/* Gateways run on proxies of their own. */}}
+{{- define "proxelo.gatewayProxies" -}}
+{{- if and .Values.kubernetes.enabled .Values.kubernetes.gatewayProxies.enabled }}true{{ end -}}
+{{- end -}}
+
+{{/* The node port is on for remote proxies, the proxy Deployment or
+Gateways' own proxies. */}}
 {{- define "proxelo.nodePort" -}}
-{{- if or .Values.nodePort.enabled .Values.proxy.deployment.enabled }}true{{ end -}}
+{{- if or .Values.nodePort.enabled .Values.proxy.deployment.enabled (include "proxelo.gatewayProxies" .) }}true{{ end -}}
+{{- end -}}
+
+{{/* Node ID of the proxies the chart runs: listeners of Ingresses bind
+there when Gateways have their own. */}}
+{{- define "proxelo.sharedNodes" -}}
+{{- if .Values.proxy.deployment.enabled }}{{ .Values.proxy.deployment.pool }}{{ else }}{{ include "proxelo.fullname" . }}{{ end -}}
 {{- end -}}
 
 {{/* Labels selecting the pods that serve traffic. */}}

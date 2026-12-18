@@ -17,6 +17,20 @@ kubernetes:
     # Needs the Gateway API CRDs installed.
     create: false
     name: proxelo
+  # Run each Gateway on proxies of its own: the controller makes a
+  # Deployment and a Service (named proxelo-<gateway>) per Gateway in the
+  # Gateway's namespace, carrying spec.infrastructure labels and
+  # annotations, whose pods join over the node port (turned on for them).
+  # Gateways then never contend for ports, and Ingresses alone use the
+  # proxies above. Off: every Gateway shares those proxies.
+  gatewayProxies:
+    enabled: false
+    serviceType: LoadBalancer
+    replicas: 1
+    # Proxy image; defaults to proxy.deployment.image.
+    image:
+      repository: ""
+      tag: ""
 
 # Admin API and console, reached with kubectl port-forward by default.
 admin:

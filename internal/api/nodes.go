@@ -172,3 +172,52 @@ func NodeTokenValid(ctx context.Context, st *store.Store, tok, name string) bool
 	t, err := st.NodeToken(ctx, id)
 	return err == nil && t.Name == name && distrib.CheckSecret(secret, t.Hash)
 }
+
+// NodeTokenNames are the node names that have a token.
+func NodeTokenNames(ctx context.Context, st *store.Store) ([]string, error) {
+	ts, err := st.NodeTokens(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, t := range ts {
+		out = append(out, t.Name)
+	}
+	slices.Sort(out)
+	return slices.Compact(out), nil
+}
+
+// DropNodeTokens deletes the tokens of node name and drops its
+// connections; the Kubernetes controller does so for a Gateway's pool once
+// the Gateway is gone.
+func DropNodeTokens(ctx context.Context, st *store.Store, name string, disconnect func(string)) error {
+	ts, err := st.NodeTokens(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range ts {
+		if t.Name != name {
+			continue
+		}
+		if _, err := st.DeleteNodeToken(ctx, t.ID); err != nil {
+			return err
+		}
+		if _, err := st.Audit(ctx, "kubernetes", "node.token.delete", t.ID, map[string]any{"name": name}); err != nil {
+			return err
+		}
+	}
+	disconnect(name)
+	// Its members, "<name>/<pod>", are not coming back.
+	known, err := st.KnownNodes(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range known {
+		if distrib.InPool(id, name) {
+			if err := st.ForgetNode(ctx, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}

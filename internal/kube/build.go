@@ -42,15 +42,23 @@ type world struct {
 	// publish is the proxies' Service, whose load balancer addresses go
 	// into Ingress and Gateway status; nil when not set.
 	publish *service
+	// The Deployments of Gateways' own proxies.
+	deployments []deployment
 }
 
 // builder turns the objects into resources.
 type builder struct {
 	w          *world
 	listenHost string
+	// sharedNodes are the node IDs that serve Ingresses, and Gateways
+	// without proxies of their own; nil: every node.
+	sharedNodes []string
+	// gatewayPool is the node pool of a Gateway's own proxies; "" when it
+	// runs on the shared ones.
+	gatewayPool func(*gateway) string
 
-	listeners map[string]*model.Listener // by port
-	streams   map[string]*streamBuild    // by protocol and port
+	listeners map[string]*model.Listener // by pool and port
+	streams   map[string]*streamBuild    // by pool, protocol and port
 	sites     map[string]*siteBuild      // by listener ID and host
 	upstreams map[string]*model.Upstream // by ID
 	certs     map[string]*model.Certificate
@@ -85,7 +93,7 @@ type siteBuild struct {
 
 func newBuilder(w *world, listenHost string) *builder {
 	b := &builder{
-		w: w, listenHost: listenHost,
+		w: w, listenHost: listenHost, gatewayPool: func(*gateway) string { return "" },
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
@@ -140,7 +148,8 @@ func (b *builder) config() model.Config {
 	// A passthrough stream on an HTTPS listener's port gives up its own
 	// address: the listener hands it the connections whose SNI it routes.
 	for key, l := range b.listeners {
-		if st, ok := b.streams["tcp/"+key]; ok && l.Spec.TLS != nil && len(st.st.Spec.Routes) > 0 {
+		pool, port := splitKey(key)
+		if st, ok := b.streams[portKey(pool, "tcp/"+port)]; ok && l.Spec.TLS != nil && len(st.st.Spec.Routes) > 0 {
 			l.Spec.Passthrough = st.st.ID
 			st.st.Spec.Address = ""
 		}
@@ -209,23 +218,56 @@ func (b *builder) from(id, source string) {
 	}
 }
 
-// listener returns the listener on port, made plain or with TLS; ok is
-// false when the port is already taken with the other kind.
-func (b *builder) listener(port int32, tls bool) (*model.Listener, bool) {
-	key := strconv.Itoa(int(port))
+// portKey keys what binds a port: the port alone on the shared proxies,
+// "pool|port" on a Gateway's own.
+func portKey(pool, port string) string {
+	if pool == "" {
+		return port
+	}
+	return pool + "|" + port
+}
+
+func splitKey(key string) (pool, port string) {
+	if p, rest, ok := strings.Cut(key, "|"); ok {
+		return p, rest
+	}
+	return "", key
+}
+
+// nodes are the node IDs that bind what pool serves.
+func (b *builder) nodes(pool string) []string {
+	if pool == "" {
+		return b.sharedNodes
+	}
+	return []string{pool}
+}
+
+// readable prefixes a resource name with the pool it binds on.
+func readablePool(pool, s string) string {
+	if pool == "" {
+		return s
+	}
+	return pool + "-" + s
+}
+
+// listener returns the listener on port of pool ("": the shared proxies),
+// made plain or with TLS; ok is false when the port is already taken with
+// the other kind.
+func (b *builder) listener(pool string, port int32, tls bool) (*model.Listener, bool) {
+	key := portKey(pool, strconv.Itoa(int(port)))
 	if l, ok := b.listeners[key]; ok {
 		return l, (l.Spec.TLS != nil) == tls
 	}
 	// HTTPS shares its port with TLS passthrough, told apart by SNI.
-	if st, ok := b.streams["tcp/"+key]; ok && !(tls && st.st.Spec.SSLPreread) {
+	if st, ok := b.streams[portKey(pool, "tcp/"+strconv.Itoa(int(port)))]; ok && !(tls && st.st.Spec.SSLPreread) {
 		return nil, false
 	}
 	kind := "http"
 	if tls {
 		kind = "https"
 	}
-	l := &model.Listener{Meta: meta(model.ListenerKind, fmt.Sprintf("%s-%d", kind, port), "listener/"+key),
-		Spec: model.ListenerSpec{Address: netJoin(b.listenHost, port)}}
+	l := &model.Listener{Meta: meta(model.ListenerKind, readablePool(pool, fmt.Sprintf("%s-%d", kind, port)), "listener/"+key),
+		Spec: model.ListenerSpec{Address: netJoin(b.listenHost, port), Nodes: b.nodes(pool)}}
 	if tls {
 		l.Spec.TLS = &model.ListenerTLS{}
 		l.Spec.HTTP2 = true
@@ -236,24 +278,25 @@ func (b *builder) listener(port int32, tls bool) (*model.Listener, bool) {
 
 // stream returns the stream on port for protocol "tls" (passthrough by
 // SNI), "tcp" or "udp"; ok is false when the port is taken otherwise.
-func (b *builder) stream(port int32, protocol string) (*streamBuild, bool) {
-	key := strconv.Itoa(int(port))
+func (b *builder) stream(pool string, port int32, protocol string) (*streamBuild, bool) {
+	p := strconv.Itoa(int(port))
 	// TCP streams and listeners share the TCP port space; UDP has its own.
 	net := "tcp"
 	if protocol == "udp" {
 		net = "udp"
-	} else if l, ok := b.listeners[key]; ok && !(protocol == "tls" && l.Spec.TLS != nil) {
+	} else if l, ok := b.listeners[portKey(pool, p)]; ok && !(protocol == "tls" && l.Spec.TLS != nil) {
 		return nil, false
 	}
-	if st, ok := b.streams[net+"/"+key]; ok {
+	key := portKey(pool, net+"/"+p)
+	if st, ok := b.streams[key]; ok {
 		return st, st.st.Spec.SSLPreread == (protocol == "tls")
 	}
-	spec := model.StreamSpec{Address: netJoin(b.listenHost, port), Protocol: model.StreamTCP, SSLPreread: protocol == "tls"}
+	spec := model.StreamSpec{Address: netJoin(b.listenHost, port), Nodes: b.nodes(pool), Protocol: model.StreamTCP, SSLPreread: protocol == "tls"}
 	if net == "udp" {
 		spec.Protocol = model.StreamUDP
 	}
-	st := &streamBuild{st: &model.Stream{Meta: meta(model.StreamKind, fmt.Sprintf("%s-%d", protocol, port), "stream/"+net+"/"+key), Spec: spec}, names: map[string]bool{}}
-	b.streams[net+"/"+key] = st
+	st := &streamBuild{st: &model.Stream{Meta: meta(model.StreamKind, readablePool(pool, fmt.Sprintf("%s-%d", protocol, port)), "stream/"+key), Spec: spec}, names: map[string]bool{}}
+	b.streams[key] = st
 	return st, true
 }
 

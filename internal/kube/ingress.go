@@ -88,13 +88,13 @@ func (b *builder) ingress(in ingress, httpPort, httpsPort int32) []string {
 		}
 	}
 	listeners := func(host string) []*model.Listener {
-		plain, ok := b.listener(httpPort, false)
+		plain, ok := b.listener("", httpPort, false)
 		var out []*model.Listener
 		if ok {
 			out = append(out, plain)
 		}
 		if c, ok := tlsCert[host]; ok {
-			if l, ok := b.listener(httpsPort, true); ok {
+			if l, ok := b.listener("", httpsPort, true); ok {
 				s := b.site(l, host)
 				b.addCert(l, s, c)
 				out = append(out, l)

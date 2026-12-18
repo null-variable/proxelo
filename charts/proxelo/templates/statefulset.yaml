@@ -44,6 +44,18 @@ spec:
             - {name: PROXELO_KUBERNETES_NODE_SECRET, value: "{{ .Release.Namespace }}/{{ include "proxelo.fullname" . }}-node"}
             - {name: PROXELO_KUBERNETES_NODE_POOL, value: {{ .Values.proxy.deployment.pool | quote }}}
             {{- end }}
+            {{- if include "proxelo.gatewayProxies" . }}
+            {{- $g := .Values.kubernetes.gatewayProxies }}
+            {{- $img := $g.image.repository | default .Values.proxy.deployment.image.repository }}
+            {{- $tag := $g.image.tag | default .Values.proxy.deployment.image.tag | default .Chart.AppVersion }}
+            - {name: PROXELO_KUBERNETES_GATEWAY_PROXY_IMAGE, value: "{{ $img }}:{{ $tag }}"}
+            - {name: PROXELO_KUBERNETES_GATEWAY_PROXY_PULL_POLICY, value: {{ .Values.image.pullPolicy | quote }}}
+            - {name: PROXELO_KUBERNETES_GATEWAY_SERVICE_TYPE, value: {{ $g.serviceType | quote }}}
+            - {name: PROXELO_KUBERNETES_GATEWAY_REPLICAS, value: {{ $g.replicas | quote }}}
+            - {name: PROXELO_KUBERNETES_GATEWAY_PROXY_ARGS, value: {{ join " " .Values.proxy.args | quote }}}
+            - {name: PROXELO_KUBERNETES_NODE_SERVICE, value: "{{ include "proxelo.fullname" . }}-node.{{ .Release.Namespace }}.svc:{{ .Values.nodePort.service.port }}"}
+            - {name: PROXELO_KUBERNETES_SHARED_NODES, value: {{ include "proxelo.sharedNodes" . | quote }}}
+            {{- end }}
             {{- if .Values.kubernetes.enabled }}
             - {name: PROXELO_KUBERNETES, value: "1"}
             - {name: PROXELO_KUBERNETES_PUBLISH_SERVICE, value: "{{ .Release.Namespace }}/{{ include "proxelo.fullname" . }}-proxy"}

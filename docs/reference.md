@@ -420,7 +420,8 @@ What it serves:
   | `TCP` | TCPRoute | a TCP stream |
   | `UDP` | UDPRoute | a UDP stream |
 
-  - Service ports beyond 80 and 443 go in `proxy.service.ports`.
+  - Service ports beyond 80 and 443 go in `proxy.service.ports`, unless
+    Gateways have proxies of their own (below).
   - GRPCRoute method matches become paths: service and method are an
     exact `/service/method`; a service alone is the prefix `/service/`.
     The backends are spoken to with gRPC (h2c).
@@ -490,6 +491,22 @@ changed.
     certificate is missing and are counted, but nothing serves there.
 - **Status**: Ingress `status.loadBalancer` and Gateway `status.addresses`
   carry the proxy Service's load balancer address.
+- **Proxies per Gateway** (`kubernetes.gatewayProxies.enabled`): the
+  controller makes a Deployment, Service, ServiceAccount and Secret named
+  `proxelo-<gateway>` in each Gateway's namespace, owned by the Gateway.
+  - The pods join over the node port with a node token of their own pool,
+    and the Gateway's listeners bind only on that pool. Gateways never
+    share a port with each other or with Ingresses, which stay on the
+    chart's proxies.
+  - The Service forwards every listener port, so `proxy.service.ports`
+    needs none of them. Its type is `kubernetes.gatewayProxies.serviceType`
+    (a load balancer address, or the cluster IP otherwise, goes into
+    `status.addresses`).
+  - `spec.infrastructure` labels and annotations go on all four objects and
+    the pods, with `gateway.networking.k8s.io/gateway-name`.
+  - The Gateway is `Programmed` once its Service has an address and a proxy
+    is available. When the Gateway goes, or leaves Proxelo's class, the
+    objects and the pool's token go too.
 - **Gateway API conformance** (v1.3.0, [report](conformance/gateway-api-v1.3.0.yaml), rerun with
   `test/gateway-api/run.sh`):
   the `GATEWAY-HTTP`, `GATEWAY-GRPC` and `GATEWAY-TLS` core profiles pass,
@@ -499,7 +516,8 @@ changed.
   `parentRef` ports (and routes refused for a port no listener has),
   WebSocket and h2c backends, request mirrors (several, and by
   percentage), request and backend timeouts, and header modification per
-  backend. gRPC clients reach plain HTTP listeners over h2c.
+  backend, and with proxies per Gateway, infrastructure labels and
+  annotations. gRPC clients reach plain HTTP listeners over h2c.
 
 ## API
 

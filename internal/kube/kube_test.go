@@ -35,6 +35,9 @@ type fakeAPI struct {
 	puts    []postRec
 	secret  map[string]any
 	patches map[string]map[string]any
+	// Server-side applies by path, and deletes.
+	applies map[string]map[string]any
+	deletes []string
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +68,25 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		json.NewDecoder(r.Body).Decode(&body)
 		f.posts = append(f.posts, postRec{r.URL.Path, body})
 		w.WriteHeader(http.StatusCreated)
+		w.Write([]byte("{}"))
+		return
+	}
+	if r.Method == http.MethodPatch && r.Header.Get("Content-Type") == "application/apply-patch+yaml" {
+		if r.URL.Query().Get("fieldManager") != "proxelo" {
+			http.Error(w, "no field manager", http.StatusBadRequest)
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		if f.applies == nil {
+			f.applies = map[string]map[string]any{}
+		}
+		f.applies[r.URL.Path] = body
+		w.Write([]byte("{}"))
+		return
+	}
+	if r.Method == http.MethodDelete {
+		f.deletes = append(f.deletes, r.URL.Path)
 		w.Write([]byte("{}"))
 		return
 	}
@@ -1032,5 +1054,152 @@ func TestRedirectKeepsListenerPort(t *testing.T) {
 		if got := redirectPort(gatewayListener{Protocol: c.protocol, Port: c.port}); got != c.want {
 			t.Errorf("redirectPort(%s %d) = %d, want %d", c.protocol, c.port, got, c.want)
 		}
+	}
+}
+
+// TestGatewayProxies: with GatewayProxies each Gateway gets a Deployment,
+// Service, Secret and ServiceAccount of its own, labeled for it and
+// carrying spec.infrastructure; its listeners bind only on its pool while
+// Ingresses keep the shared proxies; status follows the Gateway's
+// Service and Deployment; a Gateway that goes away has its objects and
+// pool removed.
+func TestGatewayProxies(t *testing.T) {
+	ctx := context.Background()
+	api, k, st, _ := setup(t)
+	tokens := map[string]string{}
+	dropped := []string{}
+	k.cfg.SharedNodes = []string{"px"}
+	k.cfg.GatewayProxies = &GatewayProxies{
+		Image: "proxy:test", Control: "node.svc:9444", Fingerprint: "fp", ServiceType: "LoadBalancer", Replicas: 2, Args: []string{"--drain", "20"},
+		Token: func(_ context.Context, pool string) (string, error) {
+			tokens[pool] = "tok-" + pool
+			return tokens[pool], nil
+		},
+		Valid: func(_ context.Context, tok, pool string) bool { return tokens[pool] == tok },
+		Pools: func(context.Context) ([]string, error) { return append(keys(tokens), "k8s-gw-stale-0123456789"), nil },
+		Drop: func(_ context.Context, pool string) error {
+			dropped = append(dropped, pool)
+			return nil
+		},
+	}
+	api.mu.Lock()
+	gw := api.objects["/apis/gateway.networking.k8s.io/v1/gateways"][0].(map[string]any)
+	gw["metadata"].(map[string]any)["uid"] = "uid-gw"
+	gw["spec"].(map[string]any)["infrastructure"] = map[string]any{"labels": map[string]any{"team": "a"}, "annotations": map[string]any{"note": "x"}}
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	g := &gateway{}
+	g.Metadata.Namespace, g.Metadata.Name = "infra", "gw"
+	pool := gatewayPool(g)
+	if !strings.HasPrefix(pool, "k8s-gw-gw-") {
+		t.Fatalf("pool %q", pool)
+	}
+
+	// The objects, applied in the Gateway's namespace.
+	api.mu.Lock()
+	dep := api.applies["/apis/apps/v1/namespaces/infra/deployments/proxelo-gw"]
+	svc := api.applies["/api/v1/namespaces/infra/services/proxelo-gw"]
+	sec := api.applies["/api/v1/namespaces/infra/secrets/proxelo-gw"]
+	sa := api.applies["/api/v1/namespaces/infra/serviceaccounts/proxelo-gw"]
+	api.mu.Unlock()
+	if dep == nil || svc == nil || sec == nil || sa == nil {
+		t.Fatalf("applied %v", keys(api.applies))
+	}
+	meta := dep["metadata"].(map[string]any)
+	labels := meta["labels"].(map[string]any)
+	if labels["gateway.networking.k8s.io/gateway-name"] != "gw" || labels["team"] != "a" || meta["annotations"].(map[string]any)["note"] != "x" {
+		t.Errorf("deployment metadata %v", meta)
+	}
+	if or := meta["ownerReferences"].([]any)[0].(map[string]any); or["uid"] != "uid-gw" || or["kind"] != "Gateway" {
+		t.Errorf("owner %v", or)
+	}
+	spec := dep["spec"].(map[string]any)
+	pod := spec["template"].(map[string]any)
+	if pod["metadata"].(map[string]any)["labels"].(map[string]any)["team"] != "a" {
+		t.Errorf("pod labels %v", pod["metadata"])
+	}
+	c := pod["spec"].(map[string]any)["containers"].([]any)[0].(map[string]any)
+	args := fmt.Sprint(c["args"])
+	if spec["replicas"].(float64) != 2 || c["image"] != "proxy:test" || !strings.Contains(args, "--node-id "+pool+"/$(POD_NAME)") || !strings.Contains(args, "--control node.svc:9444") || !strings.HasSuffix(args, "--drain 20]") {
+		t.Errorf("deployment spec: replicas %v image %v args %s", spec["replicas"], c["image"], args)
+	}
+	// Listeners 8080/TCP and 8443/TCP; SCTP is not served.
+	if got := fmt.Sprint(svc["spec"].(map[string]any)["ports"]); !strings.Contains(got, "port:8080") || !strings.Contains(got, "port:8443") || strings.Contains(got, "9000") {
+		t.Errorf("service ports %s", got)
+	}
+	if d := sec["data"].(map[string]any); d["token"] != base64.StdEncoding.EncodeToString([]byte("tok-"+pool)) {
+		t.Errorf("secret data %v", d)
+	}
+
+	// The Gateway's listeners bind on its pool; the Ingress ports on the
+	// shared proxies.
+	head, err := st.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range head.Listeners {
+		want := "[px]"
+		if strings.HasSuffix(l.Spec.Address, ":8080") || strings.HasSuffix(l.Spec.Address, ":8443") {
+			want = "[" + pool + "]"
+		}
+		if fmt.Sprint(l.Spec.Nodes) != want {
+			t.Errorf("listener %s nodes %v, want %s", l.Spec.Address, l.Spec.Nodes, want)
+		}
+	}
+	if len(dropped) != 1 || dropped[0] != "k8s-gw-stale-0123456789" {
+		t.Errorf("dropped pools %v", dropped)
+	}
+
+	// No Service address yet: not programmed.
+	progOf := func() map[string]any {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		p := api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/infra/gateways/gw/status"]
+		for _, c := range p["status"].(map[string]any)["conditions"].([]any) {
+			if c.(map[string]any)["type"] == "Programmed" {
+				return c.(map[string]any)
+			}
+		}
+		return nil
+	}
+	if p := progOf(); p["status"] != "False" || p["reason"] != "AddressNotAssigned" {
+		t.Errorf("programmed %v", p)
+	}
+	// An address and an available proxy: programmed, with the address.
+	api.mu.Lock()
+	api.objects["/api/v1/services"] = append(api.objects["/api/v1/services"], obj(t, `{"metadata":{"namespace":"infra","name":"proxelo-gw"},"spec":{"type":"LoadBalancer","clusterIP":"10.0.0.50"},"status":{"loadBalancer":{"ingress":[{"ip":"198.51.100.9"}]}}}`))
+	api.objects["/apis/apps/v1/deployments"] = []any{obj(t, `{"metadata":{"namespace":"infra","name":"proxelo-gw","labels":{"proxelo.io/managed-by":"kubernetes"}},"status":{"availableReplicas":1}}`)}
+	api.applies = nil
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if p := progOf(); p["status"] != "True" {
+		t.Errorf("programmed %v", p)
+	}
+	api.mu.Lock()
+	st0 := api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/infra/gateways/gw/status"]["status"].(map[string]any)
+	if got := fmt.Sprint(st0["addresses"]); got != "[map[type:IPAddress value:198.51.100.9]]" {
+		t.Errorf("addresses %s", got)
+	}
+	// Unchanged objects are not applied again.
+	if len(api.applies) != 0 {
+		t.Errorf("reapplied %v", keys(api.applies))
+	}
+	// The Gateway leaves Proxelo's class: its objects and pool go.
+	gw["spec"].(map[string]any)["gatewayClassName"] = "other"
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if !slices.Contains(api.deletes, "/apis/apps/v1/namespaces/infra/deployments/proxelo-gw") || !slices.Contains(api.deletes, "/api/v1/namespaces/infra/secrets/proxelo-gw") {
+		t.Errorf("deleted %v", api.deletes)
+	}
+	if !slices.Contains(dropped, pool) {
+		t.Errorf("dropped pools %v", dropped)
 	}
 }

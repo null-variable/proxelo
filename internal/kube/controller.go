@@ -31,6 +31,11 @@ type Config struct {
 	PublishService string
 	// How often the API is read even without a change a watch reported.
 	Interval time.Duration
+	// Node IDs of the proxies that serve Ingresses; nil: every proxy. Set
+	// with GatewayProxies, whose proxies must not bind them.
+	SharedNodes []string
+	// GatewayProxies, when set, runs each Gateway on proxies of its own.
+	GatewayProxies *GatewayProxies
 }
 
 // Controller keeps the managed resources in line with the cluster.
@@ -46,10 +51,24 @@ type Controller struct {
 	// reported holds the problems already sent as an Event, per object
 	// UID and generation, so each is reported once.
 	reported map[string]string
+	// With GatewayProxies: the objects applied per Deployment key, and
+	// the node token of each pool.
+	infraApplied map[string]applied
+	poolTokens   map[string]string
 }
 
 func New(c *Client, cfg Config, st *store.Store, dep *deploy.Manager, log *slog.Logger) *Controller {
-	return &Controller{c: c, cfg: cfg, st: st, dep: dep, log: log.With("component", "kubernetes"), reported: map[string]string{}}
+	return &Controller{c: c, cfg: cfg, st: st, dep: dep, log: log.With("component", "kubernetes"), reported: map[string]string{},
+		infraApplied: map[string]applied{}, poolTokens: map[string]string{}}
+}
+
+// paths are the collections watched: those always read and, with
+// GatewayProxies, the Gateways' Deployments.
+func (k *Controller) paths() []string {
+	if k.cfg.GatewayProxies == nil {
+		return collections
+	}
+	return append(slices.Clone(collections), deploymentsPath)
 }
 
 // collections are what the controller reads; a watch on each wakes a sync.
@@ -80,7 +99,7 @@ func (k *Controller) Run(ctx context.Context) {
 		default:
 		}
 	}
-	for _, path := range collections {
+	for _, path := range k.paths() {
 		go k.watchLoop(ctx, path, kick)
 	}
 	t := time.NewTicker(k.cfg.Interval)
@@ -209,6 +228,11 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 			w.publish = &s
 		}
 	}
+	if k.cfg.GatewayProxies != nil {
+		if w.deployments, err = list[deployment](ctx, k.c, deploymentsPath); err != nil {
+			return nil, err
+		}
+	}
 	return w, nil
 }
 
@@ -220,6 +244,10 @@ func (k *Controller) Sync(ctx context.Context) error {
 		return err
 	}
 	b := newBuilder(w, k.cfg.ListenHost)
+	b.sharedNodes = k.cfg.SharedNodes
+	if k.cfg.GatewayProxies != nil {
+		b.gatewayPool = gatewayPool
+	}
 	ingProblems := b.ingresses(k.cfg.HTTPPort, k.cfg.HTTPSPort)
 	gwResults, routeResults := b.gateways()
 	b.prune()
@@ -263,7 +291,11 @@ func (k *Controller) Sync(ctx context.Context) error {
 			}
 		}
 	}
-	return k.status(ctx, w, ingProblems, gwResults, routeResults)
+	var infra map[string]infraResult
+	if k.cfg.GatewayProxies != nil {
+		infra = k.infra(ctx, w, gwResults)
+	}
+	return k.status(ctx, w, ingProblems, gwResults, infra, routeResults)
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -426,7 +458,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing map[string]string, gws map[string]*gatewayResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing map[string]string, gws map[string]*gatewayResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -476,11 +508,16 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		}
 		gen := g.Metadata.Generation
 		var st gatewayStatus
-		for _, a := range addrs {
-			if a.IP != "" {
-				st.Addresses = append(st.Addresses, gatewayAddress{Type: "IPAddress", Value: a.IP})
-			} else if a.Hostname != "" {
-				st.Addresses = append(st.Addresses, gatewayAddress{Type: "Hostname", Value: a.Hostname})
+		ir, ownProxies := infra[g.Metadata.key()]
+		if ownProxies {
+			st.Addresses = ir.addresses
+		} else {
+			for _, a := range addrs {
+				if a.IP != "" {
+					st.Addresses = append(st.Addresses, gatewayAddress{Type: "IPAddress", Value: a.IP})
+				} else if a.Hostname != "" {
+					st.Addresses = append(st.Addresses, gatewayAddress{Type: "Hostname", Value: a.Hostname})
+				}
 			}
 		}
 		allOK := r.accepted
@@ -512,7 +549,12 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		if !r.accepted {
 			prog = problem{"Invalid", r.reason}
 		}
-		if len(addrs) == 0 && k.cfg.PublishService != "" {
+		switch {
+		case ownProxies:
+			if prog.ok() {
+				prog = ir.problem
+			}
+		case len(addrs) == 0 && k.cfg.PublishService != "":
 			prog = problem{"AddressNotAssigned", "the Service " + k.cfg.PublishService + " has no load balancer address yet"}
 		}
 		st.Conditions = []condition{

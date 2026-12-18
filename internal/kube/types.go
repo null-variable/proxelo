@@ -124,6 +124,11 @@ type gateway struct {
 	Spec     struct {
 		GatewayClassName string            `json:"gatewayClassName"`
 		Listeners        []gatewayListener `json:"listeners"`
+		// Labels and annotations for what runs the Gateway.
+		Infrastructure *struct {
+			Labels      map[string]string `json:"labels,omitempty"`
+			Annotations map[string]string `json:"annotations,omitempty"`
+		} `json:"infrastructure,omitempty"`
 	} `json:"spec"`
 	Status gatewayStatus `json:"status"`
 }
@@ -343,4 +348,17 @@ type backendRef struct {
 
 type routeStatus struct {
 	Parents []routeParentStatus `json:"parents,omitempty"`
+}
+
+// deployment is what the controller reads of a Gateway's proxy Deployment.
+type deployment struct {
+	Metadata objectMeta `json:"metadata"`
+	Status   struct {
+		AvailableReplicas int32 `json:"availableReplicas"`
+	} `json:"status"`
+}
+
+// labeled is any object read for its metadata alone.
+type labeled struct {
+	Metadata objectMeta `json:"metadata"`
 }

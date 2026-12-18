@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -110,6 +111,13 @@ func control(args []string) error {
 	kubeOn := fs.Bool("kubernetes", envOr("PROXELO_KUBERNETES", "") == "1", "serve Ingresses and Gateway API routes of Proxelo's classes from the cluster this runs in (env PROXELO_KUBERNETES=1)")
 	kubeNodeSecret := fs.String("kubernetes-node-secret", envOr("PROXELO_KUBERNETES_NODE_SECRET", ""), "namespace/name of a Secret the controller keeps with a node token and the node port fingerprint, for proxy pods that join over the node port; needs -node-listen (env PROXELO_KUBERNETES_NODE_SECRET)")
 	kubeNodePool := fs.String("kubernetes-node-pool", envOr("PROXELO_KUBERNETES_NODE_POOL", "proxies"), "node name of that token: proxy pods join as <name>/<pod> (env PROXELO_KUBERNETES_NODE_POOL)")
+	kubeGatewayImage := fs.String("kubernetes-gateway-proxy-image", envOr("PROXELO_KUBERNETES_GATEWAY_PROXY_IMAGE", ""), "run each Gateway on proxies of its own: a Deployment and Service per Gateway with this proxy image, joining over the node port; empty: Gateways share the proxies; needs -node-listen and -kubernetes-node-service (env PROXELO_KUBERNETES_GATEWAY_PROXY_IMAGE)")
+	kubeGatewayPull := fs.String("kubernetes-gateway-proxy-pull-policy", envOr("PROXELO_KUBERNETES_GATEWAY_PROXY_PULL_POLICY", "IfNotPresent"), "imagePullPolicy of the Gateways' proxies (env PROXELO_KUBERNETES_GATEWAY_PROXY_PULL_POLICY)")
+	kubeGatewayService := fs.String("kubernetes-gateway-service-type", envOr("PROXELO_KUBERNETES_GATEWAY_SERVICE_TYPE", "LoadBalancer"), "type of each Gateway's Service: LoadBalancer, NodePort or ClusterIP (env PROXELO_KUBERNETES_GATEWAY_SERVICE_TYPE)")
+	kubeGatewayReplicas := fs.Int("kubernetes-gateway-replicas", envInt("PROXELO_KUBERNETES_GATEWAY_REPLICAS", 1), "proxies per Gateway (env PROXELO_KUBERNETES_GATEWAY_REPLICAS)")
+	kubeGatewayArgs := fs.String("kubernetes-gateway-proxy-args", envOr("PROXELO_KUBERNETES_GATEWAY_PROXY_ARGS", "--drain 20"), "extra arguments of the Gateways' proxies, space-separated (env PROXELO_KUBERNETES_GATEWAY_PROXY_ARGS)")
+	kubeNodeService := fs.String("kubernetes-node-service", envOr("PROXELO_KUBERNETES_NODE_SERVICE", ""), "host:port the Gateways' proxies dial for the node port, such as proxelo-node.proxelo.svc:9444 (env PROXELO_KUBERNETES_NODE_SERVICE)")
+	kubeSharedNodes := fs.String("kubernetes-shared-nodes", envOr("PROXELO_KUBERNETES_SHARED_NODES", ""), "comma-separated node IDs or pools of the proxies that serve Ingresses (and Gateways without their own); empty: every proxy (env PROXELO_KUBERNETES_SHARED_NODES)")
 	kubePublish := fs.String("kubernetes-publish-service", envOr("PROXELO_KUBERNETES_PUBLISH_SERVICE", ""), "namespace/name of the proxies' Service, whose load balancer addresses go into Ingress and Gateway status (env PROXELO_KUBERNETES_PUBLISH_SERVICE)")
 	guardRollback := fs.Bool("guard-rollback", envOr("PROXELO_GUARD_ROLLBACK", "") == "1", "roll back pending revisions whose error rates rise instead of only flagging them (env PROXELO_GUARD_ROLLBACK=1)")
 	if err := fs.Parse(args); err != nil {
@@ -193,6 +201,7 @@ func control(args []string) error {
 	dep.OnRevision(disc.Kick)
 
 	var kc *kube.Controller
+	var gwProxies *kube.GatewayProxies
 	if *kubeOn {
 		if err := kube.ParseService(*kubePublish); err != nil {
 			return fmt.Errorf("-kubernetes-publish-service: %w", err)
@@ -207,7 +216,29 @@ func control(args []string) error {
 		if err != nil {
 			return fmt.Errorf("-kubernetes: %w", err)
 		}
-		kc = kube.New(client, kube.Config{ListenHost: "0.0.0.0", HTTPPort: 80, HTTPSPort: 443, PublishService: *kubePublish, Interval: 5 * time.Second}, st, dep, log)
+		kcfg := kube.Config{ListenHost: "0.0.0.0", HTTPPort: 80, HTTPSPort: 443, PublishService: *kubePublish, Interval: 5 * time.Second, SharedNodes: splitList(*kubeSharedNodes)}
+		if *kubeGatewayImage != "" {
+			if *nodeListen == "" || *kubeNodeService == "" {
+				return errors.New("-kubernetes-gateway-proxy-image needs -node-listen and -kubernetes-node-service")
+			}
+			if len(kcfg.SharedNodes) == 0 {
+				return errors.New("-kubernetes-gateway-proxy-image needs -kubernetes-shared-nodes, so the Gateways' proxies do not bind the Ingress ports")
+			}
+			gwProxies = &kube.GatewayProxies{
+				Image: *kubeGatewayImage, PullPolicy: *kubeGatewayPull, Control: *kubeNodeService,
+				ServiceType: *kubeGatewayService, Replicas: int32(*kubeGatewayReplicas), Args: strings.Fields(*kubeGatewayArgs),
+				Token: func(ctx context.Context, pool string) (string, error) {
+					return api.ReplaceNodeToken(ctx, st, pool, dist.Disconnect)
+				},
+				Valid: func(ctx context.Context, tok, pool string) bool { return api.NodeTokenValid(ctx, st, tok, pool) },
+				Pools: func(ctx context.Context) ([]string, error) { return api.NodeTokenNames(ctx, st) },
+				Drop: func(ctx context.Context, pool string) error {
+					return api.DropNodeTokens(ctx, st, pool, dist.Disconnect)
+				},
+			}
+			kcfg.GatewayProxies = gwProxies
+		}
+		kc = kube.New(client, kcfg, st, dep, log)
 	}
 	if err := printSetupToken(st, *listen); err != nil {
 		return err
@@ -233,6 +264,9 @@ func control(args []string) error {
 		}
 		nodeSrv = distrib.NewRemoteServer(dist, cert, api.NodeAuth(st))
 		nodePort = &api.NodePort{Listen: *nodeListen, Fingerprint: distrib.Fingerprint(cert)}
+		if gwProxies != nil {
+			gwProxies.Fingerprint = nodePort.Fingerprint
+		}
 	}
 	root := http.NewServeMux()
 	root.Handle("/api/", api.Handler(st, dist, dep, sim, api.Options{Discovery: disc.Statuses, AdminAddr: *listen, SecureCookies: *secureCookies, NodePort: nodePort, Disconnect: dist.Disconnect, Backups: backups}, log))
@@ -346,6 +380,13 @@ func splitList(s string) []string {
 		}
 	}
 	return out
+}
+
+func envInt(key string, def int) int {
+	if n, err := strconv.Atoi(os.Getenv(key)); err == nil {
+		return n
+	}
+	return def
 }
 
 func envOr(key, def string) string {

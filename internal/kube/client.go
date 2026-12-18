@@ -242,3 +242,25 @@ func (c *Client) post(ctx context.Context, path string, obj any) error {
 	}
 	return c.do(ctx, http.MethodPost, path, "application/json", b, nil)
 }
+
+// fieldManager names the controller in server-side apply.
+const fieldManager = "proxelo"
+
+// apply creates or updates the object at path (its own URL) with
+// server-side apply, taking over fields others set.
+func (c *Client) apply(ctx context.Context, path string, obj any) error {
+	b, err := json.Marshal(obj)
+	if err != nil {
+		return err
+	}
+	return c.do(ctx, http.MethodPatch, path+"?fieldManager="+fieldManager+"&force=true", "application/apply-patch+yaml", b, nil)
+}
+
+// remove deletes the object at path; a missing one is fine.
+func (c *Client) remove(ctx context.Context, path string) error {
+	err := c.do(ctx, http.MethodDelete, path, "", nil, nil)
+	if errors.Is(err, errNotFound) {
+		return nil
+	}
+	return err
+}

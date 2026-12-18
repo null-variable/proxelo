@@ -183,7 +183,7 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 			}
 			a.cert = c
 		}
-		l, ok := b.listener(ls.Port, tls)
+		l, ok := b.listener(b.gatewayPool(g), ls.Port, tls)
 		if !ok {
 			lr.accepted = problem{"PortUnavailable", fmt.Sprintf("port %d is used with another protocol", ls.Port)}
 			return lr, a, false
@@ -196,7 +196,7 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 		}
 		fallthrough
 	default:
-		st, ok := b.stream(ls.Port, strings.ToLower(ls.Protocol))
+		st, ok := b.stream(b.gatewayPool(g), ls.Port, strings.ToLower(ls.Protocol))
 		if !ok {
 			lr.accepted = problem{"PortUnavailable", fmt.Sprintf("port %d is used with another protocol", ls.Port)}
 			return lr, a, false
