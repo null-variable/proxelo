@@ -1,5 +1,5 @@
 apiVersion: gateway.networking.k8s.io/v1
-date: "2026-12-18T21:47:45+09:00"
+date: "2026-12-19T02:10:36+09:00"
 gatewayAPIChannel: experimental
 gatewayAPIVersion: v1.3.0
 implementation:
@@ -8,7 +8,7 @@ implementation:
   organization: null-variable
   project: proxelo
   url: https://github.com/null-variable/proxelo
-  version: v0.1.8
+  version: v0.1.9
 kind: ConformanceReport
 mode: default
 profiles:
@@ -22,14 +22,13 @@ profiles:
     result: success
     statistics:
       Failed: 0
-      Passed: 1
+      Passed: 2
       Skipped: 0
     supportedFeatures:
+    - GatewayAddressEmpty
     - GatewayHTTPListenerIsolation
     - GatewayInfrastructurePropagation
     - GatewayPort8080
-    unsupportedFeatures:
-    - GatewayAddressEmpty
     - GatewayStaticAddresses
   name: GATEWAY-GRPC
   summary: Core tests succeeded. Extended tests succeeded.
@@ -43,12 +42,14 @@ profiles:
     result: success
     statistics:
       Failed: 0
-      Passed: 24
+      Passed: 25
       Skipped: 0
     supportedFeatures:
+    - GatewayAddressEmpty
     - GatewayHTTPListenerIsolation
     - GatewayInfrastructurePropagation
     - GatewayPort8080
+    - GatewayStaticAddresses
     - HTTPRouteBackendProtocolH2C
     - HTTPRouteBackendProtocolWebSocket
     - HTTPRouteBackendRequestHeaderModification
@@ -67,9 +68,6 @@ profiles:
     - HTTPRouteRequestTimeout
     - HTTPRouteResponseHeaderModification
     - HTTPRouteSchemeRedirect
-    unsupportedFeatures:
-    - GatewayAddressEmpty
-    - GatewayStaticAddresses
   name: GATEWAY-HTTP
   summary: Core tests succeeded. Extended tests succeeded.
 - core:
@@ -82,14 +80,13 @@ profiles:
     result: success
     statistics:
       Failed: 0
-      Passed: 1
+      Passed: 2
       Skipped: 0
     supportedFeatures:
+    - GatewayAddressEmpty
     - GatewayHTTPListenerIsolation
     - GatewayInfrastructurePropagation
     - GatewayPort8080
-    unsupportedFeatures:
-    - GatewayAddressEmpty
     - GatewayStaticAddresses
   name: GATEWAY-TLS
   summary: Core tests succeeded. Extended tests succeeded.

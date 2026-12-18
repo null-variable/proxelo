@@ -101,7 +101,7 @@ func (k *Controller) infra(ctx context.Context, w *world, gws map[string]*gatewa
 	for i := range w.gateways {
 		g := &w.gateways[i]
 		r, ok := gws[g.Metadata.key()]
-		if !ok || !r.accepted {
+		if !ok || !r.invalid.ok() {
 			continue
 		}
 		name, pool := infraName(g), gatewayPool(g)
@@ -109,8 +109,14 @@ func (k *Controller) infra(ctx context.Context, w *world, gws map[string]*gatewa
 		pools[pool] = true
 		res := infraResult{}
 		if err := k.ensureInfra(ctx, w, g, name, pool); err != nil {
-			errs = append(errs, err)
 			res.problem = problem{"Pending", "making the Gateway's proxies: " + err.Error()}
+			if static, _ := staticAddresses(g); len(static) > 0 && errors.Is(err, errInvalid) {
+				// The address asked for is taken or out of range: the
+				// Gateway's fault, not the controller's.
+				res.problem = problem{"AddressNotUsable", err.Error()}
+			} else {
+				errs = append(errs, err)
+			}
 			out[g.Metadata.key()] = res
 			continue
 		}
@@ -194,10 +200,19 @@ func (k *Controller) ensureInfra(ctx context.Context, w *world, g *gateway, name
 	if err != nil {
 		return err
 	}
-	objs := infraObjects(g, *gp, name, pool, tok)
+	static, _ := staticAddresses(g)
+	objs := infraObjects(g, *gp, name, pool, tok, static)
 	sig := mustJSON(objs)
 	key := ns + "/" + name
-	_, hasSvc := w.services[key]
+	cur, hasSvc := w.services[key]
+	// A Service's cluster IP never changes: one fixed elsewhere is made
+	// anew.
+	if gp.ServiceType != "LoadBalancer" && len(static) > 0 && hasSvc && cur.Spec.ClusterIP != static[0] {
+		if err := k.c.remove(ctx, infraService.path(ns, name)); err != nil {
+			return err
+		}
+		hasSvc = false
+	}
 	hasDep := slices.ContainsFunc(w.deployments, func(d deployment) bool { return d.Metadata.key() == key })
 	if a, ok := k.infraApplied[key]; ok && a.sig == sig && hasSvc && hasDep && time.Since(a.at) < reapply {
 		return nil
@@ -238,7 +253,7 @@ func (k *Controller) poolToken(ctx context.Context, ns, name, pool string) (stri
 
 // infraObjects are the ServiceAccount, Secret, Service and Deployment of a
 // Gateway's proxies.
-func infraObjects(g *gateway, gp GatewayProxies, name, pool, token string) []map[string]any {
+func infraObjects(g *gateway, gp GatewayProxies, name, pool, token string, static []string) []map[string]any {
 	ns := g.Metadata.Namespace
 	sel := map[string]string{gatewayLabel: hash(g.Metadata.key(), 16)}
 	labels := map[string]string{ManagedLabel: managedBy, gatewayLabel: sel[gatewayLabel]}
@@ -309,7 +324,17 @@ func infraObjects(g *gateway, gp GatewayProxies, name, pool, token string) []map
 	sec["data"] = map[string][]byte{"token": []byte(token), "fingerprint": []byte(gp.Fingerprint)}
 
 	svc := meta(infraService)
-	svc["spec"] = map[string]any{"type": gp.ServiceType, "selector": sel, "ports": svcPorts}
+	svcSpec := map[string]any{"type": gp.ServiceType, "selector": sel, "ports": svcPorts}
+	// A static address is the load balancer's, or else the cluster IP the
+	// Gateway's status reports.
+	if len(static) > 0 {
+		if gp.ServiceType == "LoadBalancer" {
+			svcSpec["loadBalancerIP"] = static[0]
+		} else {
+			svcSpec["clusterIP"] = static[0]
+		}
+	}
+	svc["spec"] = svcSpec
 
 	args := []string{"run", "--data", "/var/lib/proxelo",
 		"--control", gp.Control, "--control-fingerprint-file", "/run/proxelo-node/fingerprint",

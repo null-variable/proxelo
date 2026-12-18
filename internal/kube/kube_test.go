@@ -38,6 +38,8 @@ type fakeAPI struct {
 	// Server-side applies by path, and deletes.
 	applies map[string]map[string]any
 	deletes []string
+	// Applies to these paths are refused as invalid (422).
+	refuse map[string]bool
 }
 
 func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -74,6 +76,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodPatch && r.Header.Get("Content-Type") == "application/apply-patch+yaml" {
 		if r.URL.Query().Get("fieldManager") != "proxelo" {
 			http.Error(w, "no field manager", http.StatusBadRequest)
+			return
+		}
+		if f.refuse[r.URL.Path] {
+			http.Error(w, `{"message":"provided IP is already allocated"}`, http.StatusUnprocessableEntity)
 			return
 		}
 		var body map[string]any
@@ -1220,5 +1226,149 @@ func TestGatewayProxies(t *testing.T) {
 	}
 	if !slices.Contains(dropped, pool) {
 		t.Errorf("dropped pools %v", dropped)
+	}
+}
+
+func TestGatewayStaticAddresses(t *testing.T) {
+	ctx := context.Background()
+	api, k, _, _ := setup(t)
+	k.cfg.GatewayProxies = &GatewayProxies{
+		Image: "proxy:test", Control: "node.svc:9444", Fingerprint: "fp", ServiceType: "ClusterIP", Replicas: 1,
+		Token: func(_ context.Context, pool string) (string, error) { return "tok", nil },
+		Valid: func(context.Context, string, string) bool { return true },
+		Pools: func(context.Context) ([]string, error) { return nil, nil },
+		Drop:  func(context.Context, string) error { return nil },
+	}
+	const statusPath = "/apis/gateway.networking.k8s.io/v1/namespaces/infra/gateways/gw/status"
+	const svcPath = "/api/v1/namespaces/infra/services/proxelo-gw"
+	sync := func(addrs string) (acc, prog map[string]any) {
+		t.Helper()
+		api.mu.Lock()
+		gw := api.objects["/apis/gateway.networking.k8s.io/v1/gateways"][0].(map[string]any)
+		gw["spec"].(map[string]any)["addresses"] = obj(t, addrs)
+		api.mu.Unlock()
+		if err := k.Sync(ctx); err != nil {
+			t.Fatal(err)
+		}
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		for _, c := range api.patches[statusPath]["status"].(map[string]any)["conditions"].([]any) {
+			switch c := c.(map[string]any); c["type"] {
+			case "Accepted":
+				acc = c
+			case "Programmed":
+				prog = c
+			}
+		}
+		return acc, prog
+	}
+
+	// A type other than IPAddress: not accepted, and nothing is made.
+	acc, _ := sync(`[{"type":"test/fake-invalid-type","value":"x"},{"value":"10.0.0.9"}]`)
+	if acc["status"] != "False" || acc["reason"] != "UnsupportedAddress" {
+		t.Errorf("accepted %v", acc)
+	}
+	if acc, _ := sync(`[{"type":"IPAddress","value":"gw.example"}]`); acc["reason"] != "UnsupportedAddress" {
+		t.Errorf("accepted %v", acc)
+	}
+	api.mu.Lock()
+	if len(api.applies) != 0 {
+		t.Errorf("applied %v", keys(api.applies))
+	}
+	// The API server refuses the cluster IP: accepted, not programmed.
+	api.refuse = map[string]bool{svcPath: true}
+	api.mu.Unlock()
+	acc, prog := sync(`[{"type":"IPAddress","value":"10.0.0.9"}]`)
+	if acc["status"] != "True" || prog["status"] != "False" || prog["reason"] != "AddressNotUsable" {
+		t.Errorf("accepted %v, programmed %v", acc, prog)
+	}
+
+	// A usable one becomes the Service's cluster IP and the status
+	// address.
+	api.mu.Lock()
+	api.refuse = nil
+	api.mu.Unlock()
+	sync(`[{"value":"10.0.0.50"}]`)
+	api.mu.Lock()
+	if ip := api.applies[svcPath]["spec"].(map[string]any)["clusterIP"]; ip != "10.0.0.50" {
+		t.Errorf("service cluster IP %v", ip)
+	}
+	api.objects["/api/v1/services"] = append(api.objects["/api/v1/services"], obj(t, `{"metadata":{"namespace":"infra","name":"proxelo-gw"},"spec":{"type":"ClusterIP","clusterIP":"10.0.0.50"}}`))
+	api.objects["/apis/apps/v1/deployments"] = []any{obj(t, `{"metadata":{"namespace":"infra","name":"proxelo-gw","labels":{"proxelo.io/managed-by":"kubernetes"}},"status":{"availableReplicas":1}}`)}
+	api.mu.Unlock()
+	if _, prog := sync(`[{"value":"10.0.0.50"}]`); prog["status"] != "True" {
+		t.Errorf("programmed %v", prog)
+	}
+	api.mu.Lock()
+	if got := fmt.Sprint(api.patches[statusPath]["status"].(map[string]any)["addresses"]); got != "[map[type:IPAddress value:10.0.0.50]]" {
+		t.Errorf("addresses %s", got)
+	}
+	api.mu.Unlock()
+
+	// Another address: the Service is made anew, and until it has the
+	// address the Gateway is not programmed.
+	if _, prog := sync(`[{"value":"10.0.0.51"}]`); prog["status"] != "False" || prog["reason"] != "AddressNotUsable" {
+		t.Errorf("programmed %v", prog)
+	}
+	api.mu.Lock()
+	defer api.mu.Unlock()
+	if !slices.Contains(api.deletes, svcPath) {
+		t.Errorf("deleted %v", api.deletes)
+	}
+	// An empty value asks for an address assigned as usual.
+	api.deletes = nil
+	api.mu.Unlock()
+	if _, prog := sync(`[{"type":"IPAddress"}]`); prog["status"] != "True" {
+		t.Errorf("programmed %v", prog)
+	}
+	api.mu.Lock()
+	if len(api.deletes) != 0 {
+		t.Errorf("deleted %v", api.deletes)
+	}
+}
+
+func TestServiceUpstream(t *testing.T) {
+	w := &world{
+		services: map[string]service{},
+		namespaces: map[string]namespace{
+			"mesh":  {Metadata: objectMeta{Name: "mesh", Labels: map[string]string{"istio.io/use-waypoint": "waypoint"}}},
+			"plain": {Metadata: objectMeta{Name: "plain"}},
+		},
+	}
+	add := func(ns, name, clusterIP string, labels, annotations map[string]string) {
+		s := service{Metadata: objectMeta{Namespace: ns, Name: name, Labels: labels, Annotations: annotations}}
+		s.Spec.ClusterIP = clusterIP
+		s.Spec.Ports = append(s.Spec.Ports, struct {
+			Name        string `json:"name,omitempty"`
+			Port        int32  `json:"port"`
+			AppProtocol string `json:"appProtocol,omitempty"`
+		}{Name: "http", Port: 80})
+		w.services[ns+"/"+name] = s
+	}
+	add("plain", "eps", "10.0.0.1", nil, nil)
+	add("plain", "annotated", "10.0.0.2", nil, map[string]string{"proxelo.io/service-upstream": "true"})
+	add("plain", "waypoint", "10.0.0.3", map[string]string{"istio.io/use-waypoint": "wp"}, nil)
+	add("mesh", "inherits", "10.0.0.4", nil, nil)
+	add("mesh", "opted-out", "10.0.0.5", map[string]string{"istio.io/use-waypoint": "none"}, nil)
+	add("mesh", "forced-off", "10.0.0.6", nil, map[string]string{"proxelo.io/service-upstream": "false"})
+	add("mesh", "headless", "None", nil, nil)
+	b := newBuilder(w, "0.0.0.0")
+	for name, want := range map[string]string{
+		"plain/eps": "", "plain/annotated": "10.0.0.2:80", "plain/waypoint": "10.0.0.3:80",
+		"mesh/inherits": "10.0.0.4:80", "mesh/opted-out": "", "mesh/forced-off": "", "mesh/headless": "",
+	} {
+		ns, n, _ := strings.Cut(name, "/")
+		id, err := b.upstream([]backend{{ns: ns, name: n, port: 80, weight: 1}}, "test")
+		if err != "" {
+			t.Fatalf("%s: %s", name, err)
+		}
+		u := b.upstreams[id]
+		got := ""
+		if len(u.Spec.Targets) > 0 {
+			got = u.Spec.Targets[0].Address
+		}
+		if got != want || (want == "") != (u.Spec.Discovery != nil) {
+			t.Errorf("%s: targets %v discovery %v, want %q", name, u.Spec.Targets, u.Spec.Discovery, want)
+		}
 	}
 }

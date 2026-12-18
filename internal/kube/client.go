@@ -103,8 +103,8 @@ func (c *Client) request(ctx context.Context, method, path, contentType string, 
 	return req, nil
 }
 
-// apiError turns an error response into an error; 404 is errNotFound and
-// 410 errGone.
+// apiError turns an error response into an error; 404 is errNotFound, 410
+// errGone and 422 errInvalid.
 func apiError(method, path string, resp *http.Response, raw []byte) error {
 	switch resp.StatusCode {
 	case http.StatusNotFound:
@@ -116,7 +116,11 @@ func apiError(method, path string, resp *http.Response, raw []byte) error {
 		Message string `json:"message"`
 	}
 	json.Unmarshal(raw, &st)
-	return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, cmp.Or(st.Message, strings.TrimSpace(string(raw))))
+	msg := cmp.Or(st.Message, strings.TrimSpace(string(raw)))
+	if resp.StatusCode == http.StatusUnprocessableEntity {
+		return fmt.Errorf("%s %s: %w: %s", method, path, errInvalid, msg)
+	}
+	return fmt.Errorf("%s %s: %s: %s", method, path, resp.Status, msg)
 }
 
 func (c *Client) do(ctx context.Context, method, path, contentType string, body []byte, v any) error {
@@ -144,6 +148,10 @@ func (c *Client) do(ctx context.Context, method, path, contentType string, body 
 
 // errGone is a 410: a watch's resourceVersion is too old.
 var errGone = errors.New("gone")
+
+// errInvalid is a 422: the API server refused the object, such as a
+// Service asking for an IP address it cannot have.
+var errInvalid = errors.New("invalid")
 
 // watchEvent is one line of a watch stream.
 type watchEvent struct {

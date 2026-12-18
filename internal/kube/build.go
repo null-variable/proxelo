@@ -456,7 +456,7 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		if !found {
 			return "", fmt.Sprintf("Service %s/%s has no port %d", be.ns, be.name, be.port)
 		}
-		if len(bs) == 1 {
+		if len(bs) == 1 && !b.serviceUpstream(svc) {
 			u.Spec.Discovery = &model.Discovery{Provider: model.DiscoveryKubernetes, Selector: []string{be.ns + "/" + be.name}, Port: portName, Interval: "5s"}
 			continue
 		}
@@ -474,6 +474,33 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 	b.upstreams[u.ID] = u
 	b.from(u.ID, source)
 	return u.ID, ""
+}
+
+// serviceUpstreamAnnotation set to "true" on a Service sends to its
+// cluster IP rather than its endpoints (ingress-nginx service-upstream).
+const serviceUpstreamAnnotation = "proxelo.io/service-upstream"
+
+// waypointLabel on a Service or its namespace puts an Istio ambient
+// waypoint in front of it, which only traffic to the cluster IP passes.
+const waypointLabel = "istio.io/use-waypoint"
+
+// serviceUpstream reports whether a Service is reached at its cluster IP:
+// when its annotation asks, or when an Istio waypoint must see the
+// traffic. The proxies then balance per connection only through the
+// cluster's own load balancing; health checks and sticky sessions see one
+// target.
+func (b *builder) serviceUpstream(svc service) bool {
+	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == "None" {
+		return false
+	}
+	if v, ok := svc.Metadata.Annotations[serviceUpstreamAnnotation]; ok {
+		return v == "true"
+	}
+	w, ok := svc.Metadata.Labels[waypointLabel]
+	if !ok {
+		w, ok = b.w.namespaces[svc.Metadata.Namespace].Metadata.Labels[waypointLabel]
+	}
+	return ok && w != "none"
 }
 
 // pathMatch is one route path: Kubernetes prefixes match whole path

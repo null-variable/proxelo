@@ -494,6 +494,17 @@ How Kubernetes objects map to Proxelo:
   cluster IPs by weight. A Service port with `appProtocol:
   kubernetes.io/h2c` is spoken to in HTTP/2 without TLS; GRPCRoute
   backends always are.
+  - A single backend goes to the Service's cluster IP instead when the
+    Service has the annotation `proxelo.io/service-upstream: "true"`, or
+    when it or its namespace has the Istio ambient label
+    `istio.io/use-waypoint` (other than `none`), so the waypoint sees the
+    traffic; the annotation set to `"false"` keeps the endpoints. Health
+    checks, sticky sessions and outlier detection then see one target, and
+    the cluster spreads the connections.
+  - In an ambient mesh, put the proxies' namespace in it
+    (`istio.io/dataplane-mode=ambient`) for mTLS to the backends; a
+    PeerAuthentication there should stay `PERMISSIVE`, as clients outside
+    the mesh reach the proxies.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Listener isolation**: a request goes only to routes of the most
   specific listener on its port whose hostname matches it.
@@ -530,6 +541,12 @@ changed.
     needs none of them. Its type is `kubernetes.gatewayProxies.serviceType`
     (a load balancer address, or the cluster IP otherwise, goes into
     `status.addresses`).
+  - `spec.addresses` takes IP addresses (an empty value is assigned as
+    usual): the first becomes the Service's `loadBalancerIP`, or its
+    cluster IP with other Service types (the Service is made anew when it
+    changes). An address the cluster refuses leaves the Gateway not
+    `Programmed` (`AddressNotUsable`); another address type, not
+    `Accepted` (`UnsupportedAddress`).
   - `spec.infrastructure` labels and annotations go on all four objects and
     the pods, with `gateway.networking.k8s.io/gateway-name`.
   - The Gateway is `Programmed` once its Service has an address and a proxy
@@ -539,7 +556,8 @@ changed.
   `test/gateway-api/run.sh`):
   the `GATEWAY-HTTP`, `GATEWAY-GRPC` and `GATEWAY-TLS` core profiles pass,
   as does UDPRoute, with the extended features listener isolation,
-  listeners on port 8080, method and query matching, response header
+  listeners on port 8080, static and empty Gateway addresses, method and
+  query matching, response header
   modification, port, scheme and path redirects, host and path rewrites,
   `parentRef` ports (and routes refused for a port no listener has),
   WebSocket and h2c backends, request mirrors (several, and by

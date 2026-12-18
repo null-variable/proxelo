@@ -287,7 +287,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 			}
 		case "Gateway":
 			if r := gwResults[key]; r != nil {
-				r.accepted, r.reason = false, msg
+				r.invalid = problem{"Invalid", msg}
 			}
 		}
 	}
@@ -520,7 +520,7 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 				}
 			}
 		}
-		allOK := r.accepted
+		allOK := r.invalid.ok()
 		for _, l := range r.listeners {
 			prev := listenerConds(g.Status.Listeners, l.name)
 			ls := listenerStatus{Name: l.name, SupportedKinds: l.kinds, AttachedRoutes: l.attached}
@@ -540,14 +540,14 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		// Accepted (reason ListenersNotValid) and Programmed with the rest.
 		acc := cond("Accepted", true, "Accepted", "", gen, g.Status.Conditions)
 		switch {
-		case !r.accepted:
-			acc = cond("Accepted", false, "Invalid", r.reason, gen, g.Status.Conditions)
+		case !r.invalid.ok():
+			acc = condOf("Accepted", r.invalid, "Accepted", gen, g.Status.Conditions)
 		case !allOK:
 			acc = cond("Accepted", true, "ListenersNotValid", "some listeners have problems; see their conditions", gen, g.Status.Conditions)
 		}
 		prog := problem{}
-		if !r.accepted {
-			prog = problem{"Invalid", r.reason}
+		if !r.invalid.ok() {
+			prog = problem{"Invalid", r.invalid.message}
 		}
 		switch {
 		case ownProxies:
@@ -556,6 +556,9 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 			}
 		case len(addrs) == 0 && k.cfg.PublishService != "":
 			prog = problem{"AddressNotAssigned", "the Service " + k.cfg.PublishService + " has no load balancer address yet"}
+		}
+		if static, _ := staticAddresses(&g); prog.ok() && len(static) > 0 {
+			prog = unbound(static, st.Addresses)
 		}
 		st.Conditions = []condition{
 			acc,

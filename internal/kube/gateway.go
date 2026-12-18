@@ -3,6 +3,7 @@ package kube
 import (
 	"cmp"
 	"fmt"
+	"net/netip"
 	"regexp"
 	"slices"
 	"strconv"
@@ -19,9 +20,40 @@ const gatewayGroup = "gateway.networking.k8s.io"
 
 // gatewayResult is what a sync decided about one Gateway, for its status.
 type gatewayResult struct {
-	accepted  bool
-	reason    string // when not accepted
+	// Why the Gateway is not accepted; reason "" when it is.
+	invalid   problem
 	listeners []listenerResult
+}
+
+// staticAddresses are the IP addresses a Gateway asks for; an address
+// with an empty value asks for one assigned as usual, which is what no
+// address does too. Any other type makes the Gateway not accepted.
+func staticAddresses(g *gateway) ([]string, problem) {
+	var ips []string
+	for _, a := range g.Spec.Addresses {
+		if a.Type != nil && *a.Type != "IPAddress" {
+			return nil, problem{"UnsupportedAddress", fmt.Sprintf("address type %s is not supported; use IPAddress", *a.Type)}
+		}
+		if a.Value == "" {
+			continue
+		}
+		if _, err := netip.ParseAddr(a.Value); err != nil {
+			return nil, problem{"UnsupportedAddress", fmt.Sprintf("%q is not an IP address", a.Value)}
+		}
+		ips = append(ips, a.Value)
+	}
+	return ips, problem{}
+}
+
+// unbound is the first of a Gateway's static addresses it was not given,
+// as the problem keeping it from being programmed.
+func unbound(static []string, got []gatewayAddress) problem {
+	for _, ip := range static {
+		if !slices.ContainsFunc(got, func(a gatewayAddress) bool { return a.Type == "IPAddress" && a.Value == ip }) {
+			return problem{"AddressNotUsable", fmt.Sprintf("the Gateway did not get address %s", ip)}
+		}
+	}
+	return problem{}
 }
 
 type listenerResult struct {
@@ -107,8 +139,12 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 	gwResults := map[string]*gatewayResult{}
 	var accepted []acceptedListener
 	for _, g := range gws {
-		res := &gatewayResult{accepted: true}
+		res := &gatewayResult{}
 		gwResults[g.Metadata.key()] = res
+		if _, p := staticAddresses(g); !p.ok() {
+			res.invalid = p
+			continue
+		}
 		for _, ls := range g.Spec.Listeners {
 			lr, a, ok := b.gatewayListener(g, ls)
 			if ok {

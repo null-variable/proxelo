@@ -85,10 +85,12 @@ type lbIngress struct {
 type service struct {
 	Metadata objectMeta `json:"metadata"`
 	Spec     struct {
-		Type         string `json:"type,omitempty"`
-		ClusterIP    string `json:"clusterIP,omitempty"`
-		ExternalName string `json:"externalName,omitempty"`
-		Ports        []struct {
+		Type      string `json:"type,omitempty"`
+		ClusterIP string `json:"clusterIP,omitempty"`
+		// The address asked of the load balancer.
+		LoadBalancerIP string `json:"loadBalancerIP,omitempty"`
+		ExternalName   string `json:"externalName,omitempty"`
+		Ports          []struct {
 			Name        string `json:"name,omitempty"`
 			Port        int32  `json:"port"`
 			AppProtocol string `json:"appProtocol,omitempty"`
@@ -124,6 +126,10 @@ type gateway struct {
 	Spec     struct {
 		GatewayClassName string            `json:"gatewayClassName"`
 		Listeners        []gatewayListener `json:"listeners"`
+		Addresses        []struct {
+			Type  *string `json:"type,omitempty"`
+			Value string  `json:"value,omitempty"`
+		} `json:"addresses,omitempty"`
 		// Labels and annotations for what runs the Gateway.
 		Infrastructure *struct {
 			Labels      map[string]string `json:"labels,omitempty"`
