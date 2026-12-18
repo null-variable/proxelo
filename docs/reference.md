@@ -176,17 +176,28 @@ change that as in Caddy. `tls { dns cloudflare <token> }` issues over DNS-01;
 a `{env.NAME}` token is read from a `.env` next to the Caddyfile, and without
 it a wildcard site gets no certificate and the report says so. Snippets and
 imports with `{args[N]}` are expanded. Handlers (`reverse_proxy`,
-`file_server` with `try_files`, `respond`, `redir`, `abort`, `error`,
-`handle`, `handle_path`, `route`) become routes, in Caddy's directive order,
-for path, method and header matchers; `reverse_proxy` passes the client's
-Host and the `X-Forwarded-*` headers as Caddy does and leaves upstream
-redirects alone. `encode`, `header`, `request_header`, `header_up` and
-`header_down`, `basic_auth`, `log` and the `rate_limit` plugin become
-policies; a rate limit's events per window become a rate with that many
-requests of burst. WebSocket and other Upgrade requests pass through
-`reverse_proxy`. `php_fastcgi`,
-`forward_auth`, `templates`, matchers on non-handling directives and other
-matchers than path, method and header are reported unsupported.
+`php_fastcgi`, `file_server` with `try_files`, `respond`, `redir`, `abort`,
+`error`, `handle`, `handle_path`, `route`) become routes, in Caddy's
+directive order. Path, method, header, `header_regexp`, `path_regexp` and
+`query` matchers become route matches; `host`, `remote_ip`, `client_ip`,
+`protocol` and `not` become a CEL condition. `reverse_proxy` passes the
+client's Host and the `X-Forwarded-*` headers as Caddy does, leaves upstream
+redirects alone, and takes `h2c://` targets, a target from a placeholder
+(through a dynamic upstream), cookie and query balancing, `method`,
+`rewrite` and the `transport http` keepalive and client certificate.
+`php_fastcgi` serves the files under its root and passes `.php` scripts to
+FastCGI. `encode`, `header`, `request_header`, `header_up` and
+`header_down`, `basic_auth`, `forward_auth`, `log`, `skip_log` and the
+`rate_limit` plugin become policies; with a path matcher they apply to
+the routes under that path, copying the route that would take the requests
+when none matches it exactly. A rate limit's events per window become a
+rate with that many requests of burst. `request_body max_size`, `vars`,
+`map` (a lookup per destination), `handle_errors` (error pages to a named
+route), `bind` and the `tls` options `protocols`, `ciphers`, `curves` and
+`client_auth` (for every site on the port) are converted too. WebSocket and
+other Upgrade requests pass through `reverse_proxy`. `templates`, the
+`file` matcher, unix socket targets and Caddy plugins other than
+`rate_limit` are reported unsupported.
 
 ## Admin access
 

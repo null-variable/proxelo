@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -3402,6 +3403,26 @@ stream {
 	} {
 		if got[k] != w {
 			t.Errorf("%s = %q, want %q", k, got[k], w)
+		}
+	}
+}
+
+func TestCacheBypassConditions(t *testing.T) {
+	got := varsExpr([]string{"$cookie_nocache", "$request_method", "$arg_x"})
+	want := `("cookie" in request.headers && request.headers["cookie"].matches("(^|;\\s*)nocache=([^0;]|0[^;])")) || (request.method != "" && request.method != "0") || ("x" in request.query && request.query["x"] != "" && request.query["x"] != "0")`
+	if got != want {
+		t.Fatalf("got  %s\nwant %s", got, want)
+	}
+	if err := model.CheckExpr(got); err != nil {
+		t.Fatal(err)
+	}
+	if varsExpr([]string{"$upstream_cache_status"}) != "" {
+		t.Error("a response variable became a condition")
+	}
+	re := regexp.MustCompile(`(^|;\s*)nocache=([^0;]|0[^;])`)
+	for h, want := range map[string]bool{"nocache=1": true, "a=b; nocache=yes": true, "nocache=0": false, "nocache=": false, "xnocache=1": false, "nocache=01": true} {
+		if re.MatchString(h) != want {
+			t.Errorf("%q: %v", h, !want)
 		}
 	}
 }

@@ -3,9 +3,17 @@ package caddy
 import (
 	"archive/tar"
 	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"math/big"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/null-variable/proxelo/internal/compile"
 	"github.com/null-variable/proxelo/internal/importer"
@@ -390,9 +398,23 @@ func TestHandlesAndMatchers(t *testing.T) {
 	if rest == nil || rest.Spec.Action.Type != model.ActionStatic || rest.Spec.Action.Static.TryFiles == nil || rest.Spec.Action.Static.TryFiles.URI != "/index.html" || rest.Spec.Action.Static.Root != "/srv/app" {
 		t.Fatalf("handle: %+v", rest)
 	}
-	cl := classes(rep)
-	if cl["basic_auth"] != importer.Unsupported || policies(cfg, s.Spec.Policies)[model.PolicyBasicAuth] != nil {
+	// basic_auth /admin/* guards a copy of the catch-all route limited to
+	// /admin/, and nothing else.
+	if cl := classes(rep); cl["basic_auth"] != importer.Converted || policies(cfg, s.Spec.Policies)[model.PolicyBasicAuth] != nil {
 		t.Errorf("basic_auth with a matcher: %v", cl["basic_auth"])
+	}
+	var admin *model.Route
+	for _, id := range s.Spec.Routes {
+		r := route(cfg, id)
+		guarded := policies(cfg, r.Spec.Policies)[model.PolicyBasicAuth] != nil
+		if r.Spec.Match.Path == (model.PathMatch{Type: model.PathPrefixPriority, Value: "/admin/"}) {
+			admin = r
+		} else if guarded {
+			t.Errorf("route %s is guarded", r.Spec.Match.Path.Value)
+		}
+	}
+	if admin == nil || policies(cfg, admin.Spec.Policies)[model.PolicyBasicAuth] == nil || admin.Spec.Action.Static == nil || admin.Spec.Action.Static.Root != "/srv/app" {
+		t.Errorf("admin: %+v", admin)
 	}
 }
 
@@ -432,17 +454,173 @@ func TestSiteWideBasicAuthAndLog(t *testing.T) {
 func TestUnsupportedIsReported(t *testing.T) {
 	_, rep := convert(t, `x.example {
 	php_fastcgi unix//run/php/php-fpm.sock
-	forward_auth authelia:9091 {
-		uri /api/verify
-	}
-	reverse_proxy {http.request.header.X-Backend}
+	reverse_proxy {http.request.header.X-Backend} 10.0.0.1:80
+	templates
 }
 `)
 	cl := classes(rep)
-	for _, d := range []string{"php_fastcgi", "forward_auth", "uri", "reverse_proxy"} {
+	for _, d := range []string{"php_fastcgi", "reverse_proxy", "templates"} {
 		if cl[d] != importer.Unsupported {
 			t.Errorf("%s: %v", d, cl[d])
 		}
+	}
+}
+
+func upstreamOf(cfg model.Config, id string) *model.Upstream {
+	for _, u := range cfg.Upstreams {
+		if u.ID == id {
+			return u
+		}
+	}
+	return nil
+}
+
+func TestPHPFastCGI(t *testing.T) {
+	cfg, rep := convert(t, `php.example {
+	root * /var/www/html
+	php_fastcgi php:9000 {
+		env APP_ENV production
+	}
+	file_server
+}
+`)
+	cl := classes(rep)
+	if cl["php_fastcgi"] != importer.Converted || cl["env"] != importer.Converted || cl["file_server"] != importer.Replaced {
+		t.Errorf("classes: %v", cl)
+	}
+	s := site(cfg, "php.example")
+	if len(s.Spec.Routes) != 1 {
+		t.Fatalf("routes: %v", s.Spec.Routes)
+	}
+	r := route(cfg, s.Spec.Routes[0])
+	st := r.Spec.Action.Static
+	if st == nil || st.Root != "/var/www/html" || st.Index[0] != "index.php" || st.TryFiles == nil || st.TryFiles.URI != "/index.php" || !slices.Equal(st.TryFiles.Files, []string{"$uri", "$uri/"}) {
+		t.Fatalf("static: %+v", r.Spec.Action)
+	}
+	if len(r.Spec.Children) != 1 {
+		t.Fatalf("children: %v", r.Spec.Children)
+	}
+	php := route(cfg, r.Spec.Children[0])
+	g := php.Spec.Action.Gateway
+	if php.Spec.Match.Path.Type != model.PathRegex || g == nil || g.Protocol != model.GatewayFastCGI || g.DocumentRoot != "/var/www/html" || g.Index != "index.php" {
+		t.Fatalf("php: %+v %+v", php.Spec.Match, php.Spec.Action)
+	}
+	if len(g.Params) != 1 || g.Params[0] != (model.GatewayParam{Name: "APP_ENV", Value: "production"}) {
+		t.Errorf("params: %+v", g.Params)
+	}
+	if u := upstreamOf(cfg, g.Upstream); u.Spec.Targets[0].Address != "php:9000" {
+		t.Errorf("upstream: %+v", u.Spec)
+	}
+	// Without a root nothing is known to run.
+	_, rep = convert(t, "x.example {\n\tphp_fastcgi app:9000\n}\n")
+	if classes(rep)["php_fastcgi"] != importer.Unsupported {
+		t.Errorf("no root: %v", classes(rep))
+	}
+}
+
+func TestForwardAuth(t *testing.T) {
+	cfg, rep := convert(t, `app.example {
+	forward_auth authelia:9091 {
+		uri /api/verify?rd=https://auth.example/
+		copy_headers Remote-User Remote-Groups
+	}
+	reverse_proxy app:8080
+}
+`)
+	cl := classes(rep)
+	if cl["forward_auth"] != importer.ConvertedWithNote || cl["uri"] != importer.Converted || cl["copy_headers"] != importer.Converted {
+		t.Errorf("classes: %v", cl)
+	}
+	f := policies(cfg, site(cfg, "app.example").Spec.Policies)[model.PolicyForwardAuth]
+	if f == nil || f.Spec.ForwardAuth.URI != "/api/verify?rd=https://auth.example/" || !slices.Equal(f.Spec.ForwardAuth.CopyHeaders, []string{"Remote-User", "Remote-Groups"}) {
+		t.Fatalf("forward auth: %+v", f)
+	}
+	if u := upstreamOf(cfg, f.Spec.ForwardAuth.Upstream); u.Spec.Targets[0].Address != "authelia:9091" {
+		t.Errorf("upstream: %+v", u.Spec)
+	}
+}
+
+func TestMatchersAsConditions(t *testing.T) {
+	cfg, rep := convert(t, `m.example {
+	@internal {
+		remote_ip 10.0.0.0/8 192.168.1.5
+		not path /public/*
+	}
+	@v2 {
+		path /api/*
+		query version=2
+		host api.m.example
+	}
+	@re path_regexp ^/u/[0-9]+$
+	respond @internal "inside" 200
+	reverse_proxy @v2 h2c://grpc:50051
+	respond @re "user" 200
+	respond "rest" 200
+}
+`)
+	if n := rep.Counts[importer.Unsupported]; n != 0 {
+		t.Fatalf("unsupported: %+v", rep.Entries)
+	}
+	byText := map[string]*model.Route{}
+	var v2 *model.Route
+	for _, id := range site(cfg, "m.example").Spec.Routes {
+		r := route(cfg, id)
+		if r.Spec.Action.Return != nil {
+			byText[r.Spec.Action.Return.Text] = r
+		}
+		if r.Spec.Action.Type == model.ActionGrpc {
+			v2 = r
+		}
+	}
+	in := byText["inside"]
+	if in == nil || !strings.Contains(in.Spec.Match.Expr, `cidr("10.0.0.0/8").containsIP(ip(request.remote_addr))`) || !strings.Contains(in.Spec.Match.Expr, `cidr("192.168.1.5/32")`) || !strings.Contains(in.Spec.Match.Expr, `!(request.path.startsWith("/public/"))`) {
+		t.Errorf("internal: %+v", in)
+	}
+	if v2 == nil || v2.Spec.Match.Path.Value != "/api/" || len(v2.Spec.Match.Query) != 1 || v2.Spec.Match.Query[0] != (model.ValueMatch{Name: "version", Op: model.OpEquals, Value: "2"}) || v2.Spec.Match.Expr != `request.host == "api.m.example"` {
+		t.Errorf("v2: %+v", v2)
+	}
+	if re := byText["user"]; re == nil || re.Spec.Match.Path != (model.PathMatch{Type: model.PathRegex, Value: "^/u/[0-9]+$"}) {
+		t.Errorf("path_regexp: %+v", re)
+	}
+	_, rep = convert(t, "x.example {\n\t@f file /index.html\n\trespond @f 200\n}\n")
+	if classes(rep)["respond"] != importer.Unsupported {
+		t.Errorf("file matcher: %v", classes(rep))
+	}
+}
+
+func TestReverseProxyExtras(t *testing.T) {
+	cfg, rep := convert(t, `p.example {
+	reverse_proxy /dyn/* {http.request.header.X-Upstream}
+	reverse_proxy 10.0.0.1:80 10.0.0.2:80 {
+		lb_policy cookie srv
+		method POST
+		rewrite /internal{uri}
+		trusted_proxies private_ranges
+	}
+}
+`)
+	if n := rep.Counts[importer.Unsupported]; n != 0 {
+		t.Fatalf("unsupported: %+v", rep.Entries)
+	}
+	var dyn, sticky *model.Route
+	for _, id := range site(cfg, "p.example").Spec.Routes {
+		r := route(cfg, id)
+		if r.Spec.Match.Path.Value == "/dyn/" {
+			dyn = r
+		} else {
+			sticky = r
+		}
+	}
+	if p := dyn.Spec.Action.Proxy; p == nil || p.Target != "${http_x_upstream}" || !upstreamOf(cfg, p.Upstream).Spec.Dynamic {
+		t.Errorf("dynamic: %+v", dyn.Spec.Action)
+	}
+	p := sticky.Spec.Action.Proxy
+	u := upstreamOf(cfg, p.Upstream)
+	if u.Spec.Sticky == nil || u.Spec.Sticky.Cookie != "srv" || p.Request == nil || p.Request.Method != "POST" {
+		t.Errorf("sticky: %+v %+v", u.Spec, p)
+	}
+	if len(sticky.Spec.Rewrite) != 1 || sticky.Spec.Rewrite[0].Replacement != "/internal$request_uri" {
+		t.Errorf("rewrite: %+v", sticky.Spec.Rewrite)
 	}
 }
 
@@ -512,7 +690,7 @@ func TestOnlySiteWithoutCertificate(t *testing.T) {
 // TestUnconvertedHandlerFallsThrough: a handler that does not convert
 // leaves its requests to the next one in directive order.
 func TestUnconvertedHandlerFallsThrough(t *testing.T) {
-	cfg, rep := convert(t, "www.example.com {\n\troot * /srv\n\tfile_server\n\tphp_fastcgi app:9000\n}\n")
+	cfg, rep := convert(t, "www.example.com {\n\troot * /srv\n\tfile_server\n\tphp_fastcgi unix//run/php.sock\n}\n")
 	cl := classes(rep)
 	if cl["php_fastcgi"] != importer.Unsupported || cl["file_server"] != importer.Converted {
 		t.Errorf("classes: %v", cl)
@@ -520,5 +698,208 @@ func TestUnconvertedHandlerFallsThrough(t *testing.T) {
 	s := site(cfg, "www.example.com")
 	if len(s.Spec.Routes) != 1 || route(cfg, s.Spec.Routes[0]).Spec.Action.Type != model.ActionStatic {
 		t.Errorf("routes: %v", s.Spec.Routes)
+	}
+}
+
+func TestSiteDirectives(t *testing.T) {
+	chain, key := selfSigned(t)
+	files := Files{
+		DefaultPath:         "",
+		"/etc/caddy/ca.pem": chain,
+		"/etc/caddy/cl.pem": chain,
+		"/etc/caddy/cl.key": key,
+	}
+	files[DefaultPath] = `s.example {
+	bind 10.0.0.5
+	request_body {
+		max_size 10MB
+	}
+	vars tier gold
+	map {path} {vars.section} {
+		~^/docs/ docs
+		/ home
+		default other
+	}
+	tls {
+		protocols tls1.2 tls1.3
+		ciphers TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256 TLS_AES_128_GCM_SHA256
+		curves x25519 secp256r1
+		client_auth {
+			mode verify_if_given
+			trusted_ca_cert_file ca.pem
+		}
+	}
+	skip_log /health
+	handle_errors 404 {
+		respond "missing {err.status_code}" 404
+	}
+	redir /old https://new.example html
+	file_server {
+		root /srv
+		hide .git secret.txt
+		precompressed gzip
+	}
+	reverse_proxy /api/* 10.0.0.9:80 {
+		transport http {
+			keepalive 30s
+			keepalive_idle_conns 8
+			tls_client_auth cl.pem cl.key
+		}
+	}
+	header /assets/* Cache-Control "max-age=3600"
+}
+`
+	cfg, rep := convertFiles(t, files, DefaultPath)
+	var bad []string
+	for _, e := range rep.Entries {
+		if e.Class == importer.Unsupported {
+			bad = append(bad, e.Directive+": "+e.Note)
+		}
+	}
+	if len(bad) != 0 {
+		t.Errorf("unsupported: %q", bad)
+	}
+	s := site(cfg, "s.example")
+	if len(s.Spec.Listeners) == 0 {
+		t.Fatal("no listeners")
+	}
+	for _, id := range s.Spec.Listeners {
+		for _, l := range cfg.Listeners {
+			if l.ID == id && !strings.HasPrefix(l.Spec.Address, "10.0.0.5:") {
+				t.Errorf("listener %s", l.Spec.Address)
+			}
+		}
+	}
+	for _, l := range cfg.Listeners {
+		if strings.HasPrefix(l.Spec.Address, "0.0.0.0:") {
+			t.Errorf("unbound listener left: %s", l.Spec.Address)
+		}
+		if lt := l.Spec.TLS; lt != nil {
+			if lt.MinVersion != "1.2" || lt.MaxVersion != "1.3" || lt.Ciphers != "ECDHE-RSA-AES128-GCM-SHA256" || lt.Ciphersuites != "TLS_AES_128_GCM_SHA256" || lt.Groups != "X25519:prime256v1" {
+				t.Errorf("tls: %+v", lt)
+			}
+			if ca := lt.ClientAuth; ca == nil || ca.Mode != model.ClientAuthOptional || ca.CA != chain {
+				t.Errorf("client auth: %+v", lt.ClientAuth)
+			}
+		}
+	}
+	if s.Spec.HTTP == nil || s.Spec.HTTP.MaxBodySize != "10000000" {
+		t.Errorf("request_body: %+v", s.Spec.HTTP)
+	}
+	if len(s.Spec.Rewrite) != 1 || s.Spec.Rewrite[0].Set == nil || *s.Spec.Rewrite[0].Set != (model.RewriteSet{Variable: "tier", Value: "gold"}) {
+		t.Errorf("vars: %+v", s.Spec.Rewrite)
+	}
+	if len(cfg.Lookups) != 1 || cfg.Lookups[0].Spec.Variable != "section" || cfg.Lookups[0].Spec.Source != "$uri" || cfg.Lookups[0].Spec.Map.Default != "other" || cfg.Lookups[0].Spec.Map.Entries[0].Match != model.MapRegex {
+		t.Errorf("map: %+v", cfg.Lookups)
+	}
+	if len(s.Spec.ErrorPages) != 1 || s.Spec.ErrorPages[0].Codes[0] != 404 {
+		t.Fatalf("handle_errors: %+v", s.Spec.ErrorPages)
+	}
+	eh := route(cfg, s.Spec.ErrorPages[0].Route)
+	if eh.Spec.Internal || eh.Spec.Action.Return == nil || eh.Spec.Action.Return.Text != "missing $status" {
+		t.Errorf("error route: %+v", eh.Spec)
+	}
+	var old, files2, api, assets, health *model.Route
+	for _, id := range s.Spec.Routes {
+		r := route(cfg, id)
+		switch r.Spec.Match.Path.Value {
+		case "/old":
+			old = r
+		case "/":
+			files2 = r
+		case "/api/":
+			api = r
+		case "/assets/":
+			assets = r
+		case "/health":
+			health = r
+			if l := policies(cfg, r.Spec.Policies)[model.PolicyAccessLog]; l == nil || l.Spec.AccessLog.Enabled == nil || *l.Spec.AccessLog.Enabled {
+				t.Errorf("skip_log /health: %+v", r.Spec.Policies)
+			}
+		}
+	}
+	if health == nil {
+		t.Error("no /health route")
+	}
+	if old == nil || old.Spec.Action.Return.Status != 200 || !strings.Contains(old.Spec.Action.Return.Text, "https://new.example") {
+		t.Errorf("redir html: %+v", old)
+	}
+	if files2 == nil || len(files2.Spec.Rewrite) != 1 || files2.Spec.Rewrite[0].If == nil || !strings.Contains(files2.Spec.Rewrite[0].If.Operand, `\.git|secret\.txt`) {
+		t.Errorf("hide: %+v", files2)
+	}
+	if g := policies(cfg, files2.Spec.Policies)[model.PolicyCompression]; g == nil || g.Spec.Compression.Static != "on" {
+		t.Errorf("precompressed: %+v", g)
+	}
+	u := upstreamOf(cfg, api.Spec.Action.Proxy.Upstream)
+	if u.Spec.Keepalive != (model.Keepalive{Idle: 8, Timeout: "30s"}) || u.Spec.TLS == nil || u.Spec.TLS.Certificate == "" {
+		t.Errorf("transport: %+v", u.Spec)
+	}
+	// header /assets/* applies to a copy of the file route for /assets/.
+	if assets == nil || assets.Spec.Action.Static == nil {
+		t.Fatalf("assets: %+v", assets)
+	}
+	if h := policies(cfg, assets.Spec.Policies)[model.PolicyHeaders]; h == nil || h.Spec.Headers.Response.Set["Cache-Control"] != "max-age=3600" {
+		t.Errorf("scoped header: %+v", assets.Spec.Policies)
+	}
+	if h := policies(cfg, files2.Spec.Policies)[model.PolicyHeaders]; h != nil && h.Spec.Headers.Response.Set["Cache-Control"] != "" {
+		t.Errorf("scoped header leaked to /")
+	}
+}
+
+// selfSigned is a self-signed certificate and its key, as PEM.
+func selfSigned(t *testing.T) (string, string) {
+	t.Helper()
+	k, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "test"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &k.PublicKey, k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	kd, err := x509.MarshalPKCS8PrivateKey(k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})), string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: kd}))
+}
+
+func TestHumanSize(t *testing.T) {
+	for in, want := range map[string]string{"10mb": "10000000", "1mib": "1m", "512kib": "512k", "1gib": "1g", "100": "100", "1.5kib": "1536"} {
+		if got, err := humanSize(in); err != nil || got != want {
+			t.Errorf("%s = %q %v, want %q", in, got, err, want)
+		}
+	}
+	if _, err := humanSize("5tb"); err == nil {
+		t.Error("tb accepted")
+	}
+}
+
+// TestScopedPolicyOnNestedRoute: basic_auth /admin/* over php_fastcgi
+// copies its route and the .php child for /admin/.
+func TestScopedPolicyOnNestedRoute(t *testing.T) {
+	cfg, rep := convert(t, `p.example {
+	root * /var/www
+	basic_auth /admin/* {
+		bob $2a$14$Zkx19XLiW6VYouLHR5NmfOFU0z2GTNmpkT/5qqR7hx4IjWJPDhjvG
+	}
+	php_fastcgi php:9000
+}
+`)
+	if n := rep.Counts[importer.Unsupported]; n != 0 {
+		t.Fatalf("unsupported: %+v", rep.Entries)
+	}
+	var admin *model.Route
+	for _, id := range site(cfg, "p.example").Spec.Routes {
+		if r := route(cfg, id); r.Spec.Match.Path.Value == "/admin/" {
+			admin = r
+		}
+	}
+	if admin == nil || policies(cfg, admin.Spec.Policies)[model.PolicyBasicAuth] == nil || len(admin.Spec.Children) != 1 {
+		t.Fatalf("admin: %+v", admin)
+	}
+	if ch := route(cfg, admin.Spec.Children[0]); ch.Spec.Action.Gateway == nil {
+		t.Errorf("child: %+v", ch.Spec)
 	}
 }

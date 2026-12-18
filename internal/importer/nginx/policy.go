@@ -3,6 +3,7 @@ package nginx
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -318,7 +319,7 @@ func (c *converter) cacheDirective(d *Directive, u *upstreamSettings, rest strin
 	case "cache_bypass", "no_cache":
 		expr := varsExpr(a)
 		if expr == "" {
-			c.note(d, importer.Unsupported, "only $arg_ and $http_ variables become conditions")
+			c.note(d, importer.Unsupported, "only $arg_, $http_, $cookie_ and request variables such as $request_method become conditions")
 			return
 		}
 		if rest == "cache_bypass" {
@@ -398,6 +399,14 @@ func (c *converter) moduleCache(u upstreamSettings) string {
 	return c.policy("cache-"+u.cacheZone, model.PolicySpec{Type: model.PolicyCache, Cache: &p})
 }
 
+var cookieName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// requestFields are the variables a CEL condition reads from request.
+var requestFields = map[string]string{
+	"request_method": "method", "uri": "path", "document_uri": "path", "request_uri": "uri", "args": "args",
+	"query_string": "args", "host": "host", "scheme": "scheme", "remote_addr": "remote_addr",
+}
+
 // varsExpr turns proxy_cache_bypass variables into a CEL condition that
 // holds when any is non-empty and not "0", as nginx tests them.
 func varsExpr(vars []string) string {
@@ -413,8 +422,19 @@ func varsExpr(vars []string) string {
 			m, k = "request.query", name[4:]
 		case strings.HasPrefix(name, "http_"):
 			m, k = "request.headers", strings.ReplaceAll(name[5:], "_", "-")
+		case strings.HasPrefix(name, "cookie_") && cookieName.MatchString(name[7:]):
+			// The cookie's value from the Cookie header: present, not
+			// empty and not "0".
+			parts = append(parts, fmt.Sprintf(`("cookie" in request.headers && request.headers["cookie"].matches(%q))`,
+				`(^|;\s*)`+regexp.QuoteMeta(name[7:])+`=([^0;]|0[^;])`))
+			continue
 		default:
-			return ""
+			field, ok := requestFields[name]
+			if !ok {
+				return ""
+			}
+			parts = append(parts, fmt.Sprintf(`(request.%[1]s != "" && request.%[1]s != "0")`, field))
+			continue
 		}
 		parts = append(parts, fmt.Sprintf(`(%[2]q in %[1]s && %[1]s[%[2]q] != "" && %[1]s[%[2]q] != "0")`, m, k))
 	}
