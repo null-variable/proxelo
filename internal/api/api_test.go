@@ -736,6 +736,38 @@ func TestACMEDNSTokenStaysSecret(t *testing.T) {
 	if d := got.(*model.Certificate).Spec.DNS; d == nil || d.APIToken != "cf-secret-token" {
 		t.Fatalf("stored dns = %+v", d)
 	}
+
+	// Every provider's secrets: route53 shows its key ID and region, not
+	// its secret key, and keeps the secret across an edit.
+	r53 := c.create("certificates", map[string]any{"name": "r53", "spec": map[string]any{
+		"source": "acme", "domains": []string{"*.example.com"},
+		"dns": map[string]any{"provider": "route53", "accessKeyId": "AKID", "secretAccessKey": "aws-secret-key", "region": "eu-west-1"},
+	}})
+	body = nil
+	wantStatus(t, c.do("GET", "/api/v1/certificates/"+r53+c.q(), nil, nil, &body), http.StatusOK)
+	raw, _ = json.Marshal(body)
+	if strings.Contains(string(raw), "aws-secret-key") || !strings.Contains(string(raw), `"accessKeyId":"AKID"`) {
+		t.Fatalf("read = %s", raw)
+	}
+	diffOut = nil
+	wantStatus(t, c.do("GET", "/api/v1/changesets/"+c.cs+"/diff", nil, nil, &diffOut), http.StatusOK)
+	if raw, _ := json.Marshal(diffOut); strings.Contains(string(raw), "aws-secret-key") {
+		t.Fatalf("diff = %s", raw)
+	}
+	spec = body["spec"].(map[string]any)
+	spec["domains"] = []string{"*.example.com", "example.com"}
+	wantStatus(t, c.do("PUT", "/api/v1/certificates/"+r53+c.q(), map[string]any{"name": "r53", "spec": spec}, nil, nil), http.StatusOK)
+	got, err = c.st.Get(context.Background(), c.cs, model.CertificateKind, r53)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := got.(*model.Certificate).Spec.DNS; d == nil || d.SecretAccessKey != "aws-secret-key" || d.AccessKeyID != "AKID" {
+		t.Fatalf("stored dns = %+v", d)
+	}
+	// A provider without its credentials is refused.
+	wantStatus(t, c.do("POST", "/api/v1/certificates"+c.q(), map[string]any{"name": "pb", "spec": map[string]any{
+		"source": "acme", "domains": []string{"*.example.org"}, "dns": map[string]any{"provider": "porkbun", "apiKey": "k"},
+	}}, nil, nil), http.StatusUnprocessableEntity)
 }
 
 // TestImportCaddy converts a Caddyfile with a .env for its DNS token:

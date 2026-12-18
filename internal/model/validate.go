@@ -589,12 +589,7 @@ func (s *CertificateSpec) validate(es *FieldErrors) {
 			}
 		}
 		if d := s.DNS; d != nil {
-			if d.Provider != DNSCloudflare {
-				es.add("spec.dns.provider", "must be %q", DNSCloudflare)
-			}
-			if d.APIToken == "" {
-				es.add("spec.dns.apiToken", "is required")
-			}
+			d.Validate(es)
 		}
 	default:
 		es.add("spec.source", "must be %q or %q", CertUpload, CertACME)
@@ -3009,5 +3004,46 @@ func checkNodes(es *FieldErrors, nodes []string) {
 		case slices.Contains(nodes[:i], n):
 			es.add(p, "%q is listed twice", n)
 		}
+	}
+}
+
+// Validate checks d's provider and the settings it needs.
+func (d *ACMEDNS) Validate(es *FieldErrors) {
+	need := func(field, v string) {
+		if v == "" {
+			es.add("spec.dns."+field, "is required for %s", d.Provider)
+		}
+	}
+	switch d.Provider {
+	case DNSCloudflare, DNSDigitalOcean, DNSDeSEC, DNSGandi, DNSDuckDNS:
+		need("apiToken", d.APIToken)
+	case DNSPorkbun, DNSGoDaddy:
+		need("apiKey", d.APIKey)
+		need("apiSecret", d.APISecret)
+	case DNSRoute53:
+		need("accessKeyId", d.AccessKeyID)
+		need("secretAccessKey", d.SecretAccessKey)
+	case DNSRFC2136:
+		need("server", d.Server)
+		need("tsigKeyName", d.TSIGKeyName)
+		need("tsigSecret", d.TSIGSecret)
+		if d.Server != "" {
+			if _, port, err := net.SplitHostPort(d.Server); err != nil || port == "" {
+				es.add("spec.dns.server", "must be host:port")
+			}
+		}
+		if d.TSIGAlgorithm != "" && !slices.Contains(TSIGAlgorithms, d.TSIGAlgorithm) {
+			es.add("spec.dns.tsigAlgorithm", "must be one of %s", strings.Join(TSIGAlgorithms, ", "))
+		}
+		if d.TSIGSecret != "" {
+			if _, err := base64.StdEncoding.DecodeString(d.TSIGSecret); err != nil {
+				es.add("spec.dns.tsigSecret", "must be base64")
+			}
+		}
+	default:
+		es.add("spec.dns.provider", "must be one of cloudflare, route53, digitalocean, gandi, godaddy, porkbun, desec, duckdns, rfc2136")
+	}
+	if d.Zone != "" && !IsHostname(d.Zone) {
+		es.add("spec.dns.zone", "must be a lowercase hostname")
 	}
 }

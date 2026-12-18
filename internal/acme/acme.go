@@ -102,7 +102,7 @@ func (m *Manager) dnsSolver(d *model.ACMEDNS) acmez.Solver {
 	if m.cfg.DNS != nil {
 		return m.cfg.DNS(d)
 	}
-	return newCloudflare(d.APIToken)
+	return newDNSSolver(d)
 }
 
 // Kick runs a check soon, for example after a certificate was created.

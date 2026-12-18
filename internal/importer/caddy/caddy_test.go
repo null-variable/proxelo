@@ -903,3 +903,83 @@ func TestScopedPolicyOnNestedRoute(t *testing.T) {
 		t.Errorf("child: %+v", ch.Spec)
 	}
 }
+
+// TestDNSProviders: Caddy's DNS modules become the certificate's provider
+// with their credentials; acme_dns is the default of sites without one.
+func TestDNSProviders(t *testing.T) {
+	files := Files{
+		DefaultPath: `{
+	acme_dns porkbun {
+		api_key {env.PB_KEY}
+		api_secret_key {env.PB_SECRET}
+	}
+}
+*.a.example {
+	respond a
+}
+*.b.example {
+	tls {
+		dns route53 {
+			access_key_id AKID
+			secret_access_key {env.AWS_SECRET}
+			region eu-west-1
+			hosted_zone_id Z123
+		}
+	}
+	respond b
+}
+*.c.example {
+	tls {
+		dns rfc2136 {
+			server ns1.c.example
+			key_name acme
+			key_alg hmac-sha512.
+			key c2VjcmV0
+		}
+	}
+	respond c
+}
+*.d.example {
+	tls {
+		dns godaddy {env.GD}
+	}
+	respond d
+}
+*.e.example {
+	tls {
+		dns namecheap {
+			api_key x
+		}
+	}
+	respond e
+}
+`,
+		"/etc/caddy/.env": "PB_KEY=pk\nPB_SECRET=ps\nAWS_SECRET=sk\nGD=key:sec\n",
+	}
+	cfg, rep := convertFiles(t, files, DefaultPath)
+	byDomain := map[string]*model.ACMEDNS{}
+	for _, c := range cfg.Certificates {
+		byDomain[c.Spec.Domains[0]] = c.Spec.DNS
+	}
+	want := map[string]model.ACMEDNS{
+		"*.a.example": {Provider: model.DNSPorkbun, APIKey: "pk", APISecret: "ps"},
+		"*.b.example": {Provider: model.DNSRoute53, AccessKeyID: "AKID", SecretAccessKey: "sk", Region: "eu-west-1"},
+		"*.c.example": {Provider: model.DNSRFC2136, Server: "ns1.c.example:53", TSIGKeyName: "acme", TSIGAlgorithm: "hmac-sha512", TSIGSecret: "c2VjcmV0"},
+		"*.d.example": {Provider: model.DNSGoDaddy, APIKey: "key", APISecret: "sec"},
+	}
+	for dom, w := range want {
+		if got := byDomain[dom]; got == nil || *got != w {
+			t.Errorf("%s: %+v", dom, got)
+		}
+	}
+	if _, ok := byDomain["*.e.example"]; ok {
+		t.Error("namecheap made a certificate")
+	}
+	notes := map[string]importer.Class{}
+	for _, e := range rep.Entries {
+		notes[e.Directive+" "+first(strings.Fields(e.Note))] = e.Class
+	}
+	if notes["dns DNS"] != importer.Unsupported || notes["hosted_zone_id the"] != importer.Replaced || notes["acme_dns "] != importer.Converted {
+		t.Errorf("report: %+v", rep.Entries)
+	}
+}

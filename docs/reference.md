@@ -30,10 +30,18 @@ address, advertised with Alt-Svc); sites pick certificates by SNI
 and can redirect plain requests to https. Certificates are uploaded as PEM
 (the key is never returned by the API) or issued and renewed by the control
 plane over ACME (HTTP-01 and TLS-ALPN-01, Let's Encrypt by default, 30 days
-before expiry). With `dns` set (`provider: cloudflare` and an API token with
-Zone.DNS edit on the zone, never returned by the API) the certificate is
-proven with DNS-01 TXT records instead, which wildcards such as `*.example.com`
-need and which works for names no proxy serves; an issued certificate goes out as the next revision on its own,
+before expiry). With `dns` set the certificate is proven with DNS-01 TXT records
+instead, which wildcards such as `*.example.com` need and which works for
+names no proxy serves. `provider` is one of `cloudflare`, `digitalocean`,
+`desec`, `gandi` or `duckdns` (with `apiToken`), `porkbun` or
+`godaddy` (`apiKey` and `apiSecret`), `route53` (`accessKeyId`,
+`secretAccessKey`, optional `region`) or `rfc2136`, a dynamic update to
+your own server (`server` host:port, `tsigKeyName`, `tsigSecret` in base64,
+`tsigAlgorithm`, default hmac-sha256). The secrets are never returned by
+the API. The zone is the one the provider lists for the name, else the
+closest one with NS records in public DNS; `zone` sets it. The control
+plane waits until public resolvers (for rfc2136, the server) return the
+record; an issued certificate goes out as the next revision on its own,
 leaving open change sets unapplied. Upstreams balance by round robin,
 least_conn, ip_hash, hash or hash_consistent (picking the same targets as
 nginx), random or random_two. Targets can be backups, marked down, limited
@@ -172,9 +180,10 @@ Site blocks become sites on listeners for their ports, with Caddy's
 automatic HTTPS: a site with a public name gets an ACME certificate (one
 certificate covers the names a wildcard site already covers) and plain HTTP
 redirected to HTTPS; `http://`, `localhost`, IP addresses and `auto_https`
-change that as in Caddy. `tls { dns cloudflare <token> }` issues over DNS-01;
-a `{env.NAME}` token is read from a `.env` next to the Caddyfile, and without
-it a wildcard site gets no certificate and the report says so. Snippets and
+change that as in Caddy. `tls { dns <provider> ... }` and the global `acme_dns` issue over DNS-01
+for the providers above, with Caddy's option names; a `{env.NAME}` value is
+read from a `.env` next to the Caddyfile, and without it, or with another
+provider, a wildcard site gets no certificate and the report says so. Snippets and
 imports with `{args[N]}` are expanded. Handlers (`reverse_proxy`,
 `php_fastcgi`, `file_server` with `try_files`, `respond`, `redir`, `abort`,
 `error`, `handle`, `handle_path`, `route`) become routes, in Caddy's

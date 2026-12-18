@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -22,7 +23,10 @@ import (
 	"github.com/letsencrypt/pebble/v2/db"
 	"github.com/letsencrypt/pebble/v2/va"
 	"github.com/letsencrypt/pebble/v2/wfe"
+	"github.com/libdns/cloudflare"
+	"github.com/libdns/libdns"
 	"github.com/mholt/acmez/v3"
+	"github.com/mholt/acmez/v3/acme"
 	distribv1 "github.com/null-variable/proxelo-api/gen/go/proxelo/distrib/v1"
 
 	"github.com/null-variable/proxelo/internal/model"
@@ -33,8 +37,8 @@ type noChallenges struct{}
 
 func (noChallenges) SetChallenges(*distribv1.Challenges) {}
 
-// fakeCloudflare serves the parts of the Cloudflare v4 API the solver uses
-// and writes the TXT records into dns, the server the CA resolves with.
+// fakeCloudflare serves the parts of the Cloudflare v4 API libdns uses for
+// TXT records and writes them into dns, the server the CA resolves with.
 type fakeCloudflare struct {
 	t     *testing.T
 	token string
@@ -42,10 +46,12 @@ type fakeCloudflare struct {
 	dns   *challtestsrv.ChallSrv
 
 	mu      sync.Mutex
-	records map[string]string // ID → name
+	records map[string]cfRecord // by ID
 	created []string
 	deleted []string
 }
+
+type cfRecord struct{ Name, Content string }
 
 func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	reply := func(code int, result any) {
@@ -59,10 +65,20 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	abs := func(name string) string {
+		if name == "@" || name == "" {
+			return f.zone
+		}
+		if strings.HasSuffix(name, "."+f.zone) || name == f.zone {
+			return name
+		}
+		return name + "." + f.zone
+	}
+	zone := map[string]any{"id": "zone1", "name": f.zone}
 	switch {
 	case r.Method == http.MethodGet && r.URL.Path == "/zones":
-		if r.URL.Query().Get("name") == f.zone {
-			reply(200, []any{map[string]any{"id": "zone1", "name": f.zone}})
+		if n := r.URL.Query().Get("name"); n == "" || n == f.zone || n == f.zone+"." {
+			reply(200, []any{zone})
 		} else {
 			reply(200, []any{})
 		}
@@ -73,25 +89,59 @@ func (f *fakeCloudflare) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			reply(400, nil)
 			return
 		}
-		id := "rec" + string(rune('a'+len(f.records)))
-		f.records[id] = rec.Name
-		f.created = append(f.created, rec.Name)
-		f.dns.AddDNSTXTRecord(rec.Name+".", rec.Content)
-		reply(200, map[string]any{"id": id})
+		id := "rec" + string(rune('a'+len(f.created)))
+		name := abs(rec.Name)
+		f.records[id] = cfRecord{Name: name, Content: rec.Content}
+		f.created = append(f.created, name)
+		// Cloudflare takes TXT content quoted, as in a zone file.
+		f.dns.AddDNSTXTRecord(name+".", strings.Trim(rec.Content, `"`))
+		reply(200, map[string]any{"id": id, "type": "TXT", "name": name, "content": rec.Content})
+	case r.Method == http.MethodGet && r.URL.Path == "/zones/zone1/dns_records":
+		q := r.URL.Query()
+		var out []any
+		for id, rec := range f.records {
+			if q.Get("type") == "TXT" && abs(q.Get("name")) == rec.Name && strings.Contains(rec.Content, q.Get("content.contains")) {
+				out = append(out, map[string]any{"id": id, "type": "TXT", "name": rec.Name, "content": rec.Content})
+			}
+		}
+		reply(200, out)
 	case r.Method == http.MethodDelete && strings.HasPrefix(r.URL.Path, "/zones/zone1/dns_records/"):
 		id := strings.TrimPrefix(r.URL.Path, "/zones/zone1/dns_records/")
-		name, ok := f.records[id]
+		rec, ok := f.records[id]
 		if !ok {
 			reply(404, nil)
 			return
 		}
 		delete(f.records, id)
-		f.deleted = append(f.deleted, name)
-		f.dns.DeleteDNSTXTRecord(name + ".")
-		reply(200, map[string]any{"id": id})
+		f.deleted = append(f.deleted, rec.Name)
+		f.dns.DeleteDNSTXTRecord(rec.Name + ".")
+		reply(200, map[string]any{"id": id, "type": "TXT", "name": rec.Name, "content": rec.Content})
 	default:
 		reply(404, nil)
 	}
+}
+
+// cloudflareSolver is a Cloudflare solver talking to api through a
+// transport that sends api.cloudflare.com there.
+func cloudflareSolver(d *model.ACMEDNS, api *httptest.Server, resolvers []string) *dnsSolver {
+	s := newDNSSolver(d)
+	p := s.provider.(*cloudflare.Provider)
+	p.HTTPClient = &http.Client{Transport: redirectTransport{api.URL}}
+	s.resolvers = resolvers
+	return s
+}
+
+type redirectTransport struct{ base string }
+
+func (t redirectTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	u, err := url.Parse(t.base + strings.TrimPrefix(r.URL.Path, "/client/v4"))
+	if err != nil {
+		return nil, err
+	}
+	u.RawQuery = r.URL.RawQuery
+	r = r.Clone(r.Context())
+	r.URL, r.Host = u, u.Host
+	return http.DefaultTransport.RoundTrip(r)
 }
 
 // freeUDP returns a local address free for TCP and UDP.
@@ -128,12 +178,9 @@ func TestDNS01Cloudflare(t *testing.T) {
 	pebble.StartTLS()
 	t.Cleanup(pebble.Close)
 
-	cf := &fakeCloudflare{t: t, token: "cf-token", zone: "cth.kr", dns: dns, records: map[string]string{}}
+	cf := &fakeCloudflare{t: t, token: "cf-token", zone: "cth.kr", dns: dns, records: map[string]cfRecord{}}
 	api := httptest.NewServer(cf)
 	t.Cleanup(api.Close)
-	old := cloudflareAPI
-	cloudflareAPI = api.URL
-	t.Cleanup(func() { cloudflareAPI = old })
 
 	st, err := store.Open(filepath.Join(t.TempDir(), "t.db"), nil)
 	if err != nil {
@@ -164,9 +211,7 @@ func TestDNS01Cloudflare(t *testing.T) {
 		Directory:  pebble.URL + "/dir",
 		HTTPClient: pebble.Client(),
 		DNS: func(d *model.ACMEDNS) acmez.Solver {
-			s := newCloudflare(d.APIToken)
-			s.resolvers = []string{dnsAddr}
-			return s
+			return cloudflareSolver(d, api, []string{dnsAddr})
 		},
 		Apply: func(_ context.Context, c *model.Certificate) error { applied = c; return nil },
 	}, st, noChallenges{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -203,14 +248,100 @@ func TestDNS01Cloudflare(t *testing.T) {
 
 // A token Cloudflare refuses fails issuance with Cloudflare's message.
 func TestDNS01BadToken(t *testing.T) {
-	cf := &fakeCloudflare{t: t, token: "right", zone: "cth.kr", records: map[string]string{}}
+	cf := &fakeCloudflare{t: t, token: "right", zone: "cth.kr", records: map[string]cfRecord{}}
 	api := httptest.NewServer(cf)
 	t.Cleanup(api.Close)
-	old := cloudflareAPI
-	cloudflareAPI = api.URL
-	t.Cleanup(func() { cloudflareAPI = old })
-	_, err := newCloudflare("wrong").zone(context.Background(), "_acme-challenge.cth.kr")
+	s := cloudflareSolver(&model.ACMEDNS{Provider: model.DNSCloudflare, APIToken: "wrong"}, api, nil)
+	err := s.Present(context.Background(), acme.Challenge{Type: acme.ChallengeTypeDNS01, Identifier: acme.Identifier{Type: "dns", Value: "cth.kr"}, Token: "t", KeyAuthorization: "k"})
 	if err == nil || !strings.Contains(err.Error(), "Invalid access token") {
 		t.Fatalf("err = %v", err)
 	}
+}
+
+// Every provider builds from its settings; an unknown one fails at
+// Present rather than at startup.
+func TestDNSProviders(t *testing.T) {
+	for _, d := range []model.ACMEDNS{
+		{Provider: model.DNSCloudflare, APIToken: "x"},
+		{Provider: model.DNSRoute53, AccessKeyID: "a", SecretAccessKey: "b"},
+		{Provider: model.DNSDigitalOcean, APIToken: "x"},
+		{Provider: model.DNSGandi, APIToken: "x"},
+		{Provider: model.DNSGoDaddy, APIKey: "k", APISecret: "s"},
+		{Provider: model.DNSPorkbun, APIKey: "k", APISecret: "s"},
+		{Provider: model.DNSDeSEC, APIToken: "x"},
+		{Provider: model.DNSDuckDNS, APIToken: "x"},
+		{Provider: model.DNSRFC2136, Server: "ns1.example.com:53", TSIGKeyName: "k", TSIGSecret: "c2VjcmV0"},
+	} {
+		if es := (&model.Certificate{Meta: model.Meta{Name: "c"}, Spec: model.CertificateSpec{Source: model.CertACME, Domains: []string{"*.example.com"}, DNS: &d}}); len(model.Validate(es)) > 0 {
+			t.Errorf("%s: %v", d.Provider, model.Validate(es))
+		}
+		if _, err := newProvider(&d, nil); err != nil {
+			t.Errorf("%s: %v", d.Provider, err)
+		}
+	}
+	s := newDNSSolver(&model.ACMEDNS{Provider: "nope"})
+	if err := s.Present(context.Background(), acme.Challenge{Identifier: acme.Identifier{Value: "a.example.com"}}); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// With dns.zone set, records go in that zone relative to it, and a name
+// outside it is refused.
+func TestDNSFixedZone(t *testing.T) {
+	rec := &recordingProvider{}
+	s := &dnsSolver{provider: rec, zone: "example.com.", records: map[string]txtRecord{}}
+	ch := acme.Challenge{Type: acme.ChallengeTypeDNS01, Identifier: acme.Identifier{Type: "dns", Value: "app.example.com"}, Token: "t", KeyAuthorization: "k"}
+	if err := s.Present(context.Background(), ch); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.CleanUp(context.Background(), ch); err != nil {
+		t.Fatal(err)
+	}
+	if want := "example.com. _acme-challenge.app"; strings.Join(rec.appended, ",") != want || strings.Join(rec.deleted, ",") != want {
+		t.Fatalf("appended %v deleted %v", rec.appended, rec.deleted)
+	}
+	ch.Identifier.Value = "other.org"
+	if err := s.Present(context.Background(), ch); err == nil {
+		t.Fatal("other.org accepted in zone example.com")
+	}
+}
+
+// A provider that lists its zones picks the longest one holding the name.
+func TestDNSZoneFromProvider(t *testing.T) {
+	rec := &recordingProvider{zones: []string{"example.com", "app.example.com", "ample.com"}}
+	s := &dnsSolver{provider: rec, records: map[string]txtRecord{}}
+	ch := acme.Challenge{Type: acme.ChallengeTypeDNS01, Identifier: acme.Identifier{Type: "dns", Value: "x.app.example.com"}, Token: "t", KeyAuthorization: "k"}
+	if err := s.Present(context.Background(), ch); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(rec.appended, ","); got != "app.example.com. _acme-challenge.x" {
+		t.Fatalf("appended %v", got)
+	}
+}
+
+type recordingProvider struct {
+	zones             []string
+	appended, deleted []string
+}
+
+func (p *recordingProvider) AppendRecords(_ context.Context, zone string, rs []libdns.Record) ([]libdns.Record, error) {
+	for _, r := range rs {
+		p.appended = append(p.appended, zone+" "+r.RR().Name)
+	}
+	return rs, nil
+}
+
+func (p *recordingProvider) DeleteRecords(_ context.Context, zone string, rs []libdns.Record) ([]libdns.Record, error) {
+	for _, r := range rs {
+		p.deleted = append(p.deleted, zone+" "+r.RR().Name)
+	}
+	return rs, nil
+}
+
+func (p *recordingProvider) ListZones(context.Context) ([]libdns.Zone, error) {
+	var out []libdns.Zone
+	for _, z := range p.zones {
+		out = append(out, libdns.Zone{Name: z + "."})
+	}
+	return out, nil
 }

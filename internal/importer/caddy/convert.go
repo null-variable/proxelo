@@ -83,6 +83,8 @@ type converter struct {
 	httpPort  string
 	httpsPort string
 	autoHTTPS string
+	// acme_dns: the DNS-01 provider of sites without their own.
+	acmeDNS *model.ACMEDNS
 	// Listener address to listener.
 	listeners map[string]*model.Listener
 	// Upstream key (targets and TLS) to ID.
@@ -178,7 +180,7 @@ func (c *converter) global(d *Directive) {
 			c.note(e, importer.Replaced, "Proxelo's control plane manages this itself")
 			c.skipAll(e.Block, importer.Replaced, "Proxelo's control plane manages this itself")
 		case "acme_dns":
-			c.note(e, importer.ConvertedWithNote, "certificates get the provider; set its token on each certificate")
+			c.acmeDNS = c.dnsProvider(e)
 		case "acme_ca", "acme_ca_root", "acme_eab", "cert_issuer", "on_demand_tls", "key_type", "preferred_chains":
 			c.note(e, importer.Replaced, "the control plane issues from its --acme-directory")
 			c.skipAll(e.Block, importer.Replaced, "the control plane issues from its --acme-directory")
@@ -493,7 +495,11 @@ func (c *converter) site(d *Directive) {
 		site.Spec.HTTP = &model.HTTPSettings{MaxBodySize: s.scope.maxBody}
 	}
 	if https {
-		hs := &httpsSite{site: site, names: names, dns: s.dns, cert: s.cert, internal: s.internal, d: d}
+		dns := s.dns
+		if !s.dnsWanted {
+			dns = c.acmeDNS
+		}
+		hs := &httpsSite{site: site, names: names, dns: dns, cert: s.cert, internal: s.internal, d: d}
 		c.httpsSites = append(c.httpsSites, hs)
 	}
 	c.cfg.Sites = append(c.cfg.Sites, site)
@@ -2960,34 +2966,8 @@ func (c *converter) tls(s *siteState, d *Directive) {
 	for _, e := range d.Block {
 		switch e.Name {
 		case "dns":
-			if first(e.Args) != "cloudflare" {
-				c.note(e, importer.Unsupported, "only the cloudflare DNS provider is supported")
-				c.skipAll(e.Block, importer.Unsupported, "")
-				continue
-			}
-			tok := ""
-			if len(e.Args) > 1 {
-				tok = e.Args[1]
-			}
-			for _, x := range e.Block {
-				if x.Name == "api_token" {
-					tok = first(x.Args)
-					c.note(x, importer.Converted, "")
-				} else {
-					c.note(x, importer.Unsupported, "only api_token is supported")
-				}
-			}
-			tok, missing := c.expandEnv(tok)
 			s.dnsWanted = true
-			switch {
-			case missing != "":
-				c.note(e, importer.ConvertedWithNote, "$"+missing+" is not in the upload's .env; names are issued over HTTP-01, wildcards not at all")
-			case tok == "":
-				c.note(e, importer.ConvertedWithNote, "no API token; names are issued over HTTP-01, wildcards not at all")
-			default:
-				s.dns = &model.ACMEDNS{Provider: model.DNSCloudflare, APIToken: tok}
-				c.note(e, importer.Converted, "")
-			}
+			s.dns = c.dnsProvider(e)
 		case "protocols", "ciphers", "curves", "client_auth":
 			c.tlsOption(s, e)
 		case "alpn":
@@ -3003,6 +2983,88 @@ func (c *converter) tls(s *siteState, d *Directive) {
 			c.skipAll(e.Block, importer.Unsupported, "")
 		}
 	}
+}
+
+// caddyDNS maps a Caddy DNS module's options, inline arguments first, to
+// the model's fields.
+var caddyDNS = map[string]struct {
+	provider model.DNSProvider
+	args     []string
+	opts     map[string]string
+}{
+	"cloudflare":   {model.DNSCloudflare, []string{"apiToken"}, map[string]string{"api_token": "apiToken"}},
+	"route53":      {model.DNSRoute53, nil, map[string]string{"access_key_id": "accessKeyId", "secret_access_key": "secretAccessKey", "region": "region", "hosted_zone_id": ""}},
+	"digitalocean": {model.DNSDigitalOcean, []string{"apiToken"}, map[string]string{"auth_token": "apiToken", "api_token": "apiToken"}},
+	"gandi":        {model.DNSGandi, []string{"apiToken"}, map[string]string{"bearer_token": "apiToken"}},
+	"godaddy":      {model.DNSGoDaddy, []string{"apiToken"}, map[string]string{"api_token": "apiToken"}},
+	"porkbun":      {model.DNSPorkbun, nil, map[string]string{"api_key": "apiKey", "api_secret_key": "apiSecret"}},
+	"desec":        {model.DNSDeSEC, []string{"apiToken"}, map[string]string{"token": "apiToken"}},
+	"duckdns":      {model.DNSDuckDNS, []string{"apiToken"}, map[string]string{"api_token": "apiToken"}},
+	"rfc2136":      {model.DNSRFC2136, nil, map[string]string{"server": "server", "key_name": "tsigKeyName", "key_alg": "tsigAlgorithm", "key": "tsigSecret"}},
+}
+
+// dnsProvider converts a `dns <provider> ...` directive (tls block or
+// acme_dns). Nil: not convertible, or credentials are missing; the report
+// says which.
+func (c *converter) dnsProvider(e *Directive) *model.ACMEDNS {
+	name := first(e.Args)
+	m, ok := caddyDNS[name]
+	if !ok {
+		c.note(e, importer.Unsupported, "DNS provider "+name+" is not supported; certificates for its names are issued over HTTP-01, wildcards not at all")
+		c.skipAll(e.Block, importer.Unsupported, "")
+		return nil
+	}
+	vals := map[string]string{}
+	for i, a := range e.Args[1:] {
+		if i < len(m.args) {
+			vals[m.args[i]] = a
+		}
+	}
+	for _, x := range e.Block {
+		field, ok := m.opts[x.Name]
+		switch {
+		case !ok:
+			c.note(x, importer.Unsupported, "")
+		case field == "":
+			c.note(x, importer.Replaced, "the zone is found from the names")
+		default:
+			vals[field] = first(x.Args)
+			c.note(x, importer.Converted, "")
+		}
+	}
+	missing := ""
+	for k, v := range vals {
+		v, miss := c.expandEnv(v)
+		vals[k] = v
+		if miss != "" && missing == "" {
+			missing = miss
+		}
+	}
+	d := &model.ACMEDNS{Provider: m.provider, APIToken: vals["apiToken"], APIKey: vals["apiKey"], APISecret: vals["apiSecret"],
+		AccessKeyID: vals["accessKeyId"], SecretAccessKey: vals["secretAccessKey"], Region: vals["region"],
+		Server: vals["server"], TSIGKeyName: vals["tsigKeyName"], TSIGAlgorithm: strings.TrimSuffix(strings.ToLower(vals["tsigAlgorithm"]), "."), TSIGSecret: vals["tsigSecret"]}
+	if m.provider == model.DNSGoDaddy {
+		// Caddy's godaddy token is "key:secret".
+		d.APIKey, d.APISecret, _ = strings.Cut(d.APIToken, ":")
+		d.APIToken = ""
+	}
+	if d.Server != "" {
+		if _, _, err := net.SplitHostPort(d.Server); err != nil {
+			d.Server = net.JoinHostPort(d.Server, "53")
+		}
+	}
+	var es model.FieldErrors
+	d.Validate(&es)
+	switch {
+	case missing != "":
+		c.note(e, importer.ConvertedWithNote, "$"+missing+" is not in the upload's .env; names are issued over HTTP-01, wildcards not at all")
+		return nil
+	case len(es) > 0:
+		c.note(e, importer.ConvertedWithNote, es[0].Path+" "+es[0].Message+"; names are issued over HTTP-01, wildcards not at all")
+		return nil
+	}
+	c.note(e, importer.Converted, "")
+	return d
 }
 
 // tlsOption applies a tls block option to the TLS listeners of the site,
@@ -3196,7 +3258,7 @@ func (c *converter) finish() {
 		}
 		if found == nil {
 			if hs.dns == nil && slices.ContainsFunc(domains, func(d string) bool { return strings.HasPrefix(d, "*.") }) {
-				c.note(hs.d, importer.Unsupported, "a wildcard certificate needs a Cloudflare DNS token; add the certificate after the import")
+				c.note(hs.d, importer.Unsupported, "a wildcard certificate needs a DNS provider with its credentials; add the certificate after the import")
 				continue
 			}
 			ct := &model.Certificate{Meta: meta(model.CertificateKind, c.names.Unique("certificates", domains[0]))}

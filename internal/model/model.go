@@ -1621,18 +1621,56 @@ type CertificateSpec struct {
 	Status CertStatus `json:"status,omitzero"`
 }
 
-// ACMEDNS is the DNS provider an ACME certificate answers DNS-01 with.
+// ACMEDNS is the DNS provider an ACME certificate answers DNS-01 with, and
+// the credentials its API takes. Each provider uses its own fields; the
+// secret ones are never returned by the API.
 type ACMEDNS struct {
-	// "cloudflare".
 	Provider DNSProvider `json:"provider"`
-	// API token allowed to edit the DNS records of the domains' zones
-	// (Cloudflare: Zone.DNS edit). Never returned by the API.
+	// API token allowed to edit the zones' records: cloudflare (Zone.DNS
+	// edit), digitalocean, desec, gandi (personal access token), duckdns.
 	APIToken string `json:"apiToken,omitempty"`
+	// API key and secret: porkbun, godaddy.
+	APIKey    string `json:"apiKey,omitempty"`
+	APISecret string `json:"apiSecret,omitempty"`
+	// route53: an access key allowed route53:ListHostedZonesByName,
+	// route53:ListResourceRecordSets and route53:ChangeResourceRecordSets.
+	AccessKeyID     string `json:"accessKeyId,omitempty"`
+	SecretAccessKey string `json:"secretAccessKey,omitempty"`
+	// route53: AWS region of the API calls. Empty: us-east-1.
+	Region string `json:"region,omitempty"`
+	// rfc2136: the primary server taking dynamic updates, host:port.
+	Server string `json:"server,omitempty"`
+	// rfc2136: TSIG key name, algorithm (default hmac-sha256) and base64
+	// secret.
+	TSIGKeyName   string `json:"tsigKeyName,omitempty"`
+	TSIGAlgorithm string `json:"tsigAlgorithm,omitempty"`
+	TSIGSecret    string `json:"tsigSecret,omitempty"`
+	// Zone holding the names, such as "example.com". Empty: found with SOA
+	// lookups in public DNS.
+	Zone string `json:"zone,omitempty"`
 }
 
 type DNSProvider string
 
-const DNSCloudflare DNSProvider = "cloudflare"
+const (
+	DNSCloudflare   DNSProvider = "cloudflare"
+	DNSRoute53      DNSProvider = "route53"
+	DNSDigitalOcean DNSProvider = "digitalocean"
+	DNSGandi        DNSProvider = "gandi"
+	DNSGoDaddy      DNSProvider = "godaddy"
+	DNSPorkbun      DNSProvider = "porkbun"
+	DNSDeSEC        DNSProvider = "desec"
+	DNSDuckDNS      DNSProvider = "duckdns"
+	DNSRFC2136      DNSProvider = "rfc2136"
+)
+
+// TSIGAlgorithms are the rfc2136 TSIG algorithms.
+var TSIGAlgorithms = []string{"hmac-sha256", "hmac-sha384", "hmac-sha512", "hmac-sha224", "hmac-sha1"}
+
+// Secrets returns pointers to d's secret fields.
+func (d *ACMEDNS) Secrets() []*string {
+	return []*string{&d.APIToken, &d.APIKey, &d.APISecret, &d.SecretAccessKey, &d.TSIGSecret}
+}
 
 type CertSource string
 

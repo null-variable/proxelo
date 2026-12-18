@@ -23,7 +23,7 @@ interface Ctx {
 
 
 // Fields the API never returns; empty keeps the stored value.
-const SECRETS = new Set(["clientSecret", "apiToken"]);
+const SECRETS = new Set(["clientSecret", "apiToken", "apiKey", "apiSecret", "secretAccessKey", "tsigSecret"]);
 function errorAt(errors: FieldError[], path: string): string | undefined {
   return errors.find((e) => e.path === path)?.message;
 }

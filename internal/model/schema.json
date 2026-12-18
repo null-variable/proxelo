@@ -3,23 +3,76 @@
   "$defs": {
     "ACMEDNS": {
       "type": "object",
-      "description": "ACMEDNS is the DNS provider an ACME certificate answers DNS-01 with.",
+      "description": "ACMEDNS is the DNS provider an ACME certificate answers DNS-01 with, and the credentials its API takes. Each provider uses its own fields; the secret ones are never returned by the API.",
       "properties": {
+        "accessKeyId": {
+          "type": "string",
+          "description": "route53: an access key allowed route53:ListHostedZonesByName, route53:ListResourceRecordSets and route53:ChangeResourceRecordSets."
+        },
+        "apiKey": {
+          "type": "string",
+          "description": "API key and secret: porkbun, godaddy."
+        },
+        "apiSecret": {
+          "type": "string"
+        },
         "apiToken": {
           "type": "string",
-          "description": "API token allowed to edit the DNS records of the domains' zones (Cloudflare: Zone.DNS edit). Never returned by the API."
+          "description": "API token allowed to edit the zones' records: cloudflare (Zone.DNS edit), digitalocean, desec, gandi (personal access token), duckdns."
         },
         "provider": {
           "type": "string",
-          "description": "\"cloudflare\".",
           "enum": [
-            "cloudflare"
+            "cloudflare",
+            "route53",
+            "digitalocean",
+            "gandi",
+            "godaddy",
+            "porkbun",
+            "desec",
+            "duckdns",
+            "rfc2136"
           ]
+        },
+        "region": {
+          "type": "string",
+          "description": "route53: AWS region of the API calls. Empty: us-east-1."
+        },
+        "secretAccessKey": {
+          "type": "string"
+        },
+        "server": {
+          "type": "string",
+          "description": "rfc2136: the primary server taking dynamic updates, host:port."
+        },
+        "tsigAlgorithm": {
+          "type": "string"
+        },
+        "tsigKeyName": {
+          "type": "string",
+          "description": "rfc2136: TSIG key name, algorithm (default hmac-sha256) and base64 secret."
+        },
+        "tsigSecret": {
+          "type": "string"
+        },
+        "zone": {
+          "type": "string",
+          "description": "Zone holding the names, such as \"example.com\". Empty: found with SOA lookups in public DNS."
         }
       },
       "x-order": [
         "provider",
-        "apiToken"
+        "apiToken",
+        "apiKey",
+        "apiSecret",
+        "accessKeyId",
+        "secretAccessKey",
+        "region",
+        "server",
+        "tsigKeyName",
+        "tsigAlgorithm",
+        "tsigSecret",
+        "zone"
       ],
       "required": [
         "provider"
