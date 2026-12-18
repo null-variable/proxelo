@@ -38,6 +38,9 @@ func Convert(tree []*Directive, files Files, env map[string]string) (model.Confi
 		named:     map[string]*Directive{},
 	}
 	c.report.Counts = map[importer.Class]int{}
+	if len(tree) > 0 {
+		c.main = tree[0].File
+	}
 	var sites []*Directive
 	for _, d := range tree {
 		switch {
@@ -73,8 +76,10 @@ func Convert(tree []*Directive, files Files, env map[string]string) (model.Confi
 }
 
 type converter struct {
-	env    map[string]string
-	files  Files
+	env   map[string]string
+	files Files
+	// Path of the main Caddyfile.
+	main   string
 	cfg    model.Config
 	report importer.Report
 	names  importer.Names
@@ -210,12 +215,17 @@ func (c *converter) expand(d *Directive) []*Directive {
 			matched = append(matched, p)
 		}
 	}
+	if len(matched) == 0 && path.IsAbs(name) {
+		// An archive of the Caddy directory has /etc/caddy/sites/* at
+		// its top.
+		matched = importer.Rebase(c.files, pattern, path.Dir(c.main))
+	}
 	slices.Sort(matched)
 	if len(matched) == 0 {
 		if strings.ContainsAny(pattern, "*?[") {
-			c.note(d, importer.Converted, "the pattern matches no file")
+			c.note(d, importer.ConvertedWithNote, "the pattern matches no file in the upload; upload an archive of the Caddy directory if it should")
 		} else {
-			c.note(d, importer.Unsupported, "no snippet or file "+name+" in the upload")
+			c.note(d, importer.Unsupported, "no snippet or file "+name+" in the upload; upload an archive of the Caddy directory")
 		}
 		return nil
 	}

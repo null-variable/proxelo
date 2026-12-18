@@ -1,6 +1,9 @@
 package nginx
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"encoding/base64"
 	"fmt"
 	"os"
@@ -3423,6 +3426,48 @@ func TestCacheBypassConditions(t *testing.T) {
 	for h, want := range map[string]bool{"nocache=1": true, "a=b; nocache=yes": true, "nocache=0": false, "nocache=": false, "xnocache=1": false, "nocache=01": true} {
 		if re.MatchString(h) != want {
 			t.Errorf("%q: %v", h, !want)
+		}
+	}
+}
+
+// TestDebianLayoutArchive: an archive of /etc/nginx with sites-enabled
+// symlinks into sites-available converts only the enabled sites; an
+// include whose files the upload lacks is reported.
+func TestDebianLayoutArchive(t *testing.T) {
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gz)
+	file := func(name, body string) {
+		_ = tw.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Size: int64(len(body)), Typeflag: tar.TypeReg})
+		_, _ = tw.Write([]byte(body))
+	}
+	file("./nginx.conf", "events {}\nhttp {\n\tinclude /etc/nginx/conf.d/*.conf;\n\tinclude /etc/nginx/sites-enabled/*;\n\tinclude /etc/nginx/modules-enabled/*.conf;\n}\n")
+	file("./conf.d/c.conf", "server { listen 80; server_name c.test; return 200 c; }\n")
+	file("./sites-available/a", "server { listen 80; server_name a.test; return 200 a; }\n")
+	file("./sites-available/off", "server { listen 80; server_name off.test; return 200 off; }\n")
+	_ = tw.WriteHeader(&tar.Header{Name: "./sites-enabled/a", Linkname: "/etc/nginx/sites-available/a", Typeflag: tar.TypeSymlink})
+	_ = tw.Close()
+	_ = gz.Close()
+	files, main, err := Load(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := Parse(files, main)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, rep := Convert(tree, files)
+	var names []string
+	for _, s := range cfg.Sites {
+		names = append(names, s.Name)
+	}
+	slices.Sort(names)
+	if strings.Join(names, ",") != "a-test,c-test" {
+		t.Errorf("sites %v", names)
+	}
+	for _, e := range rep.Entries {
+		if e.Directive == "include" && (e.Class != importer.ConvertedWithNote || !strings.Contains(e.Note, "matches no file")) {
+			t.Errorf("include entry %+v", e)
 		}
 	}
 }

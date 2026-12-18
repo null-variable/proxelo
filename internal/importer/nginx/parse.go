@@ -10,6 +10,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+
+	"github.com/null-variable/proxelo/internal/importer"
 )
 
 // Directive is one nginx directive with its arguments and, for a block, its
@@ -262,11 +264,12 @@ func (p *parser) include(d *Directive, base string) ([]*Directive, error) {
 		}
 	}
 	if len(names) == 0 && path.IsAbs(d.Args[0]) {
-		names = p.rebased(pat, base)
+		names = importer.Rebase(p.files, pat, base)
 	}
 	sort.Strings(names)
-	if len(names) == 0 && !strings.ContainsAny(pat, "*?[") {
-		// Kept for the report: nginx would refuse the configuration.
+	if len(names) == 0 {
+		// Kept for the report: nginx refuses a missing file, and a pattern
+		// matching nothing often means the upload left the files out.
 		return []*Directive{d}, nil
 	}
 	var out []*Directive
@@ -278,28 +281,6 @@ func (p *parser) include(d *Directive, base string) ([]*Directive, error) {
 		out = append(out, ds...)
 	}
 	return out, nil
-}
-
-// rebased matches an absolute include that names nothing in the upload
-// against the main file's directory: an archive of /etc/nginx holding
-// conf.d/ at its top still resolves /etc/nginx/conf.d/*.conf. Leading
-// elements are dropped one at a time; the file name and its directory
-// always stay.
-func (p *parser) rebased(pat, base string) []string {
-	parts := strings.Split(strings.TrimPrefix(pat, "/"), "/")
-	for i := 1; i <= len(parts)-2; i++ {
-		q := path.Join(base, path.Join(parts[i:]...))
-		var names []string
-		for n := range p.files {
-			if ok, _ := path.Match(q, n); ok {
-				names = append(names, n)
-			}
-		}
-		if len(names) > 0 {
-			return names
-		}
-	}
-	return nil
 }
 
 // SplitDump splits `nginx -T` output into files: each starts after a line

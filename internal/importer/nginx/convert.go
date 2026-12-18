@@ -1163,8 +1163,10 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "include":
 		if strings.HasSuffix(firstArg(a), "mime.types") {
 			c.note(d, importer.Replaced, "the proxy has nginx's mime.types built in")
+		} else if strings.ContainsAny(firstArg(a), "*?[") {
+			c.note(d, importer.ConvertedWithNote, "the pattern matches no file in the upload; upload nginx -T output or an archive of the configuration directory if it should")
 		} else {
-			c.note(d, importer.Unsupported, "include target not in the upload")
+			c.note(d, importer.Unsupported, "include target not in the upload; upload nginx -T output or an archive of the configuration directory")
 		}
 		return true
 	case "types":

@@ -4,6 +4,7 @@ import { useState, type FormEvent, type ReactNode } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { api, requestText, request } from "../api/client";
+import { tar } from "../api/tar";
 import { KINDS, isKind, type ChangeSet, type Change, type DiffResult, type Items, type Revision, type Validation } from "../api/types";
 import { useApp } from "../app/context";
 import {
@@ -119,14 +120,14 @@ type ImportSource = "nginx" | "caddy";
 const importSources: Record<ImportSource, { label: string; text: string; accept?: string; placeholder: string; pasteLabel: string }> = {
   nginx: {
     label: "nginx",
-    text: "Upload nginx -T output or a .tar, .tar.gz or .zip of the configuration directory.",
+    text: "Choose the configuration folder (such as /etc/nginx, with sites-enabled and conf.d), nginx -T output, or a .tar, .tar.gz or .zip of the folder. Browsers skip symlinks in a chosen folder, so for sites-enabled links upload nginx -T output or a tarball. Included files outside the upload are reported.",
     accept: ".conf,.txt,.tar,.tgz,.gz,.zip",
     placeholder: "# configuration file /etc/nginx/nginx.conf:\nevents {}\nhttp { ... }",
     pasteLabel: "nginx -T output",
   },
   caddy: {
     label: "Caddy",
-    text: "Upload a Caddyfile, or a .tar, .tar.gz or .zip of the Caddy directory with its imports; a .env next to the Caddyfile fills {env.NAME} values such as a DNS token.",
+    text: "Choose the Caddy folder (such as /etc/caddy, with its imported files), a Caddyfile, or a .tar, .tar.gz or .zip of the folder; a .env next to the Caddyfile fills {env.NAME} values such as a DNS token. Imported files outside the upload are reported.",
     placeholder: "example.com {\n\treverse_proxy app:8080\n}",
     pasteLabel: "Caddyfile",
   },
@@ -140,6 +141,7 @@ function ConfigImport({ onClose, onCreated }: { onClose: () => void; onCreated: 
   const [source, setSource] = useState<ImportSource>("nginx");
   const src = importSources[source];
   const [file, setFile] = useState<Blob | null>(null);
+  const [folder, setFolder] = useState("");
   const [text, setText] = useState("");
   const [msg, setMsg] = useState("");
   const [report, setReport] = useState<ImportReport | null>(null);
@@ -180,12 +182,36 @@ function ConfigImport({ onClose, onCreated }: { onClose: () => void; onCreated: 
         <ErrorBanner error={err} />
         <Tabs tabs={[{ id: "nginx", label: "nginx" }, { id: "caddy", label: "Caddy" }]} value={source}
           onChange={(v) => { setSource(v); setReport(null); setErr(null); }} />
-        <input key={source} type="file" accept={src.accept} aria-label={`${src.label} configuration file`} onChange={(e) => {
-          const f = e.target.files?.[0] ?? null;
-          setFile(f);
-          setReport(null);
-          if (f) setText("");
-        }} />
+        <div className="row">
+          <input key={source} type="file" accept={src.accept} aria-label={`${src.label} configuration file`} onChange={(e) => {
+            const f = e.target.files?.[0] ?? null;
+            setFile(f);
+            setFolder("");
+            setReport(null);
+            if (f) setText("");
+          }} />
+          <label className="btn btn--sm">
+            Choose folder
+            {/* webkitdirectory is not in React's input attributes. */}
+            <input key={source} type="file" hidden aria-label={`${src.label} configuration folder`}
+              {...{ webkitdirectory: "", directory: "" }}
+              onChange={async (e) => {
+                const list = Array.from(e.target.files ?? []);
+                if (!list.length) return;
+                setErr(null);
+                setReport(null);
+                try {
+                  // webkitRelativePath starts with the chosen folder's name.
+                  setFile(await tar(list.map((f) => ({ path: f.webkitRelativePath || f.name, data: f }))));
+                  setFolder(`${list[0]!.webkitRelativePath.split("/")[0]}/ (${list.length} files)`);
+                  setText("");
+                } catch (x) {
+                  setErr(x);
+                }
+              }} />
+          </label>
+          {folder && <span className="muted small mono">{folder}</span>}
+        </div>
         {!file && (
           <textarea className="code" aria-label={src.pasteLabel} spellCheck={false} value={text}
             onChange={(e) => { setText(e.target.value); setReport(null); }}

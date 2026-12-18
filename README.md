@@ -151,8 +151,10 @@ curl -s -H "$H" -X POST "$A/import/nginx?dryRun=true" --data-binary @full.conf
 The report lists every directive as converted, converted with a note,
 replaced by a built-in behavior, or unsupported, with its file and line.
 Drop `?dryRun=true` to get a change set holding the converted resources,
-then validate, diff and apply it as above. A tarball of the configuration
-directory also brings certificates, htpasswd files and map/geo includes.
+then validate, diff and apply it as above. `nginx -T` prints every included
+file; a tarball of the whole directory (`tar czf nginx.tgz -C /etc/nginx .`)
+also brings certificates, htpasswd files and map/geo includes, with
+`sites-enabled` symlinks followed. In the console, pick the folder itself.
 
 ### Coming from Caddy
 
@@ -162,8 +164,10 @@ curl -s -H "$H" -X POST "$A/import/caddy?dryRun=true" --data-binary @Caddyfile
 
 Each site block becomes a site with Caddy's automatic HTTPS kept: an ACME
 certificate for its names and HTTP redirected to HTTPS. To bring imported
-files and a DNS token along, upload a tarball of the Caddy directory with a
-`.env` next to the Caddyfile (`CF_API_KEY=...` fills `{env.CF_API_KEY}`).
+files and a DNS token along, upload a tarball of the Caddy directory
+(`tar czf caddy.tgz -C /etc/caddy .`) with a `.env` next to the Caddyfile
+(`CF_API_KEY=...` fills `{env.CF_API_KEY}`), or pick the folder in the
+console.
 
 ## How it works
 

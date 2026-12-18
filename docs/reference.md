@@ -159,7 +159,10 @@ bodies are never captured. Group members tap only sites they can read.
 
 `POST /api/v1/import/nginx` takes `nginx -T` output, or a `.tar`, `.tar.gz` or
 `.zip` of the configuration directory (certificates, htpasswd and map/geo
-include files are read from it), and opens a change set holding the converted
+include files are read from it; symbolic and hard links such as
+`sites-enabled/*` are followed inside the archive, and an absolute include
+like `/etc/nginx/conf.d/*.conf` also matches the archive's own `conf.d/`), and
+opens a change set holding the converted
 resources: servers become listeners and sites, locations routes, upstream
 blocks upstreams, `stream` servers streams, and directive groups (headers,
 allow/deny, limits, auth, logging, gzip, real IP) policies, with nginx's
@@ -173,7 +176,9 @@ The console's Changes page uploads and previews the report.
 
 `POST /api/v1/import/caddy` takes a Caddyfile, or a `.tar`, `.tar.gz` or `.zip`
 of the Caddy directory whose Caddyfile nearest the top is the main one, with
-the files its `import` and `tls` lines name. It answers like the nginx import,
+the files its `import` and `tls` lines name, links followed and absolute
+paths matched against the archive as for nginx. An `include` or `import`
+naming files the upload lacks is reported. It answers like the nginx import,
 with the same report classes and `?dryRun=true`.
 
 Site blocks become sites on listeners for their ports, with Caddy's

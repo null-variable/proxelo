@@ -983,3 +983,26 @@ func TestDNSProviders(t *testing.T) {
 		t.Errorf("report: %+v", rep.Entries)
 	}
 }
+
+// TestImportFromArchivedDirectory: an archive of /etc/caddy holds sites/ at
+// its top, and the Caddyfile imports /etc/caddy/sites/*; a pattern or file
+// left out of the upload is reported.
+func TestImportFromArchivedDirectory(t *testing.T) {
+	cfg, rep := convertFiles(t, Files{
+		"/Caddyfile":     "import /etc/caddy/sites/*\nimport /etc/caddy/extra/*\nimport /etc/caddy/missing.caddy\n",
+		"/sites/a.caddy": "a.example {\n\trespond a\n}\n",
+		"/sites/b.caddy": "b.example {\n\trespond b\n}\n",
+	}, "/Caddyfile")
+	if len(cfg.Sites) != 2 {
+		t.Fatalf("sites: %d", len(cfg.Sites))
+	}
+	var got []string
+	for _, e := range rep.Entries {
+		if e.Directive == "import" {
+			got = append(got, string(e.Class))
+		}
+	}
+	if want := "converted convertedWithNote unsupported"; strings.Join(got, " ") != want {
+		t.Errorf("import classes %v, want %s", got, want)
+	}
+}
