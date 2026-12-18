@@ -708,6 +708,26 @@
         "bytes"
       ]
     },
+    "CircuitBreaker": {
+      "type": "object",
+      "description": "CircuitBreaker caps what an upstream takes at once on each node.",
+      "properties": {
+        "maxRequests": {
+          "type": "integer",
+          "description": "Requests in progress at most; one more gets 503 at once, without queueing. Zero: no limit.",
+          "minimum": 0
+        },
+        "maxRetries": {
+          "type": "integer",
+          "description": "Retries in progress at most; a request that would retry beyond it ends with what its last try got. Zero: no limit.",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "maxRequests",
+        "maxRetries"
+      ]
+    },
     "ClientAuth": {
       "type": "object",
       "description": "ClientAuth asks for a client certificate. A missing (require) or invalid one answers 400; the result is in $ssl_client_verify.",
@@ -1131,6 +1151,67 @@
       ],
       "required": [
         "codes"
+      ]
+    },
+    "Fault": {
+      "type": "object",
+      "description": "Fault injects a delay or an error into a share of a route's requests, decided once per request.",
+      "properties": {
+        "abort": {
+          "$ref": "#/$defs/FaultAbort",
+          "description": "Requests answered with a status instead of the content, through the error pages. Nil: none.",
+          "x-nullable": true
+        },
+        "delay": {
+          "$ref": "#/$defs/FaultDelay",
+          "description": "Requests delayed before the content. Nil: none.",
+          "x-nullable": true
+        }
+      },
+      "x-order": [
+        "delay",
+        "abort"
+      ]
+    },
+    "FaultAbort": {
+      "type": "object",
+      "properties": {
+        "percent": {
+          "type": "string",
+          "description": "Share of requests, such as \"10%\". Empty: every request."
+        },
+        "status": {
+          "type": "integer",
+          "description": "400 to 599.",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "status",
+        "percent"
+      ],
+      "required": [
+        "status"
+      ]
+    },
+    "FaultDelay": {
+      "type": "object",
+      "properties": {
+        "duration": {
+          "type": "string",
+          "description": "Such as \"2s\"."
+        },
+        "percent": {
+          "type": "string",
+          "description": "Share of requests, such as \"10%\" or \"0.5%\". Empty: every request."
+        }
+      },
+      "x-order": [
+        "duration",
+        "percent"
+      ],
+      "required": [
+        "duration"
       ]
     },
     "FiltersPolicy": {
@@ -3039,6 +3120,42 @@
         "clientId"
       ]
     },
+    "OutlierDetection": {
+      "type": "object",
+      "description": "OutlierDetection takes a target out after errors in a row, for baseEjectionTime times the number of times in a row it was taken out, at most maxEjectionTime. An error is a connection failure, a timeout or a 5xx response; a gateway error a connection failure, a timeout, 502, 503 or 504. Unlike passiveHealth it applies to a single target too.",
+      "properties": {
+        "baseEjectionTime": {
+          "type": "string",
+          "description": "Empty: \"30s\"."
+        },
+        "consecutiveErrors": {
+          "type": "integer",
+          "description": "Errors in a row that take a target out. Zero: not counted.",
+          "minimum": 0
+        },
+        "consecutiveGatewayErrors": {
+          "type": "integer",
+          "description": "Gateway errors in a row that take a target out. Zero: not counted.",
+          "minimum": 0
+        },
+        "maxEjectionPercent": {
+          "type": "integer",
+          "description": "Share of the targets out at once at most, in percent; one may always be. Zero: 10.",
+          "minimum": 0
+        },
+        "maxEjectionTime": {
+          "type": "string",
+          "description": "Empty: \"300s\"."
+        }
+      },
+      "x-order": [
+        "consecutiveErrors",
+        "consecutiveGatewayErrors",
+        "baseEjectionTime",
+        "maxEjectionTime",
+        "maxEjectionPercent"
+      ]
+    },
     "PassiveHealth": {
       "type": "object",
       "description": "PassiveHealth is nginx max_fails and fail_timeout.",
@@ -3692,6 +3809,14 @@
       "type": "object",
       "description": "Retry is nginx proxy_next_upstream. Nil: on error and timeout.",
       "properties": {
+        "backoff": {
+          "type": "string",
+          "description": "Wait before each retry, such as \"100ms\": doubled per retry up to maxBackoff, plus up to half again at random. With it a retry may go to a target already tried, so tries is required. Empty: retry at once, each target once."
+        },
+        "maxBackoff": {
+          "type": "string",
+          "description": "Empty: ten times backoff."
+        },
         "on": {
           "type": "array",
           "description": "\"error\", \"timeout\", \"http_500\", \"http_502\", \"http_503\", \"http_504\", \"http_403\", \"http_404\", \"http_429\", \"non_idempotent\"; empty: never.",
@@ -3707,7 +3832,9 @@
       },
       "x-order": [
         "on",
-        "tries"
+        "tries",
+        "backoff",
+        "maxBackoff"
       ],
       "required": [
         "on"
@@ -3881,6 +4008,11 @@
             "$ref": "#/$defs/ErrorPage"
           }
         },
+        "fault": {
+          "$ref": "#/$defs/Fault",
+          "description": "Delays or fails a share of the requests that reach the route's content, for testing how clients cope (Envoy fault injection). Nil: none.",
+          "x-nullable": true
+        },
         "http": {
           "$ref": "#/$defs/HTTPSettings",
           "description": "Core HTTP settings; set fields override the parent route's, then the site's.",
@@ -3933,6 +4065,7 @@
         "inheritPolicies",
         "internal",
         "mirror",
+        "fault",
         "http",
         "limitExcept"
       ],
@@ -4776,6 +4909,11 @@
         "balancing": {
           "$ref": "#/$defs/Balancing"
         },
+        "circuitBreaker": {
+          "$ref": "#/$defs/CircuitBreaker",
+          "description": "Limits across all targets, on each node (Envoy circuit breakers). Nil: none.",
+          "x-nullable": true
+        },
         "discovery": {
           "$ref": "#/$defs/Discovery",
           "description": "Targets found at run time and added to Targets, which may then be empty. Nil: only Targets.",
@@ -4796,6 +4934,11 @@
         },
         "keepalive": {
           "$ref": "#/$defs/Keepalive"
+        },
+        "outlierDetection": {
+          "$ref": "#/$defs/OutlierDetection",
+          "description": "Takes a target out after errors in a row (Envoy outlier detection). Nil: none.",
+          "x-nullable": true
         },
         "passiveHealth": {
           "$ref": "#/$defs/PassiveHealth"
@@ -4833,6 +4976,8 @@
         "healthCheck",
         "sticky",
         "queue",
+        "circuitBreaker",
+        "outlierDetection",
         "keepalive",
         "host",
         "tls",

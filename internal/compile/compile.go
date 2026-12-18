@@ -326,6 +326,16 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		if m := sp.PassiveHealth.MaxFails; m != nil {
 			out.MaxFails = *m
 		}
+		if c := sp.CircuitBreaker; c != nil {
+			out.CircuitBreaker = &snapshotv1.CircuitBreaker{MaxRequests: c.MaxRequests, MaxRetries: c.MaxRetries}
+		}
+		if o := sp.OutlierDetection; o != nil {
+			out.OutlierDetection = &snapshotv1.OutlierDetection{
+				ConsecutiveErrors: o.ConsecutiveErrors, ConsecutiveGatewayErrors: o.ConsecutiveGatewayErrors,
+				BaseEjectionMs: millis(o.BaseEjectionTime), MaxEjectionMs: millis(o.MaxEjectionTime),
+				MaxEjectionPercent: o.MaxEjectionPercent,
+			}
+		}
 		if v := millis(sp.PassiveHealth.FailTimeout); v != 0 {
 			out.FailTimeoutMs = v
 		}
@@ -990,6 +1000,16 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 		}
 	}
 
+	if f := r.Spec.Fault; f != nil {
+		out.Fault = &snapshotv1.Fault{}
+		if d := f.Delay; d != nil {
+			out.Fault.DelayMs, out.Fault.DelayBasisPoints = millis(d.Duration), share(d.Percent)
+		}
+		if a := f.Abort; a != nil {
+			out.Fault.AbortStatus, out.Fault.AbortBasisPoints = a.Status, share(a.Percent)
+		}
+	}
+
 	a := r.Spec.Action
 	switch {
 	case a.Type == model.ActionStatic && a.Static != nil:
@@ -1112,6 +1132,8 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 	}
 	if rt := p.Retry; rt != nil {
 		pa.NextUpstreamTries = rt.Tries
+		pa.RetryBackoffMs = millis(rt.Backoff)
+		pa.RetryMaxBackoffMs = millis(rt.MaxBackoff)
 		if len(rt.On) == 0 {
 			pa.NextUpstream = []snapshotv1.NextUpstream{snapshotv1.NextUpstream_NEXT_UPSTREAM_OFF}
 		}
@@ -1277,4 +1299,13 @@ func (b *bound) claim(path, what, addr string, nodes []string) {
 		}
 	}
 	b.held[addr] = append(b.held[addr], holder{what, nodes})
+}
+
+// share is a percentage in basis points; empty is every request.
+func share(percent string) uint32 {
+	if percent == "" {
+		return 10_000
+	}
+	bp, _ := model.ParsePercent(percent)
+	return bp
 }

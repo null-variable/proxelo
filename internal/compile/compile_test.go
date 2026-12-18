@@ -2818,3 +2818,69 @@ func TestCompileMirrorRoutesAndDeadlines(t *testing.T) {
 		t.Errorf("unknown mirror route: %v", err)
 	}
 }
+
+// TestCompileResilience covers circuit breakers, outlier detection, retry
+// backoff and fault injection, and their checks.
+func TestCompileResilience(t *testing.T) {
+	c := validConfig()
+	up := c.Upstreams[0]
+	up.Spec.CircuitBreaker = &model.CircuitBreaker{MaxRequests: 100, MaxRetries: 3}
+	up.Spec.OutlierDetection = &model.OutlierDetection{ConsecutiveGatewayErrors: 5, BaseEjectionTime: "10s", MaxEjectionPercent: 50}
+	r := c.Routes[0]
+	r.Spec.Action.Proxy.Retry = &model.Retry{On: []string{"error", "http_503"}, Tries: 3, Backoff: "100ms", MaxBackoff: "1s"}
+	r.Spec.Fault = &model.Fault{Delay: &model.FaultDelay{Duration: "2s", Percent: "10%"}, Abort: &model.FaultAbort{Status: 503}}
+	for _, res := range []model.Resource{up, r} {
+		if es := model.Validate(res); es != nil {
+			t.Fatalf("%s: %v", res.Common().ID, es)
+		}
+	}
+	snap, err := Compile(c, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var u *snapshotv1.Upstream
+	for _, x := range snap.GetUpstreams() {
+		if x.GetId() == up.ID {
+			u = x
+		}
+	}
+	if cb := u.GetCircuitBreaker(); cb.GetMaxRequests() != 100 || cb.GetMaxRetries() != 3 {
+		t.Errorf("circuit breaker = %v", cb)
+	}
+	if od := u.GetOutlierDetection(); od.GetConsecutiveGatewayErrors() != 5 || od.GetBaseEjectionMs() != 10_000 || od.GetMaxEjectionMs() != 0 || od.GetMaxEjectionPercent() != 50 {
+		t.Errorf("outlier detection = %v", od)
+	}
+	route := snap.GetSites()[0].GetRoutes()[0]
+	if p := route.GetAction().GetProxy(); p.GetRetryBackoffMs() != 100 || p.GetRetryMaxBackoffMs() != 1000 || p.GetNextUpstreamTries() != 3 {
+		t.Errorf("retry = %v", p)
+	}
+	if f := route.GetFault(); f.GetDelayMs() != 2000 || f.GetDelayBasisPoints() != 1000 || f.GetAbortStatus() != 503 || f.GetAbortBasisPoints() != 10_000 {
+		t.Errorf("fault = %v", f)
+	}
+
+	bad := map[string]model.Resource{
+		"spec.circuitBreaker": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, CircuitBreaker: &model.CircuitBreaker{}}},
+		"spec.outlierDetection.maxEjectionPercent": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, OutlierDetection: &model.OutlierDetection{ConsecutiveErrors: 1, MaxEjectionPercent: 101}}},
+		"spec.outlierDetection": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, OutlierDetection: &model.OutlierDetection{BaseEjectionTime: "1s"}}},
+		"spec.action.proxy.retry.tries": &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{
+			Match:  model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}},
+			Action: model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Retry: &model.Retry{On: []string{"error"}, Backoff: "1s"}}}}},
+		"spec.fault.abort.status": &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{
+			Match:  model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}},
+			Action: model.Action{Type: model.ActionReturn, Return: &model.ReturnAction{Status: 204}},
+			Fault:  &model.Fault{Abort: &model.FaultAbort{Status: 302}}}},
+		"spec.fault.delay.percent": &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{
+			Match:  model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}},
+			Action: model.Action{Type: model.ActionReturn, Return: &model.ReturnAction{Status: 204}},
+			Fault:  &model.Fault{Delay: &model.FaultDelay{Duration: "1s", Percent: "lots"}}}},
+	}
+	for field, res := range bad {
+		es := model.Validate(res)
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == field }) {
+			t.Errorf("%s: errors %v", field, es)
+		}
+	}
+}

@@ -52,9 +52,24 @@ EndpointSlices or the Consul catalog: the control plane polls the registry
 and sends the targets it finds to every proxy without a new revision; the
 upstream's Discovered targets card shows the last read. Passive health and active
 HTTP or TCP health checks take failing targets out; each proxy reports the
-targets it has taken out to the control plane. Sticky sessions pin a client
+targets it has taken out to the control plane. `outlierDetection` ejects a
+target after `consecutiveErrors` (connection failures, timeouts and 5xx) or
+`consecutiveGatewayErrors` (the same but only 502, 503 and 504) in a row,
+for `baseEjectionTime` (30s) times the number of ejections in a row, at most
+`maxEjectionTime` (300s), and never more than `maxEjectionPercent` (10) of
+the targets at once, though one may always be; unlike passive health it
+applies to a single target too. `circuitBreaker` caps an upstream on each
+node: over `maxRequests` in progress a request gets 503 at once, and over
+`maxRetries` retries in progress a request ends with what its last try got.
+Metrics count ejections (`proxelo_upstream_ejections_total`) and refused
+requests (`proxelo_upstream_circuit_open_total`). Sticky sessions pin a client
 by a cookie the proxy sets or by a route value from a variable. Proxy routes
-set timeouts and retries, rewrite Location, Refresh and Set-Cookie domain,
+set timeouts and retries; a retry `backoff` waits before each retry, doubled
+up to `maxBackoff` (ten times backoff) plus up to half again at random, and
+may then go to a target already tried, within `tries`. A route's `fault`
+delays a share of its requests (`delay.duration`, `delay.percent`) or answers
+them with `abort.status` through its error pages (`abort.percent`), for
+testing how clients cope. They rewrite Location, Refresh and Set-Cookie domain,
 path and flags of upstream responses (nginx proxy_redirect and
 proxy_cookie_*), and can answer upstream errors with the route's error
 pages (proxy_intercept_errors). They change the request sent upstream:
@@ -469,6 +484,11 @@ How Kubernetes objects map to Proxelo:
   `timeouts.backendRequest` each try at a backend. Past either the client
   gets 504, or, once the response started, a closed connection; `0s` is
   no limit.
+- **Retries** (experimental `retry`): connection errors and timeouts, and
+  the listed `codes` among 403, 404, 429, 500, 502, 503 and 504, are tried
+  again up to `attempts` times (once by default, `0` for never), waiting
+  `backoff` (25ms by default) doubled per retry plus jitter; a retry may
+  reach the same endpoint. A code outside that list leaves the rule out.
 - **Backends**: a single backend follows the Service's ready endpoints
   through EndpointSlices. Weighted `backendRefs` go to the Services'
   cluster IPs by weight. A Service port with `appProtocol:

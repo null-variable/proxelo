@@ -2093,6 +2093,28 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 	checkErrorPages(es, "spec.errorPages", s.ErrorPages)
 	checkIDs(es, "spec.policies", s.Policies)
 	s.HTTP.validate(es, "spec.http")
+	if f := s.Fault; f != nil {
+		if f.Delay == nil && f.Abort == nil {
+			es.add("spec.fault", "needs delay or abort")
+		}
+		if d := f.Delay; d != nil {
+			if d.Duration == "" {
+				es.add("spec.fault.delay.duration", "is required")
+			}
+			checkDuration(es, "spec.fault.delay.duration", d.Duration)
+			if _, ok := ParsePercent(d.Percent); d.Percent != "" && !ok {
+				es.add("spec.fault.delay.percent", "must be a percentage such as 20%% or 0.5%%")
+			}
+		}
+		if a := f.Abort; a != nil {
+			if a.Status < 400 || a.Status > 599 {
+				es.add("spec.fault.abort.status", "must be 400 to 599")
+			}
+			if _, ok := ParsePercent(a.Percent); a.Percent != "" && !ok {
+				es.add("spec.fault.abort.percent", "must be a percentage such as 20%% or 0.5%%")
+			}
+		}
+	}
 	if m := s.Mirror; m != nil {
 		if len(m.URIs) == 0 && len(m.Routes) == 0 {
 			es.add("spec.mirror", "at least one path or route is required")
@@ -2302,6 +2324,14 @@ func (p *ProxyAction) validate(es *FieldErrors, path string) {
 			if _, ok := RetryConditions[on]; !ok {
 				es.add(fmt.Sprintf("%s.retry.on[%d]", path, i), "unknown condition %q", on)
 			}
+		}
+		checkDuration(es, path+".retry.backoff", r.Backoff)
+		checkDuration(es, path+".retry.maxBackoff", r.MaxBackoff)
+		if r.Backoff != "" && r.Tries == 0 {
+			es.add(path+".retry.tries", "is required with backoff")
+		}
+		if r.MaxBackoff != "" && r.Backoff == "" {
+			es.add(path+".retry.maxBackoff", "requires backoff")
 		}
 	}
 	if r := p.Redirects; r != nil {
@@ -2649,6 +2679,19 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 	}
 	if s.Queue.Size > 0 && !slices.ContainsFunc(s.Targets, func(t Target) bool { return t.MaxConns > 0 }) {
 		es.add("spec.queue.size", "requires a target with maxConns")
+	}
+	if c := s.CircuitBreaker; c != nil && c.MaxRequests == 0 && c.MaxRetries == 0 {
+		es.add("spec.circuitBreaker", "needs maxRequests or maxRetries")
+	}
+	if o := s.OutlierDetection; o != nil {
+		if o.ConsecutiveErrors == 0 && o.ConsecutiveGatewayErrors == 0 {
+			es.add("spec.outlierDetection", "needs consecutiveErrors or consecutiveGatewayErrors")
+		}
+		checkDuration(es, "spec.outlierDetection.baseEjectionTime", o.BaseEjectionTime)
+		checkDuration(es, "spec.outlierDetection.maxEjectionTime", o.MaxEjectionTime)
+		if o.MaxEjectionPercent > 100 {
+			es.add("spec.outlierDetection.maxEjectionPercent", "must be at most 100")
+		}
 	}
 	if h := s.HealthCheck; h != nil {
 		switch h.Type {

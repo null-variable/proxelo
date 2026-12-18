@@ -2228,6 +2228,12 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 	pa := model.ProxyAction{}
 	upURI := ""
 	var notes []string
+	// lb_try_interval; whether lb_retries set the tries.
+	tryInterval, retries := "", false
+	var unhealthy struct {
+		statuses []string
+		count    uint32
+	}
 	for _, e := range d.Block {
 		ok, n := true, ""
 		switch e.Name {
@@ -2280,9 +2286,17 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 			}
 		case "lb_try_duration":
 			pa.NextUpstreamTimeout = first(e.Args)
+			if pa.Retry == nil {
+				// Caddy retries connection failures until the duration
+				// ends, waiting lb_try_interval (250ms) between tries.
+				pa.Retry = &model.Retry{On: []string{"error", "timeout"}}
+			}
+		case "lb_try_interval":
+			tryInterval = first(e.Args)
 		case "lb_retries":
 			if v, err := strconv.Atoi(first(e.Args)); err == nil {
 				pa.Retry = &model.Retry{On: []string{"error", "timeout"}, Tries: uint32(v + 1)}
+				retries = true
 			} else {
 				ok = false
 			}
@@ -2373,7 +2387,26 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 			}
 		case "verbose_logs":
 			n = "Proxelo logs upstream errors itself"
-		case "dynamic", "lb_retry_match", "handle_response", "replace_status", "copy_response", "copy_response_headers", "unhealthy_status", "unhealthy_latency", "unhealthy_request_count", "max_conns_per_host", "stream_timeout", "stream_close_delay":
+		case "unhealthy_status":
+			// Caddy counts these responses as failures of the passive
+			// health check; here a run of them takes the target out.
+			for _, a := range e.Args {
+				if len(a) != 3 || a[0] != '5' || strings.Trim(a[1:], "0123456789") != "" {
+					ok = false
+					n = "only 5xx statuses can mark a target unhealthy"
+				}
+			}
+			if ok {
+				unhealthy.statuses = e.Args
+			}
+		case "unhealthy_request_count":
+			if v, err := strconv.Atoi(first(e.Args)); err == nil && v > 0 {
+				u.CircuitBreaker = &model.CircuitBreaker{MaxRequests: uint32(v)}
+				n = "requests over the count get 503 rather than another target"
+			} else {
+				ok = false
+			}
+		case "dynamic", "lb_retry_match", "handle_response", "replace_status", "copy_response", "copy_response_headers", "unhealthy_latency", "max_conns_per_host", "stream_timeout", "stream_close_delay":
 			ok = false
 		default:
 			ok = false
@@ -2388,6 +2421,43 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 			note(e, importer.ConvertedWithNote, n)
 		default:
 			note(e, importer.Converted, "")
+		}
+	}
+	if pa.Retry != nil && pa.Retry.Backoff == "" {
+		// Caddy waits lb_try_interval, 250ms by default, before each retry
+		// and may pick the same target again.
+		iv := cmp.Or(tryInterval, "250ms")
+		ivd, err := time.ParseDuration(iv)
+		if err == nil && ivd > 0 {
+			pa.Retry.Backoff, pa.Retry.MaxBackoff = iv, iv
+			if !retries {
+				// lb_try_duration alone: as many tries as fit in it.
+				total, _ := time.ParseDuration(pa.NextUpstreamTimeout)
+				pa.Retry.Tries = uint32(min(total/ivd, 1000)) + 1
+			}
+		}
+	} else if tryInterval != "" {
+		notes = append(notes, "lb_try_interval applies only with lb_retries or lb_try_duration")
+	}
+	if len(unhealthy.statuses) > 0 {
+		switch {
+		case u.PassiveHealth.FailTimeout == "":
+			notes = append(notes, "unhealthy_status has no effect without fail_duration, as in Caddy")
+		default:
+			gateway := !slices.ContainsFunc(unhealthy.statuses, func(s string) bool { return s != "502" && s != "503" && s != "504" })
+			n := uint32(1)
+			if m := u.PassiveHealth.MaxFails; m != nil && *m > 0 {
+				n = *m
+			}
+			od := &model.OutlierDetection{BaseEjectionTime: u.PassiveHealth.FailTimeout, MaxEjectionTime: u.PassiveHealth.FailTimeout, MaxEjectionPercent: 100}
+			if gateway {
+				od.ConsecutiveGatewayErrors = n
+				notes = append(notes, "unhealthy_status counts 502, 503 and 504 together with connection failures, in a row")
+			} else {
+				od.ConsecutiveErrors = n
+				notes = append(notes, "unhealthy_status counts every 5xx and connection failure, in a row")
+			}
+			u.OutlierDetection = od
 		}
 	}
 	if dynamic != "" {

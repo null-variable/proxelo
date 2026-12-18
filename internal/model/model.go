@@ -496,11 +496,39 @@ type RouteSpec struct {
 	// Copies of each request sent to other paths, whose answers are dropped
 	// (nginx mirror). Nil: none.
 	Mirror *Mirror `json:"mirror,omitempty"`
+	// Delays or fails a share of the requests that reach the route's
+	// content, for testing how clients cope (Envoy fault injection). Nil:
+	// none.
+	Fault *Fault `json:"fault,omitempty"`
 	// Core HTTP settings; set fields override the parent route's, then
 	// the site's.
 	HTTP *HTTPSettings `json:"http,omitempty"`
 	// Access for methods not listed (nginx limit_except).
 	LimitExcept *LimitExcept `json:"limitExcept,omitempty"`
+}
+
+// Fault injects a delay or an error into a share of a route's requests,
+// decided once per request.
+type Fault struct {
+	// Requests delayed before the content. Nil: none.
+	Delay *FaultDelay `json:"delay,omitempty"`
+	// Requests answered with a status instead of the content, through the
+	// error pages. Nil: none.
+	Abort *FaultAbort `json:"abort,omitempty"`
+}
+
+type FaultDelay struct {
+	// Such as "2s".
+	Duration string `json:"duration"`
+	// Share of requests, such as "10%" or "0.5%". Empty: every request.
+	Percent string `json:"percent,omitempty"`
+}
+
+type FaultAbort struct {
+	// 400 to 599.
+	Status uint32 `json:"status"`
+	// Share of requests, such as "10%". Empty: every request.
+	Percent string `json:"percent,omitempty"`
 }
 
 // LimitExcept applies access policies to requests whose method is not
@@ -1296,6 +1324,13 @@ type Retry struct {
 	On []string `json:"on"`
 	// Zero: no limit.
 	Tries uint32 `json:"tries,omitempty"`
+	// Wait before each retry, such as "100ms": doubled per retry up to
+	// maxBackoff, plus up to half again at random. With it a retry may go to
+	// a target already tried, so tries is required. Empty: retry at once,
+	// each target once.
+	Backoff string `json:"backoff,omitempty"`
+	// Empty: ten times backoff.
+	MaxBackoff string `json:"maxBackoff,omitempty"`
 }
 
 // Upstream is a pool of backend targets (nginx upstream).
@@ -1313,8 +1348,14 @@ type UpstreamSpec struct {
 	// Session affinity (nginx sticky). Nil: none.
 	Sticky *Sticky `json:"sticky,omitempty"`
 	// Requests waiting when every target is at maxConns (nginx queue).
-	Queue     Queue     `json:"queue,omitzero"`
-	Keepalive Keepalive `json:"keepalive"`
+	Queue Queue `json:"queue,omitzero"`
+	// Limits across all targets, on each node (Envoy circuit breakers).
+	// Nil: none.
+	CircuitBreaker *CircuitBreaker `json:"circuitBreaker,omitempty"`
+	// Takes a target out after errors in a row (Envoy outlier detection).
+	// Nil: none.
+	OutlierDetection *OutlierDetection `json:"outlierDetection,omitempty"`
+	Keepalive        Keepalive         `json:"keepalive"`
 	// Name sent as the Host header and replaced by proxy_redirect default,
 	// as nginx does with an upstream block's name. Empty: the upstream's
 	// name.
@@ -1570,6 +1611,35 @@ const (
 	MetricLastByte  TimeMetric = "last_byte"
 	MetricConnect   TimeMetric = "connect"
 )
+
+// CircuitBreaker caps what an upstream takes at once on each node.
+type CircuitBreaker struct {
+	// Requests in progress at most; one more gets 503 at once, without
+	// queueing. Zero: no limit.
+	MaxRequests uint32 `json:"maxRequests,omitempty"`
+	// Retries in progress at most; a request that would retry beyond it
+	// ends with what its last try got. Zero: no limit.
+	MaxRetries uint32 `json:"maxRetries,omitempty"`
+}
+
+// OutlierDetection takes a target out after errors in a row, for
+// baseEjectionTime times the number of times in a row it was taken out, at
+// most maxEjectionTime. An error is a connection failure, a timeout or a
+// 5xx response; a gateway error a connection failure, a timeout, 502, 503
+// or 504. Unlike passiveHealth it applies to a single target too.
+type OutlierDetection struct {
+	// Errors in a row that take a target out. Zero: not counted.
+	ConsecutiveErrors uint32 `json:"consecutiveErrors,omitempty"`
+	// Gateway errors in a row that take a target out. Zero: not counted.
+	ConsecutiveGatewayErrors uint32 `json:"consecutiveGatewayErrors,omitempty"`
+	// Empty: "30s".
+	BaseEjectionTime string `json:"baseEjectionTime,omitempty"`
+	// Empty: "300s".
+	MaxEjectionTime string `json:"maxEjectionTime,omitempty"`
+	// Share of the targets out at once at most, in percent; one may always
+	// be. Zero: 10.
+	MaxEjectionPercent uint32 `json:"maxEjectionPercent,omitempty"`
+}
 
 // PassiveHealth is nginx max_fails and fail_timeout.
 type PassiveHealth struct {

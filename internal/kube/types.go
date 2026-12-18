@@ -219,6 +219,14 @@ type httpRouteRule struct {
 		Request        *string `json:"request,omitempty"`
 		BackendRequest *string `json:"backendRequest,omitempty"`
 	} `json:"timeouts,omitempty"`
+	Retry *httpRouteRetry `json:"retry,omitempty"`
+}
+
+// httpRouteRetry is the experimental rules[].retry.
+type httpRouteRetry struct {
+	Codes    []int   `json:"codes,omitempty"`
+	Attempts *int    `json:"attempts,omitempty"`
+	Backoff  *string `json:"backoff,omitempty"`
 }
 
 // httpBackendRef is a backendRef with filters of its own, applied to the

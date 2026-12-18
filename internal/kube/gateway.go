@@ -853,22 +853,28 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 	if len(bs) > 1 && !slices.ContainsFunc(bs, func(x backend) bool { return x.weight > 0 }) {
 		return b.unavailable(spec), problem{}
 	}
-	var timeouts model.ProxyTimeouts
+	var opts proxyOpts
 	if t := rule.Timeouts; t != nil {
 		var p problem
-		if timeouts.Request, p = gatewayDuration(t.Request); !p.ok() {
+		if opts.timeouts.Request, p = gatewayDuration(t.Request); !p.ok() {
 			return b.unavailable(spec), p
 		}
-		if timeouts.Response, p = gatewayDuration(t.BackendRequest); !p.ok() {
+		if opts.timeouts.Response, p = gatewayDuration(t.BackendRequest); !p.ok() {
+			return b.unavailable(spec), p
+		}
+	}
+	if r := rule.Retry; r != nil {
+		var p problem
+		if opts.retry, p = gatewayRetry(r); !p.ok() {
 			return b.unavailable(spec), p
 		}
 	}
 	filtered := slices.ContainsFunc(rule.BackendRefs, func(r httpBackendRef) bool { return len(r.Filters) > 0 })
 	mixed := slices.ContainsFunc(bs, func(x backend) bool { return x.h2c != bs[0].h2c })
 	if len(bs) > 1 && (filtered || mixed) {
-		return b.branches(m, rule, bs, grpc, timeouts, spec, source)
+		return b.branches(m, rule, bs, grpc, opts, spec, source)
 	}
-	act, p := b.proxyTo(bs, grpc, timeouts, source)
+	act, p := b.proxyTo(bs, grpc, opts, source)
 	if !p.ok() {
 		return b.unavailable(spec), p
 	}
@@ -907,23 +913,67 @@ func backendOps(filters []httpFilter) (model.HeadersPolicy, problem) {
 // proxyTo is the action sending requests to bs: gRPC for GRPCRoutes and
 // Service ports with appProtocol kubernetes.io/h2c, both HTTP/2 without
 // TLS, else HTTP/1.1.
-func (b *builder) proxyTo(bs []backend, grpc bool, t model.ProxyTimeouts, source string) (model.Action, problem) {
+func (b *builder) proxyTo(bs []backend, grpc bool, o proxyOpts, source string) (model.Action, problem) {
 	up, err := b.upstream(bs, source)
 	if err != "" {
 		return model.Action{}, problem{"BackendNotFound", err}
 	}
-	pa := &model.ProxyAction{Upstream: up, Timeouts: t}
+	pa := &model.ProxyAction{Upstream: up, Timeouts: o.timeouts, Retry: o.retry}
 	if grpc || bs[0].h2c {
 		return model.Action{Type: model.ActionGrpc, Grpc: pa}, problem{}
 	}
 	return model.Action{Type: model.ActionProxy, Proxy: pa}, problem{}
 }
 
+// proxyOpts are a rule's settings of the requests to its backends.
+type proxyOpts struct {
+	timeouts model.ProxyTimeouts
+	retry    *model.Retry
+}
+
+// gatewayRetry is an HTTPRoute rule's retry (experimental): connection
+// errors and timeouts, the listed statuses that proxelo can retry, at most
+// attempts more tries, with the backoff as the first wait, 25ms as Envoy's
+// by default; a retry may go to the same endpoint. Without attempts a
+// request retries once.
+func gatewayRetry(r *httpRouteRetry) (*model.Retry, problem) {
+	rt := &model.Retry{On: []string{"error", "timeout"}, Tries: 2, Backoff: "25ms"}
+	if r.Attempts != nil {
+		if *r.Attempts < 0 {
+			return nil, problem{"UnsupportedValue", "retry attempts must not be negative"}
+		}
+		rt.Tries = uint32(*r.Attempts) + 1
+	}
+	for _, c := range r.Codes {
+		on := fmt.Sprintf("http_%d", c)
+		if _, ok := model.RetryConditions[on]; !ok {
+			return nil, problem{"UnsupportedValue", fmt.Sprintf("retry code %d is not supported; use 403, 404, 429, 500, 502, 503 or 504", c)}
+		}
+		if !slices.Contains(rt.On, on) {
+			rt.On = append(rt.On, on)
+		}
+	}
+	if r.Backoff != nil {
+		d, p := gatewayDuration(r.Backoff)
+		if !p.ok() {
+			return nil, p
+		}
+		if d != "" {
+			rt.Backoff = d
+		}
+	}
+	if rt.Tries == 1 {
+		// attempts: 0 turns retries off.
+		rt.On, rt.Backoff = nil, ""
+	}
+	return rt, problem{}
+}
+
 // branches sends each request to one of the weighted backends bs, picked
 // by a split of $request_id, through a branch route per backend with that
 // backend's filters and protocol. The branches are if blocks of the rule's
 // routes, which route() gives each placement its own copy of.
-func (b *builder) branches(m objectMeta, rule httpRouteRule, bs []backend, grpc bool, t model.ProxyTimeouts, spec model.RouteSpec, source string) (model.RouteSpec, problem) {
+func (b *builder) branches(m objectMeta, rule httpRouteRule, bs []backend, grpc bool, t proxyOpts, spec model.RouteSpec, source string) (model.RouteSpec, problem) {
 	var total int64
 	for _, be := range bs {
 		total += int64(be.weight)
@@ -1010,7 +1060,7 @@ func (b *builder) mirror(m objectMeta, kind string, i int, f httpFilter, grpc bo
 	if bp <= 0 {
 		return problem{}
 	}
-	act, p := b.proxyTo(bs, grpc, model.ProxyTimeouts{}, source)
+	act, p := b.proxyTo(bs, grpc, proxyOpts{}, source)
 	if !p.ok() {
 		return p
 	}

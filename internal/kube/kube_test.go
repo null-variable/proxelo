@@ -937,7 +937,10 @@ func TestGatewayBackendFeatures(t *testing.T) {
 				{"type":"RequestMirror","requestMirror":{"backendRef":{"name":"h2","port":8081},"fraction":{"numerator":25,"denominator":50}}}],
 				"backendRefs":[{"name":"web","port":80}]},
 			{"matches":[{"path":{"type":"PathPrefix","value":"/slow"}}],"timeouts":{"request":"500ms","backendRequest":"250ms"},"backendRefs":[{"name":"web","port":80}]},
-			{"matches":[{"path":{"type":"PathPrefix","value":"/unlimited"}}],"timeouts":{"request":"0s"},"backendRefs":[{"name":"web","port":80}]}]}}`),
+			{"matches":[{"path":{"type":"PathPrefix","value":"/unlimited"}}],"timeouts":{"request":"0s"},"backendRefs":[{"name":"web","port":80}]},
+			{"matches":[{"path":{"type":"PathPrefix","value":"/retry"}}],"retry":{"codes":[503,502,503],"attempts":3,"backoff":"100ms"},"backendRefs":[{"name":"web","port":80}]},
+			{"matches":[{"path":{"type":"PathPrefix","value":"/once"}}],"retry":{},"backendRefs":[{"name":"web","port":80}]},
+			{"matches":[{"path":{"type":"PathPrefix","value":"/never"}}],"retry":{"attempts":0},"backendRefs":[{"name":"web","port":80}]}]}}`),
 	}
 	api.mu.Unlock()
 	if err := k.Sync(ctx); err != nil {
@@ -1015,6 +1018,22 @@ func TestGatewayBackendFeatures(t *testing.T) {
 	}
 	if tm := listed["/unlimited"].Spec.Action.Proxy.Timeouts; tm != (model.ProxyTimeouts{}) {
 		t.Errorf("0s timeouts = %+v", tm)
+	}
+	// Retries: the listed codes, attempts more tries and the backoff.
+	retries := map[string]string{
+		"/retry": "[error timeout http_503 http_502] 4 100ms",
+		"/once":  "[error timeout] 2 25ms",
+		"/never": "[] 1 ",
+		"/slow":  "<nil>",
+	}
+	for path, want := range retries {
+		got := "<nil>"
+		if r := listed[path].Spec.Action.Proxy.Retry; r != nil {
+			got = fmt.Sprintf("%v %d %s", r.On, r.Tries, r.Backoff)
+		}
+		if got != want {
+			t.Errorf("%s retry = %s, want %s", path, got, want)
+		}
 	}
 }
 

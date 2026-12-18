@@ -10,6 +10,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"fmt"
 	"math/big"
 	"slices"
 	"strings"
@@ -1142,5 +1143,76 @@ g.example {
 	b := policies(cfg, s.Spec.Policies)[model.PolicyBasicAuth]
 	if b == nil || b.Spec.BasicAuth.Users[0].Hash != "{SCRYPT}c2FsdA==$c2VjcmV0a2V5" {
 		t.Errorf("basic_auth: %+v", b)
+	}
+}
+
+// TestRetriesAndUnhealthy covers lb_try_interval with lb_retries and
+// lb_try_duration, and the passive health options that map to outlier
+// detection and the circuit breaker.
+func TestRetriesAndUnhealthy(t *testing.T) {
+	cfg, rep := convert(t, `a.example {
+	reverse_proxy /retries/* 10.0.0.1:80 10.0.0.2:80 {
+		lb_retries 2
+		lb_try_interval 500ms
+	}
+	reverse_proxy /duration/* 10.0.0.3:80 {
+		lb_try_duration 5s
+	}
+	reverse_proxy 10.0.0.4:80 10.0.0.5:80 {
+		fail_duration 30s
+		max_fails 3
+		unhealthy_status 502 503
+		unhealthy_request_count 200
+	}
+}
+`)
+	cl := classes(rep)
+	for d, want := range map[string]importer.Class{
+		"lb_try_interval":         importer.Converted,
+		"lb_retries":              importer.Converted,
+		"lb_try_duration":         importer.Converted,
+		"unhealthy_status":        importer.Converted,
+		"unhealthy_request_count": importer.ConvertedWithNote,
+	} {
+		if cl[d] != want {
+			t.Errorf("%s: %v, want %v", d, cl[d], want)
+		}
+	}
+	retries := map[string]string{}
+	for _, r := range cfg.Routes {
+		if p := r.Spec.Action.Proxy; p != nil && p.Retry != nil {
+			retries[r.Spec.Match.Path.Value] = fmt.Sprintf("%v %d %s %s %s", p.Retry.On, p.Retry.Tries, p.Retry.Backoff, p.Retry.MaxBackoff, p.NextUpstreamTimeout)
+		}
+	}
+	for path, want := range map[string]string{
+		"/retries/":  "[error timeout] 3 500ms 500ms ",
+		"/duration/": "[error timeout] 21 250ms 250ms 5s",
+	} {
+		if retries[path] != want {
+			t.Errorf("%s retry = %q, want %q", path, retries[path], want)
+		}
+	}
+	var od *model.OutlierDetection
+	var cb *model.CircuitBreaker
+	for _, u := range cfg.Upstreams {
+		if u.Spec.OutlierDetection != nil {
+			od, cb = u.Spec.OutlierDetection, u.Spec.CircuitBreaker
+		}
+	}
+	if od == nil || od.ConsecutiveGatewayErrors != 3 || od.ConsecutiveErrors != 0 || od.BaseEjectionTime != "30s" || od.MaxEjectionTime != "30s" || od.MaxEjectionPercent != 100 {
+		t.Errorf("outlier detection = %+v", od)
+	}
+	if cb == nil || cb.MaxRequests != 200 {
+		t.Errorf("circuit breaker = %+v", cb)
+	}
+	for _, u := range cfg.Upstreams {
+		if es := model.Validate(u); es != nil {
+			t.Errorf("%s: %v", u.ID, es)
+		}
+	}
+	for _, r := range cfg.Routes {
+		if es := model.Validate(r); es != nil {
+			t.Errorf("%s: %v", r.ID, es)
+		}
 	}
 }
