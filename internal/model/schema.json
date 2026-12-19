@@ -199,6 +199,48 @@
         "type"
       ]
     },
+    "AdaptiveConcurrency": {
+      "type": "object",
+      "description": "AdaptiveConcurrency moves the limit on requests in progress with the latency: every interval the limit is scaled by minRTT / sample latency, with toleranceRatio slack, plus headroom, within minLimit and maxLimit. minRTT is the lowest latency in the last minRTTWindow; the sample is the interval's percentile. A request over the limit gets 503 at once.",
+      "properties": {
+        "interval": {
+          "type": "string",
+          "description": "Empty: \"100ms\"."
+        },
+        "maxLimit": {
+          "type": "integer",
+          "description": "Zero: 1000.",
+          "minimum": 0
+        },
+        "minLimit": {
+          "type": "integer",
+          "description": "Zero: 3.",
+          "minimum": 0
+        },
+        "minRttWindow": {
+          "type": "string",
+          "description": "Empty: \"30s\"."
+        },
+        "percentile": {
+          "type": "integer",
+          "description": "1 to 100. Zero: 90.",
+          "minimum": 0
+        },
+        "tolerancePercent": {
+          "type": "integer",
+          "description": "Latency allowed above minRTT before the limit shrinks, in percent. Zero: 10.",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "interval",
+        "minRttWindow",
+        "percentile",
+        "minLimit",
+        "maxLimit",
+        "tolerancePercent"
+      ]
+    },
     "AdditionFilter": {
       "type": "object",
       "description": "AdditionFilter is nginx add_before_body, add_after_body and addition_types: the answers of subrequests to these paths around 200 responses. Both paths empty turns off an addition filter inherited from further out.",
@@ -712,6 +754,11 @@
       "type": "object",
       "description": "CircuitBreaker caps what an upstream takes at once on each node.",
       "properties": {
+        "adaptive": {
+          "$ref": "#/$defs/AdaptiveConcurrency",
+          "description": "A limit on requests in progress found from their latency (Envoy adaptive concurrency). Nil: none.",
+          "x-nullable": true
+        },
         "maxRequests": {
           "type": "integer",
           "description": "Requests in progress at most; one more gets 503 at once, without queueing. Zero: no limit.",
@@ -731,7 +778,8 @@
       "x-order": [
         "maxRequests",
         "maxRetries",
-        "retryBudget"
+        "retryBudget",
+        "adaptive"
       ]
     },
     "ClientAuth": {

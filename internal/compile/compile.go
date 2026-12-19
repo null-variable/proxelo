@@ -332,6 +332,12 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 				out.CircuitBreaker.RetryBudgetPercent = b.Percent
 				out.CircuitBreaker.MinRetryConcurrency = b.MinConcurrency
 			}
+			if a := c.Adaptive; a != nil {
+				out.CircuitBreaker.Adaptive = &snapshotv1.AdaptiveConcurrency{
+					IntervalMs: millis(a.Interval), MinRttWindowMs: millis(a.MinRTTWindow), Percentile: a.Percentile,
+					MinLimit: a.MinLimit, MaxLimit: a.MaxLimit, TolerancePercent: a.TolerancePercent,
+				}
+			}
 		}
 		if o := sp.OutlierDetection; o != nil {
 			out.OutlierDetection = &snapshotv1.OutlierDetection{

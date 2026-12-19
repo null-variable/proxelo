@@ -1624,6 +1624,30 @@ type CircuitBreaker struct {
 	// Retries in progress at most as a share of the requests in progress
 	// (Envoy retry budget). Nil: maxRetries applies.
 	RetryBudget *RetryBudget `json:"retryBudget,omitempty"`
+	// A limit on requests in progress found from their latency (Envoy
+	// adaptive concurrency). Nil: none.
+	Adaptive *AdaptiveConcurrency `json:"adaptive,omitempty"`
+}
+
+// AdaptiveConcurrency moves the limit on requests in progress with the
+// latency: every interval the limit is scaled by minRTT / sample latency,
+// with toleranceRatio slack, plus headroom, within minLimit and maxLimit.
+// minRTT is the lowest latency in the last minRTTWindow; the sample is the
+// interval's percentile. A request over the limit gets 503 at once.
+type AdaptiveConcurrency struct {
+	// Empty: "100ms".
+	Interval string `json:"interval,omitempty"`
+	// Empty: "30s".
+	MinRTTWindow string `json:"minRttWindow,omitempty"`
+	// 1 to 100. Zero: 90.
+	Percentile uint32 `json:"percentile,omitempty"`
+	// Zero: 3.
+	MinLimit uint32 `json:"minLimit,omitempty"`
+	// Zero: 1000.
+	MaxLimit uint32 `json:"maxLimit,omitempty"`
+	// Latency allowed above minRTT before the limit shrinks, in percent.
+	// Zero: 10.
+	TolerancePercent uint32 `json:"tolerancePercent,omitempty"`
 }
 
 // RetryBudget lets retries grow with the traffic: at most percent of the

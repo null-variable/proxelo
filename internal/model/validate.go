@@ -1,6 +1,7 @@
 package model
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -2698,8 +2699,19 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 		es.add("spec.queue.size", "requires a target with maxConns")
 	}
 	if c := s.CircuitBreaker; c != nil {
-		if c.MaxRequests == 0 && c.MaxRetries == 0 && c.RetryBudget == nil {
-			es.add("spec.circuitBreaker", "needs maxRequests, maxRetries or retryBudget")
+		if c.MaxRequests == 0 && c.MaxRetries == 0 && c.RetryBudget == nil && c.Adaptive == nil {
+			es.add("spec.circuitBreaker", "needs maxRequests, maxRetries, retryBudget or adaptive")
+		}
+		if a := c.Adaptive; a != nil {
+			checkDuration(es, "spec.circuitBreaker.adaptive.interval", a.Interval)
+			checkDuration(es, "spec.circuitBreaker.adaptive.minRttWindow", a.MinRTTWindow)
+			if a.Percentile > 100 {
+				es.add("spec.circuitBreaker.adaptive.percentile", "must be at most 100")
+			}
+			lo, hi := cmp.Or(a.MinLimit, 3), cmp.Or(a.MaxLimit, 1000)
+			if lo > hi {
+				es.add("spec.circuitBreaker.adaptive.minLimit", "must not exceed maxLimit (%d)", hi)
+			}
 		}
 		if b := c.RetryBudget; b != nil {
 			if b.Percent == 0 || b.Percent > 100 {

@@ -68,7 +68,13 @@ each node: over `maxRequests` in progress a request gets 503 at once, and
 over `maxRetries` retries in progress a request ends with what its last try
 got. A `retryBudget` replaces `maxRetries` with a share of the requests in
 progress, `percent`, but at least `minConcurrency` (3), so retries grow with
-the traffic and cannot multiply it in an outage.
+the traffic and cannot multiply it in an outage. `adaptive` (Envoy adaptive
+concurrency) finds the limit on requests in progress instead of taking one:
+every `interval` (100ms) it scales the limit by the lowest latency of the
+last `minRttWindow` (30s), plus `tolerancePercent` (10), over the
+interval's `percentile` (90) latency, adds headroom, and keeps it within
+`minLimit` (3) and `maxLimit` (1000); requests over it get 503 at once, and
+`proxelo_upstream_concurrency_limit` shows the limit.
 Metrics count ejections (`proxelo_upstream_ejections_total`) and refused
 requests (`proxelo_upstream_circuit_open_total`). Sticky sessions pin a client
 by a cookie the proxy sets or by a route value from a variable. Proxy routes

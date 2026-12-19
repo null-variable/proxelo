@@ -2873,6 +2873,23 @@ func TestCompileResilience(t *testing.T) {
 	if cb := u.GetCircuitBreaker(); cb.GetRetryBudgetPercent() != 20 || cb.GetMinRetryConcurrency() != 0 || cb.GetMaxRetries() != 0 {
 		t.Errorf("retry budget = %v", cb)
 	}
+
+	up.Spec.CircuitBreaker = &model.CircuitBreaker{Adaptive: &model.AdaptiveConcurrency{Interval: "250ms", Percentile: 50, MaxLimit: 200}}
+	if es := model.Validate(up); es != nil {
+		t.Fatal(es)
+	}
+	snap, err = Compile(c, 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range snap.GetUpstreams() {
+		if x.GetId() == up.ID {
+			u = x
+		}
+	}
+	if a := u.GetCircuitBreaker().GetAdaptive(); a.GetIntervalMs() != 250 || a.GetPercentile() != 50 || a.GetMaxLimit() != 200 || a.GetMinLimit() != 0 {
+		t.Errorf("adaptive = %v", a)
+	}
 	od := u.GetOutlierDetection()
 	if od.GetIntervalMs() != 5000 || od.GetSuccessRate().GetRequestVolume() != 20 || od.GetSuccessRate().GetStdevFactor() != 1250 || od.GetFailurePercentage().GetThreshold() != 90 {
 		t.Errorf("outlier rates = %v", od)
@@ -2898,6 +2915,10 @@ func TestCompileResilience(t *testing.T) {
 			Targets: []model.Target{{Address: "10.0.0.1:80"}}, OutlierDetection: &model.OutlierDetection{FailurePercentage: &model.OutlierFailurePercentage{Threshold: 101}}}},
 		"spec.circuitBreaker.retryBudget.percent": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
 			Targets: []model.Target{{Address: "10.0.0.1:80"}}, CircuitBreaker: &model.CircuitBreaker{RetryBudget: &model.RetryBudget{}}}},
+		"spec.circuitBreaker.adaptive.minLimit": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, CircuitBreaker: &model.CircuitBreaker{Adaptive: &model.AdaptiveConcurrency{MinLimit: 50, MaxLimit: 10}}}},
+		"spec.circuitBreaker.adaptive.percentile": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, CircuitBreaker: &model.CircuitBreaker{Adaptive: &model.AdaptiveConcurrency{Percentile: 101}}}},
 		"spec.circuitBreaker.maxRetries": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
 			Targets: []model.Target{{Address: "10.0.0.1:80"}}, CircuitBreaker: &model.CircuitBreaker{MaxRetries: 2, RetryBudget: &model.RetryBudget{Percent: 10}}}},
 		"spec.action.proxy.retry.tries": &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{
