@@ -2827,7 +2827,7 @@ func TestCompileResilience(t *testing.T) {
 	up.Spec.CircuitBreaker = &model.CircuitBreaker{MaxRequests: 100, MaxRetries: 3}
 	up.Spec.OutlierDetection = &model.OutlierDetection{ConsecutiveGatewayErrors: 5, BaseEjectionTime: "10s", MaxEjectionPercent: 50}
 	r := c.Routes[0]
-	r.Spec.Action.Proxy.Retry = &model.Retry{On: []string{"error", "http_503"}, Tries: 3, Backoff: "100ms", MaxBackoff: "1s"}
+	r.Spec.Action.Proxy.Retry = &model.Retry{On: []string{"error", "http_503"}, Tries: 3, Backoff: "100ms", MaxBackoff: "1s", Hedge: "250ms"}
 	r.Spec.Fault = &model.Fault{Delay: &model.FaultDelay{Duration: "2s", Percent: "10%"}, Abort: &model.FaultAbort{Status: 503}}
 	for _, res := range []model.Resource{up, r} {
 		if es := model.Validate(res); es != nil {
@@ -2895,7 +2895,7 @@ func TestCompileResilience(t *testing.T) {
 		t.Errorf("outlier rates = %v", od)
 	}
 	route := snap.GetSites()[0].GetRoutes()[0]
-	if p := route.GetAction().GetProxy(); p.GetRetryBackoffMs() != 100 || p.GetRetryMaxBackoffMs() != 1000 || p.GetNextUpstreamTries() != 3 {
+	if p := route.GetAction().GetProxy(); p.GetRetryBackoffMs() != 100 || p.GetRetryMaxBackoffMs() != 1000 || p.GetNextUpstreamTries() != 3 || p.GetHedgeDelayMs() != 250 {
 		t.Errorf("retry = %v", p)
 	}
 	if f := route.GetFault(); f.GetDelayMs() != 2000 || f.GetDelayBasisPoints() != 1000 || f.GetAbortStatus() != 503 || f.GetAbortBasisPoints() != 10_000 {

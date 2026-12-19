@@ -3941,6 +3941,10 @@
           "type": "string",
           "description": "Wait before each retry, such as \"100ms\": doubled per retry up to maxBackoff, plus up to half again at random. With it a retry may go to a target already tried, so tries is required. Empty: retry at once, each target once."
         },
+        "hedge": {
+          "type": "string",
+          "description": "Request hedging, such as \"200ms\": a request without a body whose first try has no response head after this long goes to another target too, and the first answer wins. Only methods that may be retried; it takes a retry of the circuit breaker. Empty: none."
+        },
         "maxBackoff": {
           "type": "string",
           "description": "Empty: ten times backoff."
@@ -3962,7 +3966,8 @@
         "on",
         "tries",
         "backoff",
-        "maxBackoff"
+        "maxBackoff",
+        "hedge"
       ],
       "required": [
         "on"

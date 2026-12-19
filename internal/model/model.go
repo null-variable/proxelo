@@ -1331,6 +1331,11 @@ type Retry struct {
 	Backoff string `json:"backoff,omitempty"`
 	// Empty: ten times backoff.
 	MaxBackoff string `json:"maxBackoff,omitempty"`
+	// Request hedging, such as "200ms": a request without a body whose
+	// first try has no response head after this long goes to another
+	// target too, and the first answer wins. Only methods that may be
+	// retried; it takes a retry of the circuit breaker. Empty: none.
+	Hedge string `json:"hedge,omitempty"`
 }
 
 // Upstream is a pool of backend targets (nginx upstream).

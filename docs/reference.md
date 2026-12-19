@@ -80,7 +80,11 @@ requests (`proxelo_upstream_circuit_open_total`). Sticky sessions pin a client
 by a cookie the proxy sets or by a route value from a variable. Proxy routes
 set timeouts and retries; a retry `backoff` waits before each retry, doubled
 up to `maxBackoff` (ten times backoff) plus up to half again at random, and
-may then go to a target already tried, within `tries`. A route's `fault`
+may then go to a target already tried, within `tries`. A retry `hedge` (such
+as `200ms`) sends a request without a body to a second target when its
+first try has no response head by then, and answers with whichever comes
+first (Envoy request hedging); the other connection is closed, and
+`proxelo_upstream_hedges_total` counts hedges. A route's `fault`
 delays a share of its requests (`delay.duration`, `delay.percent`) or answers
 them with `abort.status` through its error pages (`abort.percent`), for
 testing how clients cope. They rewrite Location, Refresh and Set-Cookie domain,

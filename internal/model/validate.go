@@ -2345,6 +2345,7 @@ func (p *ProxyAction) validate(es *FieldErrors, path string) {
 		}
 		checkDuration(es, path+".retry.backoff", r.Backoff)
 		checkDuration(es, path+".retry.maxBackoff", r.MaxBackoff)
+		checkDuration(es, path+".retry.hedge", r.Hedge)
 		if r.Backoff != "" && r.Tries == 0 {
 			es.add(path+".retry.tries", "is required with backoff")
 		}

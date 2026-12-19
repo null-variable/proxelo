@@ -1156,6 +1156,7 @@ func (st *site) proxyAction(routeID, kind string, p *model.ProxyAction) *snapsho
 		pa.NextUpstreamTries = rt.Tries
 		pa.RetryBackoffMs = millis(rt.Backoff)
 		pa.RetryMaxBackoffMs = millis(rt.MaxBackoff)
+		pa.HedgeDelayMs = millis(rt.Hedge)
 		if len(rt.On) == 0 {
 			pa.NextUpstream = []snapshotv1.NextUpstream{snapshotv1.NextUpstream_NEXT_UPSTREAM_OFF}
 		}
