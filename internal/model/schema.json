@@ -719,13 +719,19 @@
         },
         "maxRetries": {
           "type": "integer",
-          "description": "Retries in progress at most; a request that would retry beyond it ends with what its last try got. Zero: no limit.",
+          "description": "Retries in progress at most; a request that would retry beyond it ends with what its last try got. Zero: no limit. Ignored with retryBudget.",
           "minimum": 0
+        },
+        "retryBudget": {
+          "$ref": "#/$defs/RetryBudget",
+          "description": "Retries in progress at most as a share of the requests in progress (Envoy retry budget). Nil: maxRetries applies.",
+          "x-nullable": true
         }
       },
       "x-order": [
         "maxRequests",
-        "maxRetries"
+        "maxRetries",
+        "retryBudget"
       ]
     },
     "ClientAuth": {
@@ -3122,7 +3128,7 @@
     },
     "OutlierDetection": {
       "type": "object",
-      "description": "OutlierDetection takes a target out after errors in a row, for baseEjectionTime times the number of times in a row it was taken out, at most maxEjectionTime. An error is a connection failure, a timeout or a 5xx response; a gateway error a connection failure, a timeout, 502, 503 or 504. Unlike passiveHealth it applies to a single target too.",
+      "description": "OutlierDetection takes a target out after errors in a row, or after an interval in which it erred much more than the others, for baseEjectionTime times the number of times in a row it was taken out, at most maxEjectionTime. An error is a connection failure, a timeout or a 5xx response; a gateway error a connection failure, a timeout, 502, 503 or 504. Unlike passiveHealth it applies to a single target too.",
       "properties": {
         "baseEjectionTime": {
           "type": "string",
@@ -3138,6 +3144,15 @@
           "description": "Gateway errors in a row that take a target out. Zero: not counted.",
           "minimum": 0
         },
+        "failurePercentage": {
+          "$ref": "#/$defs/OutlierFailurePercentage",
+          "description": "Every interval, take out targets with a high share of errors. Nil: not judged.",
+          "x-nullable": true
+        },
+        "interval": {
+          "type": "string",
+          "description": "What successRate and failurePercentage count over. Empty: \"10s\"."
+        },
         "maxEjectionPercent": {
           "type": "integer",
           "description": "Share of the targets out at once at most, in percent; one may always be. Zero: 10.",
@@ -3146,6 +3161,11 @@
         "maxEjectionTime": {
           "type": "string",
           "description": "Empty: \"300s\"."
+        },
+        "successRate": {
+          "$ref": "#/$defs/OutlierSuccessRate",
+          "description": "Every interval, take out targets whose success rate is far below the others'. Nil: not judged.",
+          "x-nullable": true
         }
       },
       "x-order": [
@@ -3153,7 +3173,61 @@
         "consecutiveGatewayErrors",
         "baseEjectionTime",
         "maxEjectionTime",
-        "maxEjectionPercent"
+        "maxEjectionPercent",
+        "successRate",
+        "failurePercentage",
+        "interval"
+      ]
+    },
+    "OutlierFailurePercentage": {
+      "type": "object",
+      "description": "OutlierFailurePercentage takes out a target with at least threshold percent errors, among targets with requestVolume requests in the interval, when there are at least minimumHosts of them.",
+      "properties": {
+        "minimumHosts": {
+          "type": "integer",
+          "description": "Zero: 5.",
+          "minimum": 0
+        },
+        "requestVolume": {
+          "type": "integer",
+          "description": "Zero: 50.",
+          "minimum": 0
+        },
+        "threshold": {
+          "type": "integer",
+          "description": "Percent, at most 100. Zero: 85.",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "threshold",
+        "minimumHosts",
+        "requestVolume"
+      ]
+    },
+    "OutlierSuccessRate": {
+      "type": "object",
+      "description": "OutlierSuccessRate takes out a target whose success rate is below the mean of the targets' rates minus stdevFactor standard deviations, among targets with requestVolume requests in the interval, when there are at least minimumHosts of them.",
+      "properties": {
+        "minimumHosts": {
+          "type": "integer",
+          "description": "Zero: 5.",
+          "minimum": 0
+        },
+        "requestVolume": {
+          "type": "integer",
+          "description": "Zero: 100.",
+          "minimum": 0
+        },
+        "stdevFactor": {
+          "type": "string",
+          "description": "Empty: \"1.9\"."
+        }
+      },
+      "x-order": [
+        "minimumHosts",
+        "requestVolume",
+        "stdevFactor"
       ]
     },
     "PassiveHealth": {
@@ -3838,6 +3912,29 @@
       ],
       "required": [
         "on"
+      ]
+    },
+    "RetryBudget": {
+      "type": "object",
+      "description": "RetryBudget lets retries grow with the traffic: at most percent of the requests in progress, but at least minConcurrency.",
+      "properties": {
+        "minConcurrency": {
+          "type": "integer",
+          "description": "Zero: 3.",
+          "minimum": 0
+        },
+        "percent": {
+          "type": "integer",
+          "description": "1 to 100.",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "percent",
+        "minConcurrency"
+      ],
+      "required": [
+        "percent"
       ]
     },
     "ReturnAction": {

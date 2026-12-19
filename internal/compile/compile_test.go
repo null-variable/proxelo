@@ -2850,6 +2850,33 @@ func TestCompileResilience(t *testing.T) {
 	if od := u.GetOutlierDetection(); od.GetConsecutiveGatewayErrors() != 5 || od.GetBaseEjectionMs() != 10_000 || od.GetMaxEjectionMs() != 0 || od.GetMaxEjectionPercent() != 50 {
 		t.Errorf("outlier detection = %v", od)
 	}
+
+	// Success rate, failure percentage and the retry budget.
+	up.Spec.CircuitBreaker = &model.CircuitBreaker{RetryBudget: &model.RetryBudget{Percent: 20}}
+	up.Spec.OutlierDetection = &model.OutlierDetection{
+		Interval:          "5s",
+		SuccessRate:       &model.OutlierSuccessRate{RequestVolume: 20, StdevFactor: "1.25"},
+		FailurePercentage: &model.OutlierFailurePercentage{Threshold: 90},
+	}
+	if es := model.Validate(up); es != nil {
+		t.Fatal(es)
+	}
+	snap, err = Compile(c, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range snap.GetUpstreams() {
+		if x.GetId() == up.ID {
+			u = x
+		}
+	}
+	if cb := u.GetCircuitBreaker(); cb.GetRetryBudgetPercent() != 20 || cb.GetMinRetryConcurrency() != 0 || cb.GetMaxRetries() != 0 {
+		t.Errorf("retry budget = %v", cb)
+	}
+	od := u.GetOutlierDetection()
+	if od.GetIntervalMs() != 5000 || od.GetSuccessRate().GetRequestVolume() != 20 || od.GetSuccessRate().GetStdevFactor() != 1250 || od.GetFailurePercentage().GetThreshold() != 90 {
+		t.Errorf("outlier rates = %v", od)
+	}
 	route := snap.GetSites()[0].GetRoutes()[0]
 	if p := route.GetAction().GetProxy(); p.GetRetryBackoffMs() != 100 || p.GetRetryMaxBackoffMs() != 1000 || p.GetNextUpstreamTries() != 3 {
 		t.Errorf("retry = %v", p)
@@ -2865,6 +2892,14 @@ func TestCompileResilience(t *testing.T) {
 			Targets: []model.Target{{Address: "10.0.0.1:80"}}, OutlierDetection: &model.OutlierDetection{ConsecutiveErrors: 1, MaxEjectionPercent: 101}}},
 		"spec.outlierDetection": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
 			Targets: []model.Target{{Address: "10.0.0.1:80"}}, OutlierDetection: &model.OutlierDetection{BaseEjectionTime: "1s"}}},
+		"spec.outlierDetection.successRate.stdevFactor": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, OutlierDetection: &model.OutlierDetection{SuccessRate: &model.OutlierSuccessRate{StdevFactor: "1.2345"}}}},
+		"spec.outlierDetection.failurePercentage.threshold": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, OutlierDetection: &model.OutlierDetection{FailurePercentage: &model.OutlierFailurePercentage{Threshold: 101}}}},
+		"spec.circuitBreaker.retryBudget.percent": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, CircuitBreaker: &model.CircuitBreaker{RetryBudget: &model.RetryBudget{}}}},
+		"spec.circuitBreaker.maxRetries": &model.Upstream{Meta: meta("up_x", "x"), Spec: model.UpstreamSpec{
+			Targets: []model.Target{{Address: "10.0.0.1:80"}}, CircuitBreaker: &model.CircuitBreaker{MaxRetries: 2, RetryBudget: &model.RetryBudget{Percent: 10}}}},
 		"spec.action.proxy.retry.tries": &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{
 			Match:  model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}},
 			Action: model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Retry: &model.Retry{On: []string{"error"}, Backoff: "1s"}}}}},

@@ -2680,12 +2680,31 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 	if s.Queue.Size > 0 && !slices.ContainsFunc(s.Targets, func(t Target) bool { return t.MaxConns > 0 }) {
 		es.add("spec.queue.size", "requires a target with maxConns")
 	}
-	if c := s.CircuitBreaker; c != nil && c.MaxRequests == 0 && c.MaxRetries == 0 {
-		es.add("spec.circuitBreaker", "needs maxRequests or maxRetries")
+	if c := s.CircuitBreaker; c != nil {
+		if c.MaxRequests == 0 && c.MaxRetries == 0 && c.RetryBudget == nil {
+			es.add("spec.circuitBreaker", "needs maxRequests, maxRetries or retryBudget")
+		}
+		if b := c.RetryBudget; b != nil {
+			if b.Percent == 0 || b.Percent > 100 {
+				es.add("spec.circuitBreaker.retryBudget.percent", "must be 1 to 100")
+			}
+			if c.MaxRetries != 0 {
+				es.add("spec.circuitBreaker.maxRetries", "conflicts with retryBudget")
+			}
+		}
 	}
 	if o := s.OutlierDetection; o != nil {
-		if o.ConsecutiveErrors == 0 && o.ConsecutiveGatewayErrors == 0 {
-			es.add("spec.outlierDetection", "needs consecutiveErrors or consecutiveGatewayErrors")
+		if o.ConsecutiveErrors == 0 && o.ConsecutiveGatewayErrors == 0 && o.SuccessRate == nil && o.FailurePercentage == nil {
+			es.add("spec.outlierDetection", "needs consecutiveErrors, consecutiveGatewayErrors, successRate or failurePercentage")
+		}
+		checkDuration(es, "spec.outlierDetection.interval", o.Interval)
+		if r := o.SuccessRate; r != nil && r.StdevFactor != "" {
+			if _, ok := StdevMillis(r.StdevFactor); !ok {
+				es.add("spec.outlierDetection.successRate.stdevFactor", "must be a positive number with up to three decimals")
+			}
+		}
+		if f := o.FailurePercentage; f != nil && f.Threshold > 100 {
+			es.add("spec.outlierDetection.failurePercentage.threshold", "must be at most 100")
 		}
 		checkDuration(es, "spec.outlierDetection.baseEjectionTime", o.BaseEjectionTime)
 		checkDuration(es, "spec.outlierDetection.maxEjectionTime", o.MaxEjectionTime)

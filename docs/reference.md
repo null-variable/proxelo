@@ -58,9 +58,17 @@ target after `consecutiveErrors` (connection failures, timeouts and 5xx) or
 for `baseEjectionTime` (30s) times the number of ejections in a row, at most
 `maxEjectionTime` (300s), and never more than `maxEjectionPercent` (10) of
 the targets at once, though one may always be; unlike passive health it
-applies to a single target too. `circuitBreaker` caps an upstream on each
-node: over `maxRequests` in progress a request gets 503 at once, and over
-`maxRetries` retries in progress a request ends with what its last try got.
+applies to a single target too. It can also judge the targets every
+`interval` (10s): `successRate` ejects a target whose success rate is below
+the mean of the others' minus `stdevFactor` (1.9) standard deviations, and
+`failurePercentage` one with at least `threshold` (85) percent errors, each
+among targets with `requestVolume` (100 and 50) tries in the interval when at
+least `minimumHosts` (5) have that many. `circuitBreaker` caps an upstream on
+each node: over `maxRequests` in progress a request gets 503 at once, and
+over `maxRetries` retries in progress a request ends with what its last try
+got. A `retryBudget` replaces `maxRetries` with a share of the requests in
+progress, `percent`, but at least `minConcurrency` (3), so retries grow with
+the traffic and cannot multiply it in an outage.
 Metrics count ejections (`proxelo_upstream_ejections_total`) and refused
 requests (`proxelo_upstream_circuit_open_total`). Sticky sessions pin a client
 by a cookie the proxy sets or by a route value from a variable. Proxy routes

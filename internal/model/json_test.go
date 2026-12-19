@@ -119,3 +119,16 @@ func TestBrowsersValidationAndMerge(t *testing.T) {
 		t.Error("parent changed")
 	}
 }
+
+func TestStdevMillis(t *testing.T) {
+	for v, want := range map[string]uint32{"": 0, "1.9": 1900, "2": 2000, "0.125": 125, "10.05": 10050} {
+		if got, ok := StdevMillis(v); !ok || got != want {
+			t.Errorf("%q = %d %v", v, got, ok)
+		}
+	}
+	for _, v := range []string{"0", "0.000", ".5", "1.", "1.2345", "-1", "x", "1e3", "99999999999"} {
+		if _, ok := StdevMillis(v); ok {
+			t.Errorf("%q accepted", v)
+		}
+	}
+}

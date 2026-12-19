@@ -328,12 +328,27 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		}
 		if c := sp.CircuitBreaker; c != nil {
 			out.CircuitBreaker = &snapshotv1.CircuitBreaker{MaxRequests: c.MaxRequests, MaxRetries: c.MaxRetries}
+			if b := c.RetryBudget; b != nil {
+				out.CircuitBreaker.RetryBudgetPercent = b.Percent
+				out.CircuitBreaker.MinRetryConcurrency = b.MinConcurrency
+			}
 		}
 		if o := sp.OutlierDetection; o != nil {
 			out.OutlierDetection = &snapshotv1.OutlierDetection{
 				ConsecutiveErrors: o.ConsecutiveErrors, ConsecutiveGatewayErrors: o.ConsecutiveGatewayErrors,
 				BaseEjectionMs: millis(o.BaseEjectionTime), MaxEjectionMs: millis(o.MaxEjectionTime),
-				MaxEjectionPercent: o.MaxEjectionPercent,
+				MaxEjectionPercent: o.MaxEjectionPercent, IntervalMs: millis(o.Interval),
+			}
+			if r := o.SuccessRate; r != nil {
+				f, _ := model.StdevMillis(r.StdevFactor)
+				out.OutlierDetection.SuccessRate = &snapshotv1.OutlierSuccessRate{
+					MinimumHosts: r.MinimumHosts, RequestVolume: r.RequestVolume, StdevFactor: f,
+				}
+			}
+			if f := o.FailurePercentage; f != nil {
+				out.OutlierDetection.FailurePercentage = &snapshotv1.OutlierFailurePercentage{
+					Threshold: f.Threshold, MinimumHosts: f.MinimumHosts, RequestVolume: f.RequestVolume,
+				}
 			}
 		}
 		if v := millis(sp.PassiveHealth.FailTimeout); v != 0 {

@@ -1618,11 +1618,25 @@ type CircuitBreaker struct {
 	// queueing. Zero: no limit.
 	MaxRequests uint32 `json:"maxRequests,omitempty"`
 	// Retries in progress at most; a request that would retry beyond it
-	// ends with what its last try got. Zero: no limit.
+	// ends with what its last try got. Zero: no limit. Ignored with
+	// retryBudget.
 	MaxRetries uint32 `json:"maxRetries,omitempty"`
+	// Retries in progress at most as a share of the requests in progress
+	// (Envoy retry budget). Nil: maxRetries applies.
+	RetryBudget *RetryBudget `json:"retryBudget,omitempty"`
 }
 
-// OutlierDetection takes a target out after errors in a row, for
+// RetryBudget lets retries grow with the traffic: at most percent of the
+// requests in progress, but at least minConcurrency.
+type RetryBudget struct {
+	// 1 to 100.
+	Percent uint32 `json:"percent"`
+	// Zero: 3.
+	MinConcurrency uint32 `json:"minConcurrency,omitempty"`
+}
+
+// OutlierDetection takes a target out after errors in a row, or after an
+// interval in which it erred much more than the others, for
 // baseEjectionTime times the number of times in a row it was taken out, at
 // most maxEjectionTime. An error is a connection failure, a timeout or a
 // 5xx response; a gateway error a connection failure, a timeout, 502, 503
@@ -1639,6 +1653,39 @@ type OutlierDetection struct {
 	// Share of the targets out at once at most, in percent; one may always
 	// be. Zero: 10.
 	MaxEjectionPercent uint32 `json:"maxEjectionPercent,omitempty"`
+	// Every interval, take out targets whose success rate is far below the
+	// others'. Nil: not judged.
+	SuccessRate *OutlierSuccessRate `json:"successRate,omitempty"`
+	// Every interval, take out targets with a high share of errors. Nil:
+	// not judged.
+	FailurePercentage *OutlierFailurePercentage `json:"failurePercentage,omitempty"`
+	// What successRate and failurePercentage count over. Empty: "10s".
+	Interval string `json:"interval,omitempty"`
+}
+
+// OutlierSuccessRate takes out a target whose success rate is below the
+// mean of the targets' rates minus stdevFactor standard deviations, among
+// targets with requestVolume requests in the interval, when there are at
+// least minimumHosts of them.
+type OutlierSuccessRate struct {
+	// Zero: 5.
+	MinimumHosts uint32 `json:"minimumHosts,omitempty"`
+	// Zero: 100.
+	RequestVolume uint32 `json:"requestVolume,omitempty"`
+	// Empty: "1.9".
+	StdevFactor string `json:"stdevFactor,omitempty"`
+}
+
+// OutlierFailurePercentage takes out a target with at least threshold
+// percent errors, among targets with requestVolume requests in the
+// interval, when there are at least minimumHosts of them.
+type OutlierFailurePercentage struct {
+	// Percent, at most 100. Zero: 85.
+	Threshold uint32 `json:"threshold,omitempty"`
+	// Zero: 5.
+	MinimumHosts uint32 `json:"minimumHosts,omitempty"`
+	// Zero: 50.
+	RequestVolume uint32 `json:"requestVolume,omitempty"`
 }
 
 // PassiveHealth is nginx max_fails and fail_timeout.
@@ -2946,4 +2993,24 @@ func Refs(r Resource) []Ref {
 		}
 	}
 	return out
+}
+
+// StdevMillis is a stdevFactor in thousandths: "1.9" is 1900. Empty is 0,
+// the default.
+func StdevMillis(v string) (uint32, bool) {
+	if v == "" {
+		return 0, true
+	}
+	whole, frac, dot := strings.Cut(v, ".")
+	if whole == "" || dot && frac == "" || len(frac) > 3 || strings.Trim(whole+frac, "0123456789") != "" {
+		return 0, false
+	}
+	n := uint64(0)
+	for _, c := range whole + frac + strings.Repeat("0", 3-len(frac)) {
+		n = n*10 + uint64(c-'0')
+		if n > 1<<31 {
+			return 0, false
+		}
+	}
+	return uint32(n), n > 0
 }
