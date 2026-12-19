@@ -2919,3 +2919,56 @@ func TestCompileResilience(t *testing.T) {
 		}
 	}
 }
+
+func TestTracing(t *testing.T) {
+	tracing := func(id string, p model.TracingPolicy) *model.Policy {
+		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyTracing, Tracing: &p}}
+	}
+	off := false
+	cfg := validConfig()
+	cfg.Policies = []*model.Policy{
+		tracing("pol_a", model.TracingPolicy{Endpoint: "http://otel:4318/v1/traces", Sampling: "12.5%", ServiceName: "edge",
+			Headers: []model.HeaderValue{{Name: "x-api-key", Value: "k"}}}),
+		tracing("pol_off", model.TracingPolicy{Endpoint: "http://otel:4318/v1/traces", Enabled: &off}),
+	}
+	for _, p := range cfg.Policies {
+		if es := model.Validate(p); es != nil {
+			t.Fatal(es)
+		}
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_a"}
+	cfg.Routes[1].Spec.Policies = []string{"pol_off"}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(snap.GetTracers()); n != 1 {
+		t.Fatalf("tracers = %d", n)
+	}
+	tr := snap.GetTracers()[0]
+	if tr.GetEndpoint() != "http://otel:4318/v1/traces" || tr.GetSampleBasisPoints() != 1250 || tr.GetServiceName() != "edge" || tr.GetHeaders()[0].GetName() != "x-api-key" {
+		t.Errorf("tracer = %v", tr)
+	}
+	site := snap.GetSites()[0]
+	if site.Tracer == nil || site.GetTracer() != 0 {
+		t.Errorf("site tracer = %v", site.Tracer)
+	}
+	traced := map[string]bool{}
+	for _, r := range site.GetRoutes() {
+		traced[r.GetId()] = r.Tracer != nil
+	}
+	if !traced[cfg.Routes[0].ID] || traced[cfg.Routes[1].ID] {
+		t.Errorf("traced routes = %v", traced)
+	}
+
+	for field, p := range map[string]model.TracingPolicy{
+		"spec.tracing.endpoint":   {Endpoint: "otel:4318"},
+		"spec.tracing.sampling":   {Endpoint: "http://otel:4318", Sampling: "lots"},
+		"spec.tracing.headers[0]": {Endpoint: "http://otel:4318", Headers: []model.HeaderValue{{Name: "a b", Value: "x"}}},
+	} {
+		es := model.Validate(tracing("pol_x", p))
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == field }) {
+			t.Errorf("%s: errors %v", field, es)
+		}
+	}
+}

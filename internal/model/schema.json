@@ -3336,6 +3336,10 @@
           "$ref": "#/$defs/RealIPPolicy",
           "x-nullable": true
         },
+        "tracing": {
+          "$ref": "#/$defs/TracingPolicy",
+          "x-nullable": true
+        },
         "type": {
           "type": "string",
           "enum": [
@@ -3354,7 +3358,8 @@
             "cache",
             "wasm",
             "waf",
-            "filters"
+            "filters",
+            "tracing"
           ]
         },
         "waf": {
@@ -3383,7 +3388,8 @@
         "cache",
         "wasm",
         "waf",
-        "filters"
+        "filters",
+        "tracing"
       ],
       "required": [
         "type"
@@ -4933,6 +4939,46 @@
       ],
       "required": [
         "address"
+      ]
+    },
+    "TracingPolicy": {
+      "type": "object",
+      "description": "TracingPolicy records an OpenTelemetry span for each request and sends the spans to a collector over OTLP/HTTP (JSON). A request with a W3C traceparent header continues its trace; the request sent upstream carries traceparent with the proxy's span as the parent. One applies: the closest to the route.",
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "False turns tracing off below a policy that turned it on. Nil: true.",
+          "x-nullable": true
+        },
+        "endpoint": {
+          "type": "string",
+          "description": "OTLP/HTTP traces endpoint, such as \"http://otel-collector:4318/v1/traces\"."
+        },
+        "headers": {
+          "type": "array",
+          "description": "Headers sent to the collector, such as an API key.",
+          "items": {
+            "$ref": "#/$defs/HeaderValue"
+          }
+        },
+        "sampling": {
+          "type": "string",
+          "description": "Share of new traces recorded, such as \"10%\"; a request whose traceparent is sampled is always recorded. Empty: \"100%\"."
+        },
+        "serviceName": {
+          "type": "string",
+          "description": "service.name of the spans. Empty: \"proxelo\"."
+        }
+      },
+      "x-order": [
+        "endpoint",
+        "serviceName",
+        "sampling",
+        "headers",
+        "enabled"
+      ],
+      "required": [
+        "endpoint"
       ]
     },
     "TryFiles": {

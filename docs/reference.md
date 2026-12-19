@@ -105,6 +105,20 @@ sent upstream, merged by name with the closest policy winning; `accessLog`
 picks the log for its routes (`combined`, `main`, `json` or a template). A
 route with `"inheritPolicies": false` starts over.
 
+`tracing` records an OpenTelemetry span per request and sends spans to a
+collector over OTLP/HTTP as JSON (`endpoint`, such as
+`http://otel-collector:4318/v1/traces`, with optional `headers` such as an
+API key). A request with a W3C `traceparent` header continues its trace, and
+is recorded when the header says sampled; other requests start a trace and
+are recorded at the `sampling` share (`100%`). The request sent upstream,
+HTTP or gRPC, carries `traceparent` with the proxy's span as its parent.
+Spans name the method and route and carry the path, host, client address,
+status, site, route and upstream address; 5xx responses are errors.
+`service.name` is `serviceName` (`proxelo`). Like `accessLog` the closest
+policy applies, and `"enabled": false` turns it off below. Spans wait in a
+queue of 2048 and go out every 5s; `proxelo_trace_spans_total` counts those
+exported and dropped.
+
 ### Access control, WAF and WebAssembly
 
 Access policies run in nginx's order once the route is chosen:

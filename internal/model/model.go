@@ -1830,6 +1830,7 @@ const (
 	PolicyWasm        PolicyType = "wasm"
 	PolicyWAF         PolicyType = "waf"
 	PolicyFilters     PolicyType = "filters"
+	PolicyTracing     PolicyType = "tracing"
 )
 
 // PolicySpec carries the settings for Type and nothing else.
@@ -1851,6 +1852,26 @@ type PolicySpec struct {
 	Wasm        *WasmPolicy        `json:"wasm,omitempty"`
 	WAF         *WAFPolicy         `json:"waf,omitempty"`
 	Filters     *FiltersPolicy     `json:"filters,omitempty"`
+	Tracing     *TracingPolicy     `json:"tracing,omitempty"`
+}
+
+// TracingPolicy records an OpenTelemetry span for each request and sends
+// the spans to a collector over OTLP/HTTP (JSON). A request with a W3C
+// traceparent header continues its trace; the request sent upstream
+// carries traceparent with the proxy's span as the parent. One applies:
+// the closest to the route.
+type TracingPolicy struct {
+	// OTLP/HTTP traces endpoint, such as "http://otel-collector:4318/v1/traces".
+	Endpoint string `json:"endpoint"`
+	// service.name of the spans. Empty: "proxelo".
+	ServiceName string `json:"serviceName,omitempty"`
+	// Share of new traces recorded, such as "10%"; a request whose
+	// traceparent is sampled is always recorded. Empty: "100%".
+	Sampling string `json:"sampling,omitempty"`
+	// Headers sent to the collector, such as an API key.
+	Headers []HeaderValue `json:"headers,omitempty"`
+	// False turns tracing off below a policy that turned it on. Nil: true.
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 // HeadersPolicy replaces nginx add_header, add_trailer, proxy_set_header

@@ -67,6 +67,7 @@ type effect struct {
 	request   *snapshotv1.HeaderOps
 	trailers  []*snapshotv1.HeaderValue
 	log       *uint32
+	tracer    *uint32
 	access    *snapshotv1.Access
 	bandwidth *snapshotv1.Bandwidth
 }
@@ -145,6 +146,7 @@ func (st *site) effective(all []*model.Policy) effect {
 	resp, req, trail := newHeaderSet(), newHeaderSet(), newHeaderSet()
 	var e effect
 	var log *model.AccessLogPolicy
+	var tracing *model.TracingPolicy
 	a := &snapshotv1.Access{}
 	for _, p := range all {
 		switch p.Spec.Type {
@@ -156,6 +158,8 @@ func (st *site) effective(all []*model.Policy) effect {
 			}
 		case model.PolicyAccessLog:
 			log = p.Spec.AccessLog
+		case model.PolicyTracing:
+			tracing = p.Spec.Tracing
 		case model.PolicyRateLimit:
 			if i, ok := st.rateZone(p); ok && !slices.Contains(a.RateLimits, i) {
 				a.RateLimits = append(a.RateLimits, i)
@@ -216,7 +220,30 @@ func (st *site) effective(all []*model.Policy) effect {
 	if log != nil && (log.Enabled == nil || *log.Enabled) {
 		e.log = proto.Uint32(st.accessLog(log))
 	}
+	if tracing != nil && (tracing.Enabled == nil || *tracing.Enabled) {
+		e.tracer = proto.Uint32(st.tracer(tracing))
+	}
 	return e
+}
+
+// tracer returns the index of the snapshot tracer for t, adding it on first
+// use; policies with the same settings share one.
+func (st *site) tracer(t *model.TracingPolicy) uint32 {
+	sample := uint32(10_000)
+	if t.Sampling != "" {
+		sample, _ = model.ParsePercent(t.Sampling)
+	}
+	want := &snapshotv1.Tracer{Endpoint: t.Endpoint, ServiceName: t.ServiceName, SampleBasisPoints: sample}
+	for _, h := range t.Headers {
+		want.Headers = append(want.Headers, &snapshotv1.HeaderValue{Name: h.Name, Value: h.Value})
+	}
+	for i, have := range st.snap.Tracers {
+		if proto.Equal(have, want) {
+			return uint32(i)
+		}
+	}
+	st.snap.Tracers = append(st.snap.Tracers, want)
+	return uint32(len(st.snap.Tracers) - 1)
 }
 
 // rateZone returns the index of p's rate zone, adding it on first use.

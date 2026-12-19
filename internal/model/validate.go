@@ -614,6 +614,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		PolicyWasm:        s.Wasm != nil,
 		PolicyWAF:         s.WAF != nil,
 		PolicyFilters:     s.Filters != nil,
+		PolicyTracing:     s.Tracing != nil,
 	}
 	for _, t := range slices.Sorted(maps.Keys(set)) {
 		if set[t] && t != s.Type {
@@ -852,6 +853,22 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		s.Compression.validate(es)
 	case PolicyFilters:
 		s.Filters.validate(es)
+	case PolicyTracing:
+		t := s.Tracing
+		if u, err := url.Parse(t.Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+			es.add("spec.tracing.endpoint", "must be an http or https URL")
+		}
+		if t.Sampling != "" {
+			if bp, ok := ParsePercent(t.Sampling); !ok || bp > 10_000 {
+				es.add("spec.tracing.sampling", "must be a percentage such as %q", "10%")
+			}
+		}
+		checkOneLine(es, "spec.tracing.serviceName", t.ServiceName)
+		for i, h := range t.Headers {
+			if h.Name == "" || strings.ContainsAny(h.Name, ": \r\n") || strings.ContainsAny(h.Value, "\r\n") {
+				es.add(fmt.Sprintf("spec.tracing.headers[%d]", i), "must be a header name and a one-line value")
+			}
+		}
 	case PolicyCache:
 		s.Cache.validate(es)
 	}
