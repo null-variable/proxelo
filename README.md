@@ -381,7 +381,7 @@ go run ./test/conformance -proxy ../proxelo-proxy/target/release/proxelo-proxy  
 compiled configuration loads in the proxy and routes to the site it was
 compiled for. CI runs it against the proxy's main branch and its latest
 release. The web console (`web/`, Vite, React, TypeScript) has its own
-development server: `PROXELO_API=127.0.0.1:9443 bun run dev`.
+development server: `PROXELO_API=127.0.0.1:9443 bun run dev`. Its end-to-end tests are `PROXELO_BIN=<proxelo binary> bun run e2e`.
 
 | Path | Contents |
 |---|---|

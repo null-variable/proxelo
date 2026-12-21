@@ -41,8 +41,23 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - run: bun install --frozen-lockfile
       - run: bun run build
+      # The console end to end, embedded in a proxelo built from this tree.
+      - run: go build -o "$RUNNER_TEMP/proxelo" ./cmd/proxelo
+        working-directory: .
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run e2e
+        env:
+          PROXELO_BIN: ${{ runner.temp }}/proxelo
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: console-e2e
+          path: web/test-results/
 
   # The IR contract with proxelo-proxy, against its main branch and its
   # latest release: every compiled configuration loads in the proxy and

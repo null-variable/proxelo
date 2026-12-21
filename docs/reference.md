@@ -672,6 +672,16 @@ bun run build                        # tsc --noEmit, then vite build into intern
 PROXELO_API=127.0.0.1:9443 bun run dev   # dev server proxying /api to a running control plane
 ```
 
+The end-to-end tests (`web/e2e`, Playwright) start `proxelo control` on a
+fresh data directory and walk the console: first-owner setup, sign-in,
+resources in a change set, apply, rollback, the import report and every
+page. They test the console embedded in the binary, so build it first:
+
+```sh
+go build -o /tmp/proxelo ./cmd/proxelo
+(cd web && bunx playwright install chromium && PROXELO_BIN=/tmp/proxelo bun run e2e)
+```
+
 `go generate ./internal/ui` runs the same install and build.
 
 | Screen | What it does |
