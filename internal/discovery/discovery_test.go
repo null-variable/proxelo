@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -37,30 +38,35 @@ func TestProviders(t *testing.T) {
 			{"NetworkSettings":{"Networks":{"b":{"IPAddress":"10.0.1.3"}}}}]`,
 		"/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices": `{"items":[{
 			"ports":[{"name":"metrics","port":9100},{"name":"http","port":8080}],
-			"endpoints":[{"addresses":["10.1.0.5"]},{"addresses":["10.1.0.6"],"conditions":{"ready":false}},{"addresses":["fd00::7"],"conditions":{"ready":true}}]}]}`,
+			"endpoints":[{"addresses":["10.1.0.5"],"zone":"z1"},{"addresses":["10.1.0.6"],"conditions":{"ready":false}},{"addresses":["fd00::7"],"conditions":{"ready":true}}]}]}`,
 		"/v1/health/service/web": `[{"Node":{"Address":"10.2.0.1"},"Service":{"Address":"","Port":80}},{"Node":{"Address":"10.2.0.1"},"Service":{"Address":"10.2.0.9","Port":81}}]`,
 	})
+	k8sZones := map[string]string{"10.1.0.5:8080": "z1"}
 	cases := []struct {
-		d    model.Discovery
-		want []string
+		d     model.Discovery
+		want  []string
+		zones map[string]string
 	}{
-		{model.Discovery{Provider: model.DiscoveryDocker, Endpoint: srv.URL, Selector: []string{"app=web"}, Port: "80"}, []string{"10.0.0.2:80", "10.0.1.3:80"}},
-		{model.Discovery{Provider: model.DiscoveryDocker, Endpoint: srv.URL, Selector: []string{"app"}, Port: "80", Network: "b"}, []string{"10.0.1.2:80", "10.0.1.3:80"}},
-		{model.Discovery{Provider: model.DiscoveryKubernetes, Endpoint: srv.URL, Selector: []string{"shop/web"}, Port: "http"}, []string{"10.1.0.5:8080", "[fd00::7]:8080"}},
-		{model.Discovery{Provider: model.DiscoveryKubernetes, Endpoint: srv.URL, Selector: []string{"shop/web"}}, []string{"10.1.0.5:9100", "[fd00::7]:9100"}},
-		{model.Discovery{Provider: model.DiscoveryConsul, Endpoint: srv.URL, Selector: []string{"web"}}, []string{"10.2.0.1:80", "10.2.0.9:81"}},
+		{model.Discovery{Provider: model.DiscoveryDocker, Endpoint: srv.URL, Selector: []string{"app=web"}, Port: "80"}, []string{"10.0.0.2:80", "10.0.1.3:80"}, nil},
+		{model.Discovery{Provider: model.DiscoveryDocker, Endpoint: srv.URL, Selector: []string{"app"}, Port: "80", Network: "b"}, []string{"10.0.1.2:80", "10.0.1.3:80"}, nil},
+		{model.Discovery{Provider: model.DiscoveryKubernetes, Endpoint: srv.URL, Selector: []string{"shop/web"}, Port: "http"}, []string{"10.1.0.5:8080", "[fd00::7]:8080"}, k8sZones},
+		{model.Discovery{Provider: model.DiscoveryKubernetes, Endpoint: srv.URL, Selector: []string{"shop/web"}}, []string{"10.1.0.5:9100", "[fd00::7]:9100"}, map[string]string{"10.1.0.5:9100": "z1"}},
+		{model.Discovery{Provider: model.DiscoveryConsul, Endpoint: srv.URL, Selector: []string{"web"}}, []string{"10.2.0.1:80", "10.2.0.9:81"}, nil},
 	}
 	for _, c := range cases {
 		p, err := newProvider(c.d)
 		if err != nil {
 			t.Fatal(err)
 		}
-		got, err := p.targets(context.Background())
+		got, zones, err := p.targets(context.Background())
 		if err != nil {
 			t.Fatalf("%s: %v", c.d.Provider, err)
 		}
 		if !slices.Equal(got, c.want) {
 			t.Errorf("%s %v: got %v, want %v", c.d.Provider, c.d.Selector, got, c.want)
+		}
+		if !maps.Equal(zones, c.zones) {
+			t.Errorf("%s %v: zones %v, want %v", c.d.Provider, c.d.Selector, zones, c.zones)
 		}
 	}
 	if _, err := newProvider(model.Discovery{Provider: model.DiscoveryKubernetes, Selector: []string{"a/b"}}); err == nil || !strings.Contains(err.Error(), "not running in a cluster") {
@@ -73,7 +79,7 @@ type sink struct {
 	got map[string][]string
 }
 
-func (s *sink) SetDiscovered(id string, addrs []string) {
+func (s *sink) SetDiscovered(id string, addrs []string, _ map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.got[id] = addrs

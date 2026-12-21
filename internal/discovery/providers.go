@@ -59,7 +59,7 @@ func newDocker(d model.Discovery) (*docker, error) {
 	return c, nil
 }
 
-func (c *docker) targets(ctx context.Context) ([]string, error) {
+func (c *docker) targets(ctx context.Context) ([]string, map[string]string, error) {
 	filters, _ := json.Marshal(map[string][]string{"label": c.labels, "status": {"running"}})
 	var list []struct {
 		ID              string
@@ -72,7 +72,7 @@ func (c *docker) targets(ctx context.Context) ([]string, error) {
 	}
 	u := c.base + "/containers/json?filters=" + url.QueryEscape(string(filters))
 	if err := getJSON(ctx, c.client, u, nil, &list); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := []string{}
 	for _, ct := range list {
@@ -97,7 +97,7 @@ func (c *docker) targets(ctx context.Context) ([]string, error) {
 			out = append(out, hostPort(ip, c.port))
 		}
 	}
-	return out, nil
+	return out, nil, nil
 }
 
 // Kubernetes reads the EndpointSlices of a Service: ready endpoints on the
@@ -141,14 +141,14 @@ func newKubernetes(d model.Discovery) (*kubernetes, error) {
 	return k, nil
 }
 
-func (k *kubernetes) targets(ctx context.Context) ([]string, error) {
+func (k *kubernetes) targets(ctx context.Context) ([]string, map[string]string, error) {
 	h := http.Header{}
 	tok := k.token
 	if k.tokenFile != "" {
 		// Projected tokens rotate: read it each time.
 		b, err := os.ReadFile(k.tokenFile)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		tok = strings.TrimSpace(string(b))
 	}
@@ -163,6 +163,7 @@ func (k *kubernetes) targets(ctx context.Context) ([]string, error) {
 			}
 			Endpoints []struct {
 				Addresses  []string
+				Zone       string
 				Conditions struct {
 					Ready *bool
 				}
@@ -172,9 +173,10 @@ func (k *kubernetes) targets(ctx context.Context) ([]string, error) {
 	u := fmt.Sprintf("%s/apis/discovery.k8s.io/v1/namespaces/%s/endpointslices?labelSelector=%s",
 		k.base, url.PathEscape(k.namespace), url.QueryEscape("kubernetes.io/service-name="+k.service))
 	if err := getJSON(ctx, k.client, u, h, &list); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	out := []string{}
+	var zones map[string]string
 	for _, s := range list.Items {
 		port := 0
 		for _, p := range s.Ports {
@@ -199,11 +201,18 @@ func (k *kubernetes) targets(ctx context.Context) ([]string, error) {
 				continue
 			}
 			for _, a := range e.Addresses {
-				out = append(out, hostPort(a, port))
+				hp := hostPort(a, port)
+				out = append(out, hp)
+				if e.Zone != "" {
+					if zones == nil {
+						zones = map[string]string{}
+					}
+					zones[hp] = e.Zone
+				}
 			}
 		}
 	}
-	return out, nil
+	return out, zones, nil
 }
 
 // Consul reads the healthy instances of a service from the agent's
@@ -235,7 +244,7 @@ func newConsul(d model.Discovery) (*consul, error) {
 // consulWait bounds a blocking query; it stays below requestTimeout.
 const consulWait = 5 * time.Second
 
-func (c *consul) targets(ctx context.Context) ([]string, error) {
+func (c *consul) targets(ctx context.Context) ([]string, map[string]string, error) {
 	q := url.Values{"passing": {"1"}}
 	if c.tag != "" {
 		q.Set("tag", c.tag)
@@ -247,18 +256,18 @@ func (c *consul) targets(ctx context.Context) ([]string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
 		c.base+"/v1/health/service/"+url.PathEscape(c.service)+"?"+q.Encode(), nil)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if c.token != "" {
 		req.Header.Set("X-Consul-Token", c.token)
 	}
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("consul: %s", resp.Status)
+		return nil, nil, fmt.Errorf("consul: %s", resp.Status)
 	}
 	var list []struct {
 		Node struct {
@@ -270,7 +279,7 @@ func (c *consul) targets(ctx context.Context) ([]string, error) {
 		}
 	}
 	if err := decodeLimited(resp, &list); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	c.index = resp.Header.Get("X-Consul-Index")
 	out := []string{}
@@ -285,5 +294,5 @@ func (c *consul) targets(ctx context.Context) ([]string, error) {
 		}
 		out = append(out, hostPort(addr, port))
 	}
-	return out, nil
+	return out, nil, nil
 }

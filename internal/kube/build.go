@@ -458,6 +458,10 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		}
 		if len(bs) == 1 && !b.serviceUpstream(svc) {
 			u.Spec.Discovery = &model.Discovery{Provider: model.DiscoveryKubernetes, Selector: []string{be.ns + "/" + be.name}, Port: portName, Interval: "5s"}
+			switch svc.Spec.TrafficDistribution {
+			case "PreferClose", "PreferSameZone":
+				u.Spec.PreferZone = true
+			}
 			continue
 		}
 		if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == "None" {

@@ -56,6 +56,10 @@ spec:
           env:
             - name: POD_NAME
               valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            # The node's zone, which Kubernetes copies to the pod label
+            # (PodTopologyLabelsAdmission), for upstreams with preferZone.
+            - name: PROXELO_ZONE
+              valueFrom: {fieldRef: {fieldPath: "metadata.labels['topology.kubernetes.io/zone']"}}
           ports:
             {{- range .Values.proxy.service.ports }}
             - {name: {{ .name }}, containerPort: {{ .port }}, protocol: {{ .protocol }}}

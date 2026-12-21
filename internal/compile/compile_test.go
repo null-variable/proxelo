@@ -293,11 +293,12 @@ func TestCompileUpstreamFeatures(t *testing.T) {
 	cfg := validConfig()
 	cfg.Upstreams[0].Spec = model.UpstreamSpec{
 		Targets: []model.Target{
-			{Address: "10.0.0.1:8080", MaxConns: 10, SlowStart: "30s", Route: "a"},
+			{Address: "10.0.0.1:8080", MaxConns: 10, SlowStart: "30s", Route: "a", Zone: "z1"},
 			{Address: "api.internal:8080", Resolve: true, ResolveInterval: "10s", Down: true},
 		},
 		Balancing:   model.Balancing{Algorithm: model.HashConsistent, Key: "$request_uri"},
 		HealthCheck: &model.HealthCheck{Path: "/healthz", Statuses: []string{"200", "300-399"}, Fails: 3},
+		PreferZone:  true,
 		Sticky:      &model.Sticky{Type: model.StickyRoute, Route: []string{"$cookie_route"}},
 		Queue:       model.Queue{Size: 50, Timeout: "5s"},
 		Keepalive:   model.Keepalive{MaxAge: "10m"},
@@ -325,7 +326,7 @@ func TestCompileUpstreamFeatures(t *testing.T) {
 		t.Fatalf("sticky = %v", s)
 	}
 	t0, t1 := u.GetTargets()[0], u.GetTargets()[1]
-	if t0.GetMaxConns() != 10 || t0.GetSlowStartMs() != 30_000 || t0.GetRoute() != "a" {
+	if t0.GetMaxConns() != 10 || t0.GetSlowStartMs() != 30_000 || t0.GetRoute() != "a" || t0.GetZone() != "z1" || !u.GetPreferZone() {
 		t.Fatalf("target 0 = %v", t0)
 	}
 	if !t1.GetResolve() || t1.GetResolveIntervalMs() != 10_000 || !t1.GetDown() {

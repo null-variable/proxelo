@@ -368,10 +368,11 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			out.Targets = append(out.Targets, &snapshotv1.Target{
 				Address: t.Address, Weight: w, Backup: t.Backup, Down: t.Down, MaxConns: t.MaxConns,
 				SlowStartMs: millis(t.SlowStart), Resolve: t.Resolve,
-				ResolveIntervalMs: millis(t.ResolveInterval), Route: t.Route,
+				ResolveIntervalMs: millis(t.ResolveInterval), Route: t.Route, Zone: t.Zone,
 			})
 		}
 		out.Discovered = sp.Discovery != nil
+		out.PreferZone = sp.PreferZone
 		out.Dynamic = sp.Dynamic
 		out.Resolver = resolverIR(sp.Resolver)
 		snap.Upstreams = append(snap.Upstreams, out)

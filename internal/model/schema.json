@@ -4977,6 +4977,10 @@
           "type": "integer",
           "description": "Zero means 1.",
           "minimum": 0
+        },
+        "zone": {
+          "type": "string",
+          "description": "Zone the target runs in, for preferZone."
         }
       },
       "x-order": [
@@ -4988,7 +4992,8 @@
         "slowStart",
         "resolve",
         "resolveInterval",
-        "route"
+        "route",
+        "zone"
       ],
       "required": [
         "address"
@@ -5139,6 +5144,10 @@
         "passiveHealth": {
           "$ref": "#/$defs/PassiveHealth"
         },
+        "preferZone": {
+          "type": "boolean",
+          "description": "Each proxy sends to targets in its own zone (proxy --zone or PROXELO_ZONE) while one of them is available, and to the others otherwise (Kubernetes PreferClose). Round robin and the least methods only. Zones come from a target's zone or Kubernetes discovery."
+        },
         "queue": {
           "$ref": "#/$defs/Queue",
           "description": "Requests waiting when every target is at maxConns (nginx queue)."
@@ -5174,6 +5183,7 @@
         "queue",
         "circuitBreaker",
         "outlierDetection",
+        "preferZone",
         "keepalive",
         "host",
         "tls",

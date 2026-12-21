@@ -365,8 +365,13 @@ func infraObjects(g *gateway, gp GatewayProxies, name, pool, token string, stati
 				},
 				"containers": []map[string]any{{
 					"name": "proxy", "image": gp.Image, "imagePullPolicy": cmp.Or(gp.PullPolicy, "IfNotPresent"),
-					"args":           args,
-					"env":            []map[string]any{{"name": "POD_NAME", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.name"}}}},
+					"args": args,
+					"env": []map[string]any{
+						{"name": "POD_NAME", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.name"}}},
+						// The node's zone, which Kubernetes copies to the pod
+						// label (PodTopologyLabelsAdmission), for preferZone.
+						{"name": "PROXELO_ZONE", "valueFrom": map[string]any{"fieldRef": map[string]string{"fieldPath": "metadata.labels['topology.kubernetes.io/zone']"}}},
+					},
 					"ports":          containerPorts,
 					"readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/ready", "port": "metrics"}, "periodSeconds": 2},
 					"volumeMounts": []map[string]any{

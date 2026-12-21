@@ -52,7 +52,11 @@ EndpointSlices or the Consul catalog: the control plane polls the registry
 and sends the targets it finds to every proxy without a new revision; the
 upstream's Discovered targets card shows the last read. Passive health and active
 HTTP or TCP health checks take failing targets out; each proxy reports the
-targets it has taken out to the control plane. `outlierDetection` ejects a
+targets it has taken out to the control plane. With `preferZone` each proxy
+sends to targets in its own zone (`--zone`, or `PROXELO_ZONE`) while one of
+them is available, and to the others otherwise; a target's `zone` gives
+its zone, and Kubernetes discovery reads it from the EndpointSlices. Round
+robin and the least methods only. `outlierDetection` ejects a
 target after `consecutiveErrors` (connection failures, timeouts and 5xx) or
 `consecutiveGatewayErrors` (the same but only 502, 503 and 504) in a row,
 for `baseEjectionTime` (30s) times the number of ejections in a row, at most
@@ -525,7 +529,11 @@ How Kubernetes objects map to Proxelo:
   through EndpointSlices. Weighted `backendRefs` go to the Services'
   cluster IPs by weight. A Service port with `appProtocol:
   kubernetes.io/h2c` is spoken to in HTTP/2 without TLS; GRPCRoute
-  backends always are.
+  backends always are. A Service with `trafficDistribution: PreferClose`
+  (or `PreferSameZone`) gives its upstream `preferZone`: each proxy pod
+  takes its zone from its `topology.kubernetes.io/zone` label, which
+  Kubernetes 1.33+ sets from the node, and endpoints in that zone go
+  first.
   - A single backend goes to the Service's cluster IP instead when the
     Service has the annotation `proxelo.io/service-upstream: "true"`, or
     when it or its namespace has the Istio ambient label

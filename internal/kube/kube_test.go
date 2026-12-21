@@ -206,7 +206,7 @@ func setup(t *testing.T) (*fakeAPI, *Controller, *store.Store, *nopPub) {
 		},
 		"/api/v1/services": {
 			obj(t, `{"metadata":{"namespace":"shop","name":"api"},"spec":{"clusterIP":"10.0.0.10","ports":[{"name":"http","port":8080}]}}`),
-			obj(t, `{"metadata":{"namespace":"shop","name":"web"},"spec":{"clusterIP":"10.0.0.11","ports":[{"port":80}]}}`),
+			obj(t, `{"metadata":{"namespace":"shop","name":"web"},"spec":{"clusterIP":"10.0.0.11","ports":[{"port":80}],"trafficDistribution":"PreferClose"}}`),
 			obj(t, `{"metadata":{"namespace":"other","name":"web"},"spec":{"clusterIP":"10.0.0.12","ports":[{"port":80}]}}`),
 			obj(t, `{"metadata":{"namespace":"proxelo","name":"proxy"},"spec":{"type":"LoadBalancer"},"status":{"loadBalancer":{"ingress":[{"ip":"203.0.113.7"}]}}}`),
 		},
@@ -299,6 +299,10 @@ func TestSync(t *testing.T) {
 		paths = append(paths, string(r.Spec.Match.Path.Type)+" "+r.Spec.Match.Path.Value+" -> "+d.Selector[0]+":"+d.Port)
 		if d.Endpoint != api.url() || d.Token != "test" {
 			t.Errorf("discovery reaches %q with %q", d.Endpoint, d.Token)
+		}
+		// web asks for PreferClose; api does not.
+		if u.Spec.PreferZone != (d.Selector[0] == "shop/web") {
+			t.Errorf("%s: preferZone %v", d.Selector[0], u.Spec.PreferZone)
 		}
 	}
 	slices.Sort(paths)
@@ -1149,6 +1153,9 @@ func TestGatewayProxies(t *testing.T) {
 	args := fmt.Sprint(c["args"])
 	if spec["replicas"].(float64) != 2 || c["image"] != "proxy:test" || !strings.Contains(args, "--node-id "+pool+"/$(POD_NAME)") || !strings.Contains(args, "--control node.svc:9444") || !strings.HasSuffix(args, "--drain 20]") {
 		t.Errorf("deployment spec: replicas %v image %v args %s", spec["replicas"], c["image"], args)
+	}
+	if env := fmt.Sprint(c["env"]); !strings.Contains(env, "PROXELO_ZONE") || !strings.Contains(env, "topology.kubernetes.io/zone") {
+		t.Errorf("proxy env %s", env)
 	}
 	// Listeners 8080/TCP and 8443/TCP; SCTP is not served.
 	if got := fmt.Sprint(svc["spec"].(map[string]any)["ports"]); !strings.Contains(got, "port:8080") || !strings.Contains(got, "port:8443") || strings.Contains(got, "9000") {

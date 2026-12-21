@@ -90,7 +90,9 @@ type service struct {
 		// The address asked of the load balancer.
 		LoadBalancerIP string `json:"loadBalancerIP,omitempty"`
 		ExternalName   string `json:"externalName,omitempty"`
-		Ports          []struct {
+		// PreferClose (PreferSameZone) sends to endpoints in the same zone.
+		TrafficDistribution string `json:"trafficDistribution,omitempty"`
+		Ports               []struct {
 			Name        string `json:"name,omitempty"`
 			Port        int32  `json:"port"`
 			AppProtocol string `json:"appProtocol,omitempty"`

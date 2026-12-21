@@ -1360,7 +1360,12 @@ type UpstreamSpec struct {
 	// Takes a target out after errors in a row (Envoy outlier detection).
 	// Nil: none.
 	OutlierDetection *OutlierDetection `json:"outlierDetection,omitempty"`
-	Keepalive        Keepalive         `json:"keepalive"`
+	// Each proxy sends to targets in its own zone (proxy --zone or
+	// PROXELO_ZONE) while one of them is available, and to the others
+	// otherwise (Kubernetes PreferClose). Round robin and the least methods
+	// only. Zones come from a target's zone or Kubernetes discovery.
+	PreferZone bool      `json:"preferZone,omitempty"`
+	Keepalive  Keepalive `json:"keepalive"`
 	// Name sent as the Host header and replaced by proxy_redirect default,
 	// as nginx does with an upstream block's name. Empty: the upstream's
 	// name.
@@ -1498,6 +1503,8 @@ type Target struct {
 	ResolveInterval string `json:"resolveInterval,omitempty"`
 	// Sticky route value naming this target (nginx server route=).
 	Route string `json:"route,omitempty"`
+	// Zone the target runs in, for preferZone.
+	Zone string `json:"zone,omitempty"`
 }
 
 type HealthCheckType string

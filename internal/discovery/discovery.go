@@ -9,6 +9,7 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"slices"
@@ -27,9 +28,10 @@ const DefaultInterval = 10 * time.Second
 const requestTimeout = 10 * time.Second
 
 // Sink receives the targets found for an upstream: host:port addresses,
-// sorted. nil forgets the upstream.
+// sorted, and the zones of those whose zone the registry knows. nil
+// addresses forget the upstream.
 type Sink interface {
-	SetDiscovered(upstreamID string, addresses []string)
+	SetDiscovered(upstreamID string, addresses []string, zones map[string]string)
 }
 
 // Source gives the upstreams of the head.
@@ -44,9 +46,10 @@ type Status struct {
 	Error      string    `json:"error,omitempty"`
 }
 
-// provider reads one registry.
+// provider reads one registry: host:port addresses and the zones it
+// knows of them, which may be nil.
 type provider interface {
-	targets(ctx context.Context) ([]string, error)
+	targets(ctx context.Context) ([]string, map[string]string, error)
 }
 
 // Manager is safe for concurrent use.
@@ -131,7 +134,7 @@ func (m *Manager) sync(ctx context.Context) {
 			w.cancel()
 			delete(m.watches, id)
 			if !ok {
-				m.sink.SetDiscovered(id, nil)
+				m.sink.SetDiscovered(id, nil, nil)
 			}
 		}
 	}
@@ -168,12 +171,13 @@ func interval(d model.Discovery) time.Duration {
 // targets.
 func (m *Manager) poll(ctx context.Context, id string, w *watch, p provider, period time.Duration) {
 	var last []string
+	var lastZones map[string]string
 	sent := false
 	t := time.NewTicker(period)
 	defer t.Stop()
 	for {
 		rctx, cancel := context.WithTimeout(ctx, requestTimeout)
-		addrs, err := p.targets(rctx)
+		addrs, zones, err := p.targets(rctx)
 		cancel()
 		if ctx.Err() != nil {
 			return
@@ -192,10 +196,10 @@ func (m *Manager) poll(ctx context.Context, id string, w *watch, p provider, per
 			w.status.Addresses = addrs
 		}
 		m.mu.Unlock()
-		if err == nil && (!sent || !slices.Equal(addrs, last)) {
+		if err == nil && (!sent || !slices.Equal(addrs, last) || !maps.Equal(zones, lastZones)) {
 			m.log.Info("discovered targets", "upstream", id, "count", len(addrs))
-			m.sink.SetDiscovered(id, addrs)
-			last, sent = addrs, true
+			m.sink.SetDiscovered(id, addrs, zones)
+			last, lastZones, sent = addrs, zones, true
 		}
 		select {
 		case <-ctx.Done():
