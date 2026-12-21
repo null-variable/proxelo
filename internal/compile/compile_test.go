@@ -2994,3 +2994,35 @@ func TestTracing(t *testing.T) {
 		}
 	}
 }
+
+func TestGlobalRateLimit(t *testing.T) {
+	cfg := validConfig()
+	p := &model.Policy{Meta: meta("pol_rls", "rls"), Spec: model.PolicySpec{Type: model.PolicyGlobalRateLimit, GlobalRateLimit: &model.GlobalRateLimitPolicy{
+		Upstream: cfg.Upstreams[0].ID, Domain: "edge", Timeout: "50ms", Status: 503,
+		Descriptors: [][]model.RateLimitEntry{{{Key: "ip", Value: "$remote_addr"}}, {{Key: "path", Value: "$uri"}, {Key: "user", Value: "$http_x_user"}}},
+	}}}
+	if es := model.Validate(p); es != nil {
+		t.Fatal(es)
+	}
+	cfg.Policies = []*model.Policy{p}
+	cfg.Sites[0].Spec.Policies = []string{"pol_rls"}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := snap.GetSites()[0].GetRoutes()[0].GetAccess().GetGlobalRateLimit()
+	if g.GetDomain() != "edge" || g.GetTimeoutMs() != 50 || g.GetStatus() != 503 || len(g.GetDescriptors()) != 2 ||
+		g.GetDescriptors()[1].GetEntries()[1].GetValue() != "$http_x_user" {
+		t.Fatalf("global rate limit = %v", g)
+	}
+	bad := *p.Spec.GlobalRateLimit
+	bad.Descriptors = [][]model.RateLimitEntry{{}}
+	bad.Status = 200
+	bad.Domain = ""
+	es := model.Validate(&model.Policy{Meta: p.Meta, Spec: model.PolicySpec{Type: model.PolicyGlobalRateLimit, GlobalRateLimit: &bad}})
+	for _, f := range []string{"spec.globalRateLimit.descriptors[0]", "spec.globalRateLimit.status", "spec.globalRateLimit.domain"} {
+		if !strings.Contains(fmt.Sprint(es), f) {
+			t.Errorf("no error on %s: %v", f, es)
+		}
+	}
+}

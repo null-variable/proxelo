@@ -1655,6 +1655,56 @@
         "entries"
       ]
     },
+    "GlobalRateLimitPolicy": {
+      "type": "object",
+      "description": "GlobalRateLimitPolicy asks an Envoy rate limit service (the envoy.service.ratelimit.v3 gRPC API, such as envoyproxy/ratelimit) about each request after the local limits, so every proxy shares the counts. Over the limit the request gets status with the service's response headers; a failed or late call lets it through unless failureModeDeny. The closest policy applies.",
+      "properties": {
+        "descriptors": {
+          "type": "array",
+          "description": "Each a list of entries; a descriptor with an entry whose value expands to \"\" is not sent.",
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/$defs/RateLimitEntry"
+            }
+          }
+        },
+        "domain": {
+          "type": "string"
+        },
+        "failureModeDeny": {
+          "type": "boolean",
+          "description": "A failed or late call answers 500 instead of letting the request pass."
+        },
+        "status": {
+          "type": "integer",
+          "description": "Default 429.",
+          "minimum": 0
+        },
+        "timeout": {
+          "type": "string",
+          "description": "For the whole call. Default 20ms."
+        },
+        "upstream": {
+          "type": "string",
+          "description": "The service's upstream, spoken to in HTTP/2: h2c, or over TLS when the upstream has tls.",
+          "x-ref": "upstreams"
+        }
+      },
+      "x-order": [
+        "upstream",
+        "domain",
+        "descriptors",
+        "timeout",
+        "failureModeDeny",
+        "status"
+      ],
+      "required": [
+        "upstream",
+        "domain",
+        "descriptors"
+      ]
+    },
     "HTTPSettings": {
       "type": "object",
       "description": "HTTPSettings are nginx's core per-location settings. An unset field is inherited; unset everywhere it is nginx's default.",
@@ -3360,6 +3410,11 @@
           "$ref": "#/$defs/ForwardAuthPolicy",
           "x-nullable": true
         },
+        "globalRateLimit": {
+          "$ref": "#/$defs/GlobalRateLimitPolicy",
+          "description": "Type globalRateLimit.",
+          "x-nullable": true
+        },
         "headers": {
           "$ref": "#/$defs/HeadersPolicy",
           "x-nullable": true
@@ -3407,7 +3462,8 @@
             "wasm",
             "waf",
             "filters",
-            "tracing"
+            "tracing",
+            "globalRateLimit"
           ]
         },
         "waf": {
@@ -3437,7 +3493,8 @@
         "wasm",
         "waf",
         "filters",
-        "tracing"
+        "tracing",
+        "globalRateLimit"
       ],
       "required": [
         "type"
@@ -3688,6 +3745,27 @@
       "x-order": [
         "size",
         "timeout"
+      ]
+    },
+    "RateLimitEntry": {
+      "type": "object",
+      "description": "RateLimitEntry is one descriptor entry.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "description": "A template, such as \"$remote_addr\" or \"$http_x_api_key\"."
+        }
+      },
+      "x-order": [
+        "key",
+        "value"
+      ],
+      "required": [
+        "key",
+        "value"
       ]
     },
     "RateLimitPolicy": {

@@ -138,7 +138,16 @@ exported and dropped.
 Access policies run in nginx's order once the route is chosen:
 `rateLimit` (a leaky bucket per key with burst, delay or noDelay, as
 limit_req) and `connLimit` (requests in progress per key, as limit_conn),
-each policy one zone shared by the routes it applies to; `ipAccess` allow
+each policy one zone shared by the routes it applies to; then
+`globalRateLimit`, which asks an Envoy rate limit service (the
+`envoy.service.ratelimit.v3` gRPC API, such as envoyproxy/ratelimit) on an
+upstream, over h2c or HTTP/2 over TLS, so every proxy shares the counts.
+Its `descriptors` are lists of `key` and template `value` entries, and one
+whose value expands to nothing is not sent. Over the limit the request gets
+`status` (429) with the service's response headers; a call that fails or
+takes longer than `timeout` (20ms) lets the request through unless
+`failureModeDeny`. `proxelo_global_rate_limit_total{result}` counts the
+answers; `ipAccess` allow
 and deny rules, the first match deciding; `basicAuth` with inline users
 hashed by htpasswd or openssl passwd; and `forwardAuth`, which asks an
 upstream about each request as auth_request does and can copy its response

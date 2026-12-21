@@ -189,6 +189,8 @@ func (st *site) effective(all []*model.Policy) effect {
 			}
 		case model.PolicyForwardAuth:
 			a.ForwardAuth = st.forwardAuth(p)
+		case model.PolicyGlobalRateLimit:
+			a.GlobalRateLimit = st.globalRateLimit(p)
 		case model.PolicyJWT:
 			if j := p.Spec.JWT; j != nil {
 				a.Jwt = &snapshotv1.Jwt{
@@ -210,7 +212,7 @@ func (st *site) effective(all []*model.Policy) effect {
 			}
 		}
 	}
-	if len(a.RateLimits) > 0 || len(a.ConnLimits) > 0 || len(a.Rules) > 0 || a.BasicAuth != nil || a.ForwardAuth != nil || a.Jwt != nil || a.Oidc != nil || len(a.Wasm) > 0 {
+	if len(a.RateLimits) > 0 || len(a.ConnLimits) > 0 || len(a.Rules) > 0 || a.BasicAuth != nil || a.ForwardAuth != nil || a.GlobalRateLimit != nil || a.Jwt != nil || a.Oidc != nil || len(a.Wasm) > 0 {
 		e.access = a
 	}
 	e.response, e.request = resp.ops(), req.ops()
@@ -287,6 +289,29 @@ func (st *site) connZone(p *model.Policy) (uint32, bool) {
 	})
 	st.zones.conn[p.ID] = i
 	return i, true
+}
+
+func (st *site) globalRateLimit(p *model.Policy) *snapshotv1.GlobalRateLimit {
+	g := p.Spec.GlobalRateLimit
+	if g == nil {
+		return nil
+	}
+	ui, ok := st.upstreams.resolve(st.c, fmt.Sprintf("policies[%s].spec.globalRateLimit.upstream", p.ID), "upstream", g.Upstream)
+	if !ok {
+		return nil
+	}
+	out := &snapshotv1.GlobalRateLimit{
+		Upstream: ui, Domain: g.Domain, TimeoutMs: millis(g.Timeout),
+		FailureModeDeny: g.FailureModeDeny, Status: g.Status,
+	}
+	for _, d := range g.Descriptors {
+		ds := &snapshotv1.RateLimitDescriptor{}
+		for _, e := range d {
+			ds.Entries = append(ds.Entries, &snapshotv1.RateLimitEntry{Key: e.Key, Value: e.Value})
+		}
+		out.Descriptors = append(out.Descriptors, ds)
+	}
+	return out
 }
 
 func (st *site) forwardAuth(p *model.Policy) *snapshotv1.ForwardAuth {
@@ -564,7 +589,7 @@ func (st *site) accessSettings(r *model.Route, out *snapshotv1.Route, h model.HT
 		pols := st.resolvePolicies(at, l.Policies)
 		for i, p := range pols {
 			switch p.Spec.Type {
-			case model.PolicyIPAccess, model.PolicyBasicAuth, model.PolicyJWT, model.PolicyOIDC, model.PolicyForwardAuth,
+			case model.PolicyIPAccess, model.PolicyBasicAuth, model.PolicyJWT, model.PolicyOIDC, model.PolicyForwardAuth, model.PolicyGlobalRateLimit,
 				model.PolicyRateLimit, model.PolicyConnLimit, model.PolicyWasm, model.PolicyWAF:
 			default:
 				st.c.add(fmt.Sprintf("%s[%d]", at, i), "%s policy %q does not apply inside limitExcept", p.Spec.Type, p.ID)

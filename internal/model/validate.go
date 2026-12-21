@@ -616,6 +616,8 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		PolicyWAF:         s.WAF != nil,
 		PolicyFilters:     s.Filters != nil,
 		PolicyTracing:     s.Tracing != nil,
+
+		PolicyGlobalRateLimit: s.GlobalRateLimit != nil,
 	}
 	for _, t := range slices.Sorted(maps.Keys(set)) {
 		if set[t] && t != s.Type {
@@ -736,6 +738,35 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 			if !knownPasswordHash(u.Hash) {
 				es.add(p+".hash", "must be a bcrypt, $apr1$, $1$, $5$, $6$, $argon2id$, {SHA}, {SSHA} or {SCRYPT} hash")
 			}
+		}
+	case PolicyGlobalRateLimit:
+		g := s.GlobalRateLimit
+		if g.Upstream == "" {
+			es.add("spec.globalRateLimit.upstream", "is required")
+		}
+		if g.Domain == "" {
+			es.add("spec.globalRateLimit.domain", "is required")
+		}
+		checkOneLine(es, "spec.globalRateLimit.domain", g.Domain)
+		if len(g.Descriptors) == 0 {
+			es.add("spec.globalRateLimit.descriptors", "needs at least one")
+		}
+		for i, d := range g.Descriptors {
+			at := fmt.Sprintf("spec.globalRateLimit.descriptors[%d]", i)
+			if len(d) == 0 {
+				es.add(at, "needs at least one entry")
+			}
+			for j, e := range d {
+				if e.Key == "" {
+					es.add(fmt.Sprintf("%s[%d].key", at, j), "is required")
+				}
+				checkOneLine(es, fmt.Sprintf("%s[%d].key", at, j), e.Key)
+				checkOneLine(es, fmt.Sprintf("%s[%d].value", at, j), e.Value)
+			}
+		}
+		checkDuration(es, "spec.globalRateLimit.timeout", g.Timeout)
+		if g.Status != 0 && (g.Status < 400 || g.Status > 599) {
+			es.add("spec.globalRateLimit.status", "must be 400 to 599")
 		}
 	case PolicyForwardAuth:
 		f := s.ForwardAuth

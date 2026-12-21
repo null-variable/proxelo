@@ -1867,6 +1867,8 @@ const (
 	PolicyWAF         PolicyType = "waf"
 	PolicyFilters     PolicyType = "filters"
 	PolicyTracing     PolicyType = "tracing"
+	// The Envoy rate limit service shared by all proxies decides.
+	PolicyGlobalRateLimit PolicyType = "globalRateLimit"
 )
 
 // PolicySpec carries the settings for Type and nothing else.
@@ -1889,6 +1891,37 @@ type PolicySpec struct {
 	WAF         *WAFPolicy         `json:"waf,omitempty"`
 	Filters     *FiltersPolicy     `json:"filters,omitempty"`
 	Tracing     *TracingPolicy     `json:"tracing,omitempty"`
+	// Type globalRateLimit.
+	GlobalRateLimit *GlobalRateLimitPolicy `json:"globalRateLimit,omitempty"`
+}
+
+// GlobalRateLimitPolicy asks an Envoy rate limit service (the
+// envoy.service.ratelimit.v3 gRPC API, such as envoyproxy/ratelimit) about
+// each request after the local limits, so every proxy shares the counts.
+// Over the limit the request gets status with the service's response
+// headers; a failed or late call lets it through unless failureModeDeny.
+// The closest policy applies.
+type GlobalRateLimitPolicy struct {
+	// The service's upstream, spoken to in HTTP/2: h2c, or over TLS when the
+	// upstream has tls.
+	Upstream string `json:"upstream"`
+	Domain   string `json:"domain"`
+	// Each a list of entries; a descriptor with an entry whose value expands
+	// to "" is not sent.
+	Descriptors [][]RateLimitEntry `json:"descriptors"`
+	// For the whole call. Default 20ms.
+	Timeout string `json:"timeout,omitempty"`
+	// A failed or late call answers 500 instead of letting the request pass.
+	FailureModeDeny bool `json:"failureModeDeny,omitempty"`
+	// Default 429.
+	Status uint32 `json:"status,omitempty"`
+}
+
+// RateLimitEntry is one descriptor entry.
+type RateLimitEntry struct {
+	Key string `json:"key"`
+	// A template, such as "$remote_addr" or "$http_x_api_key".
+	Value string `json:"value"`
 }
 
 // TracingPolicy records an OpenTelemetry span for each request and sends
@@ -3047,6 +3080,9 @@ func Refs(r Resource) []Ref {
 	case *Policy:
 		if f := r.Spec.ForwardAuth; f != nil {
 			add(UpstreamKind, "spec.forwardAuth.upstream", f.Upstream)
+		}
+		if g := r.Spec.GlobalRateLimit; g != nil {
+			add(UpstreamKind, "spec.globalRateLimit.upstream", g.Upstream)
 		}
 	}
 	return out
