@@ -2350,6 +2350,19 @@ func TestListenerQuic(t *testing.T) {
 	if es := model.Validate(l); es != nil {
 		t.Errorf("valid quic: %v", es)
 	}
+	// HTTP/3 takes only the groups its QUIC provider has.
+	l.Spec.TLS.Groups = "X25519MLKEM768:x25519:P-256"
+	if es := model.Validate(l); es != nil {
+		t.Errorf("quic groups: %v", es)
+	}
+	l.Spec.TLS.Groups = "X25519:ffdhe2048"
+	if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, "spec.tls.groups: ffdhe2048 is not available for HTTP/3") {
+		t.Errorf("ffdhe2048 over quic: %q", got)
+	}
+	l.Spec.HTTP3, l.Spec.QUIC = false, nil
+	if es := model.Validate(l); es != nil {
+		t.Errorf("ffdhe2048 over tcp: %v", es)
+	}
 }
 
 func TestDynamicUpstreams(t *testing.T) {

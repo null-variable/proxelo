@@ -215,8 +215,11 @@ type ListenerTLS struct {
 	Ciphersuites string `json:"ciphersuites,omitempty"`
 	// Server cipher order over the client's (nginx ssl_prefer_server_ciphers).
 	PreferServerCiphers bool `json:"preferServerCiphers,omitempty"`
-	// Key exchange groups, e.g. "X25519:prime256v1" (nginx ssl_ecdh_curve).
-	// Empty: OpenSSL's.
+	// Key exchange groups, e.g. "X25519:prime256v1" (nginx ssl_ecdh_curve),
+	// for TCP and HTTP/3. Empty: the defaults, which prefer the hybrid
+	// post-quantum X25519MLKEM768. HTTP/3 takes X25519MLKEM768,
+	// SecP256r1MLKEM768, MLKEM768, MLKEM1024, X25519, prime256v1 and
+	// secp384r1.
 	Groups string `json:"groups,omitempty"`
 	// Refuse session tickets (nginx ssl_session_tickets off).
 	NoSessionTickets bool `json:"noSessionTickets,omitempty"`

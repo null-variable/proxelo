@@ -117,6 +117,10 @@ func Validate(r Resource) FieldErrors {
 	return es
 }
 
+// quicGroups are the key exchange groups HTTP/3 takes, lowercased, as the
+// proxy's QUIC provider names them (OpenSSL names and aliases).
+var quicGroups = []string{"x25519mlkem768", "secp256r1mlkem768", "mlkem768", "mlkem1024", "x25519", "prime256v1", "secp256r1", "p-256", "secp384r1", "p-384"}
+
 // TLSVersions maps ListenerTLS.MinVersion values.
 var TLSVersions = []string{"1.0", "1.1", "1.2", "1.3"}
 
@@ -199,6 +203,13 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 	}
 	if s.HTTP3 && s.TLS == nil {
 		es.add("spec.http3", "requires tls")
+	}
+	if s.HTTP3 && s.TLS != nil {
+		for g := range strings.SplitSeq(s.TLS.Groups, ":") {
+			if g != "" && !slices.Contains(quicGroups, strings.ToLower(g)) {
+				es.add("spec.tls.groups", "%s is not available for HTTP/3; use X25519MLKEM768, SecP256r1MLKEM768, MLKEM768, MLKEM1024, X25519, prime256v1 or secp384r1", g)
+			}
+		}
 	}
 	if s.HTTP2MaxStreams != 0 && !s.HTTP2 {
 		es.add("spec.http2MaxStreams", "requires http2")
