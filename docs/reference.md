@@ -601,18 +601,22 @@ changed.
   - The Gateway is `Programmed` once its Service has an address and a proxy
     is available. When the Gateway goes, or leaves Proxelo's class, the
     objects and the pool's token go too.
-- **Gateway API conformance** (v1.3.0, [report](conformance/gateway-api-v1.3.0.yaml), rerun with
+- **Gateway API conformance** (v1.7.1, [report](conformance/gateway-api-v1.7.1.yaml), rerun with
   `test/gateway-api/run.sh`):
-  the `GATEWAY-HTTP`, `GATEWAY-GRPC` and `GATEWAY-TLS` core profiles pass,
-  as does UDPRoute, with the extended features listener isolation,
-  listeners on port 8080, static and empty Gateway addresses, method and
-  query matching, response header
-  modification, port, scheme and path redirects, host and path rewrites,
+  the `GATEWAY-HTTP`, `GATEWAY-GRPC`, `GATEWAY-TLS`, `GATEWAY-TCP` and
+  `GATEWAY-UDP` core profiles pass, with the extended features listener
+  isolation, listeners on port 8080, static and empty Gateway addresses,
+  method and query matching, response header
+  modification, port, scheme and path redirects (301, 302, 303, 307 and
+  308), host and path rewrites,
   `parentRef` ports (and routes refused for a port no listener has),
   WebSocket and h2c backends, request mirrors (several, and by
-  percentage), request and backend timeouts, and header modification per
+  percentage), request and backend timeouts, retries on status codes and
+  connection errors, and header modification per
   backend, and with proxies per Gateway, infrastructure labels and
-  annotations. gRPC clients reach plain HTTP listeners over h2c.
+  annotations. gRPC clients reach plain HTTP listeners over h2c. A Gateway
+  with a `parametersRef` or without an accepted listener is not accepted;
+  status conditions other controllers set are kept.
 
 ## API
 

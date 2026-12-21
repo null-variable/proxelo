@@ -162,9 +162,16 @@ func (b *builder) config() model.Config {
 		c.Sites = append(c.Sites, s.site)
 	}
 	for _, st := range sortedValues(b.streams) {
-		if len(st.st.Spec.Routes) > 0 {
-			c.Streams = append(c.Streams, st.st)
+		if len(st.st.Spec.Routes) == 0 {
+			if st.st.Spec.Address == "" {
+				continue
+			}
+			// An accepted listener whose routes all failed still holds its
+			// port: sessions are closed rather than refused.
+			empty := ""
+			st.st.Spec.Return = &empty
 		}
+		c.Streams = append(c.Streams, st.st)
 	}
 	for _, u := range sortedValues(b.upstreams) {
 		c.Upstreams = append(c.Upstreams, u)

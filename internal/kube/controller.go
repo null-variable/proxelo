@@ -520,19 +520,20 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 				}
 			}
 		}
-		allOK := r.invalid.ok()
+		rejected := r.rejected()
+		allOK := rejected.ok()
 		for _, l := range r.listeners {
 			prev := listenerConds(g.Status.Listeners, l.name)
 			ls := listenerStatus{Name: l.name, SupportedKinds: l.kinds, AttachedRoutes: l.attached}
 			if ls.SupportedKinds == nil {
 				ls.SupportedKinds = []routeGroupKind{}
 			}
-			ls.Conditions = []condition{
+			ls.Conditions = append([]condition{
 				condOf("Accepted", l.accepted, "Accepted", gen, prev),
 				condOf("ResolvedRefs", l.refs, "ResolvedRefs", gen, prev),
 				condOf("Programmed", l.programmed, "Programmed", gen, prev),
 				cond("Conflicted", false, "NoConflicts", "", gen, prev),
-			}
+			}, foreign(prev, listenerCondTypes)...)
 			allOK = allOK && l.accepted.ok() && l.refs.ok() && l.programmed.ok()
 			st.Listeners = append(st.Listeners, ls)
 		}
@@ -540,14 +541,14 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		// Accepted (reason ListenersNotValid) and Programmed with the rest.
 		acc := cond("Accepted", true, "Accepted", "", gen, g.Status.Conditions)
 		switch {
-		case !r.invalid.ok():
-			acc = condOf("Accepted", r.invalid, "Accepted", gen, g.Status.Conditions)
+		case !rejected.ok():
+			acc = condOf("Accepted", rejected, "Accepted", gen, g.Status.Conditions)
 		case !allOK:
 			acc = cond("Accepted", true, "ListenersNotValid", "some listeners have problems; see their conditions", gen, g.Status.Conditions)
 		}
 		prog := problem{}
-		if !r.invalid.ok() {
-			prog = problem{"Invalid", r.invalid.message}
+		if !rejected.ok() {
+			prog = problem{"Invalid", rejected.message}
 		}
 		switch {
 		case ownProxies:
@@ -560,10 +561,10 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		if static, _ := staticAddresses(&g); prog.ok() && len(static) > 0 {
 			prog = unbound(static, st.Addresses)
 		}
-		st.Conditions = []condition{
+		st.Conditions = append([]condition{
 			acc,
 			condOf("Programmed", prog, "Programmed", gen, g.Status.Conditions),
-		}
+		}, foreign(g.Status.Conditions, gatewayCondTypes)...)
 		if sameGatewayStatus(g.Status, st) {
 			continue
 		}
@@ -628,6 +629,24 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// The condition types Proxelo writes on Gateways and their listeners;
+// others belong to other controllers and are kept as they are.
+var (
+	gatewayCondTypes  = []string{"Accepted", "Programmed"}
+	listenerCondTypes = []string{"Accepted", "ResolvedRefs", "Programmed", "Conflicted"}
+)
+
+// foreign are the conditions in cs whose type is not one of ours.
+func foreign(cs []condition, ours []string) []condition {
+	var out []condition
+	for _, c := range cs {
+		if !slices.Contains(ours, c.Type) {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 func condOf(typ string, p problem, okReason string, gen int64, prev []condition) condition {

@@ -134,8 +134,13 @@ type gateway struct {
 		} `json:"addresses,omitempty"`
 		// Labels and annotations for what runs the Gateway.
 		Infrastructure *struct {
-			Labels      map[string]string `json:"labels,omitempty"`
-			Annotations map[string]string `json:"annotations,omitempty"`
+			Labels        map[string]string `json:"labels,omitempty"`
+			Annotations   map[string]string `json:"annotations,omitempty"`
+			ParametersRef *struct {
+				Group string `json:"group"`
+				Kind  string `json:"kind"`
+				Name  string `json:"name"`
+			} `json:"parametersRef,omitempty"`
 		} `json:"infrastructure,omitempty"`
 	} `json:"spec"`
 	Status gatewayStatus `json:"status"`

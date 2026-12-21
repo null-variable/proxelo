@@ -486,11 +486,15 @@ func TestStreamsAndGRPC(t *testing.T) {
 			{"name":"dns","port":5353,"protocol":"UDP"},
 			{"name":"grpc","port":9443,"protocol":"HTTPS","tls":{"certificateRefs":[{"name":"shop-tls"}]}},
 			{"name":"bad","port":8444,"protocol":"TLS","tls":{"mode":"Terminate"}},
+			{"name":"gone","port":8445,"protocol":"TLS","tls":{"mode":"Passthrough"}},
 			{"name":"web","port":8443,"protocol":"HTTPS","tls":{"certificateRefs":[{"name":"shop-tls"}]}}]}}`),
 	}
 	api.objects["/apis/gateway.networking.k8s.io/v1alpha2/tlsroutes"] = []any{
 		obj(t, `{"metadata":{"namespace":"shop","name":"a","creationTimestamp":"2027-01-01T00:00:00Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"hostnames":["a.example.com","*.b.example.com"],"rules":[{"backendRefs":[{"name":"api","port":8080}]}]}}`),
 		obj(t, `{"metadata":{"namespace":"shop","name":"rest","creationTimestamp":"2027-01-01T00:00:01Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`),
+		// Its only backend does not exist: the port stays bound and closes
+		// sessions.
+		obj(t, `{"metadata":{"namespace":"shop","name":"nobackend"},"spec":{"parentRefs":[{"name":"l4","sectionName":"gone"}],"rules":[{"backendRefs":[{"name":"nonexistent","port":443}]}]}}`),
 		obj(t, `{"metadata":{"namespace":"shop","name":"dup","creationTimestamp":"2027-01-01T00:00:02Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"hostnames":["a.example.com"],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`),
 	}
 	api.objects["/apis/gateway.networking.k8s.io/v1alpha2/tcproutes"] = []any{
@@ -525,8 +529,11 @@ func TestStreamsAndGRPC(t *testing.T) {
 			t.Errorf("stream %s not managed", s.ID)
 		}
 	}
-	if len(streams) != 3 {
+	if len(streams) != 4 {
 		t.Fatalf("streams = %v", keys(streams))
+	}
+	if s := streams["0.0.0.0:8445"]; s == nil || len(s.Spec.Routes) != 0 || s.Spec.Return == nil || *s.Spec.Return != "" {
+		t.Errorf("stream without a route = %+v", s)
 	}
 	// The passthrough stream shares 8443 with the HTTPS listener, which
 	// hands it the connections it routes by SNI.
@@ -587,6 +594,69 @@ func TestStreamsAndGRPC(t *testing.T) {
 	}
 	if rpc := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/grpcroutes/rpc/status"]); !strings.Contains(rpc, `"reason":"Accepted","status":"True"`) {
 		t.Errorf("grpc status = %s", rpc)
+	}
+}
+
+// TestGatewayRejected: a Gateway with no accepted listener or with a
+// parametersRef is not accepted and gets no listener of its own;
+// conditions of types other controllers set stay as they are; a TLS
+// listener that is not accepted takes no route kind.
+func TestGatewayRejected(t *testing.T) {
+	ctx := context.Background()
+	api, k, st, _ := setup(t)
+	api.mu.Lock()
+	api.objects["/apis/networking.k8s.io/v1/ingresses"] = nil
+	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"bad","generation":1},"spec":{"gatewayClassName":"proxelo","listeners":[
+			{"name":"invalid","port":1111,"protocol":"INVALID"},
+			{"name":"term","port":8443,"protocol":"TLS","tls":{"mode":"Terminate"}}]},
+			"status":{"conditions":[{"type":"example.com/Other","status":"True","reason":"Seeded","observedGeneration":1,"lastTransitionTime":"2026-01-01T00:00:00Z"}],
+			"listeners":[{"name":"term","attachedRoutes":0,"supportedKinds":[],"conditions":[{"type":"example.com/Other","status":"True","reason":"Seeded","observedGeneration":1,"lastTransitionTime":"2026-01-01T00:00:00Z"}]}]}}`),
+		obj(t, `{"metadata":{"namespace":"shop","name":"params","generation":1},"spec":{"gatewayClassName":"proxelo",
+			"infrastructure":{"parametersRef":{"group":"invalid.io","kind":"InvalidParameters","name":"invalid"}},
+			"listeners":[{"name":"http","port":8081,"protocol":"HTTP"}]}}`),
+	}
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	status := func(name string) gatewayStatus {
+		var patch struct{ Status gatewayStatus }
+		if err := json.Unmarshal([]byte(mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/gateways/"+name+"/status"])), &patch); err != nil {
+			t.Fatal(err)
+		}
+		return patch.Status
+	}
+	conds := func(cs []condition) string {
+		var out []string
+		for _, c := range cs {
+			out = append(out, c.Type+"="+c.Status+"/"+c.Reason)
+		}
+		return strings.Join(out, " ")
+	}
+	bad := status("bad")
+	if got := conds(bad.Conditions); got != "Accepted=False/ListenersNotValid Programmed=False/Invalid example.com/Other=True/Seeded" {
+		t.Errorf("bad = %s", got)
+	}
+	for _, l := range bad.Listeners {
+		if len(l.SupportedKinds) != 0 || l.Conditions[0].Status != "False" {
+			t.Errorf("listener %s: kinds %v, %s", l.Name, l.SupportedKinds, conds(l.Conditions))
+		}
+		if l.Name == "term" && !strings.HasSuffix(conds(l.Conditions), "example.com/Other=True/Seeded") {
+			t.Errorf("term lost the foreign condition: %s", conds(l.Conditions))
+		}
+	}
+	if got := conds(status("params").Conditions); got != "Accepted=False/InvalidParameters Programmed=False/Invalid" {
+		t.Errorf("params = %s", got)
+	}
+	head, err := st.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, l := range head.Listeners {
+		if strings.Contains(l.Spec.Address, ":8081") {
+			t.Errorf("the rejected Gateway got listener %s", l.Spec.Address)
+		}
 	}
 }
 
@@ -915,7 +985,8 @@ func TestIsolate(t *testing.T) {
 	for i, want := range [][]string{
 		{"bar.com"},
 		{"*.example.com", "x.example.com"},
-		{"x.foo.example.com"},
+		// The route's *.example.com narrows to the listener's wildcard.
+		{"*.foo.example.com", "x.foo.example.com"},
 		{"abc.foo.example.com"},
 	} {
 		if got := isolate(all[i], hostnames(all[i].spec.Hostname, hosts), all); !slices.Equal(got, want) {

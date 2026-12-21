@@ -101,7 +101,7 @@ func (k *Controller) infra(ctx context.Context, w *world, gws map[string]*gatewa
 	for i := range w.gateways {
 		g := &w.gateways[i]
 		r, ok := gws[g.Metadata.key()]
-		if !ok || !r.invalid.ok() {
+		if !ok || !r.rejected().ok() {
 			continue
 		}
 		name, pool := infraName(g), gatewayPool(g)

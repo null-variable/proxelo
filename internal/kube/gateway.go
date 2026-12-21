@@ -25,6 +25,18 @@ type gatewayResult struct {
 	listeners []listenerResult
 }
 
+// rejected is why the Gateway is not accepted: its own problem, or that
+// none of its listeners is.
+func (r *gatewayResult) rejected() problem {
+	if !r.invalid.ok() {
+		return r.invalid
+	}
+	if !slices.ContainsFunc(r.listeners, func(l listenerResult) bool { return l.accepted.ok() }) {
+		return problem{"ListenersNotValid", "no listener is accepted; see their conditions"}
+	}
+	return problem{}
+}
+
 // staticAddresses are the IP addresses a Gateway asks for; an address
 // with an empty value asks for one assigned as usual, which is what no
 // address does too. Any other type makes the Gateway not accepted.
@@ -145,6 +157,12 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 			res.invalid = p
 			continue
 		}
+		// Proxelo takes no parameters for a Gateway's infrastructure.
+		if inf := g.Spec.Infrastructure; inf != nil && inf.ParametersRef != nil {
+			pr := inf.ParametersRef
+			res.invalid = problem{"InvalidParameters", fmt.Sprintf("parametersRef %s/%s %s is not supported", pr.Group, pr.Kind, pr.Name)}
+			continue
+		}
 		for _, ls := range g.Spec.Listeners {
 			lr, a, ok := b.gatewayListener(g, ls)
 			if ok {
@@ -227,6 +245,8 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 		a.l = l
 	case "TLS":
 		if ls.TLS == nil || ls.TLS.Mode != "Passthrough" {
+			// Not accepted, so it takes no route kind.
+			lr.kinds = nil
 			lr.accepted = problem{"UnsupportedValue", "TLS listeners need tls.mode Passthrough; use HTTPS to terminate TLS"}
 			return lr, a, false
 		}
@@ -390,10 +410,11 @@ func specificity(h string) int {
 	return 1 << 20
 }
 
-// wildMatch reports whether the wildcard pattern "*.x" covers host.
+// wildMatch reports whether the wildcard pattern "*.x" covers host, a
+// name or a narrower wildcard ("*.example.com" under "*.com").
 func wildMatch(pattern, host string) bool {
 	suffix, ok := strings.CutPrefix(pattern, "*")
-	return ok && strings.HasSuffix(host, suffix) && len(host) > len(suffix) && !strings.HasPrefix(host, "*")
+	return ok && strings.HasSuffix(host, suffix) && len(host) > len(suffix) && host != pattern
 }
 
 // attach finds the accepted listeners a route of kind is a child of and
