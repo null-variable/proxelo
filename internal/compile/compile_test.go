@@ -391,7 +391,8 @@ func TestValidateUpstreamFeatures(t *testing.T) {
 		{Targets: []model.Target{{Address: "a:1"}}, HealthCheck: &model.HealthCheck{Statuses: []string{"399-200"}}},
 		{Targets: []model.Target{{Address: "a:1"}}, HealthCheck: &model.HealthCheck{Type: model.HealthTCP, Path: "/"}},
 		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{}},
-		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"dns.local"}}},
+		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"dns..local"}}},
+		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"dns.local:0"}}},
 		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"10.0.0.53"}, Timeout: "soon"}},
 		{Targets: []model.Target{{Address: "a:1", Resolve: true}}, Resolver: &model.Resolver{Servers: []string{"10.0.0.53"}, IPv4: &off, IPv6: &off}},
 		{Targets: []model.Target{{Address: "a:1"}}, Balancing: model.Balancing{Algorithm: model.LeastTime, Metric: "fastest"}},
@@ -401,7 +402,7 @@ func TestValidateUpstreamFeatures(t *testing.T) {
 	}
 	ok := &model.Upstream{Meta: model.Meta{ID: "up_x", Name: "x"}, Spec: model.UpstreamSpec{
 		Targets:  []model.Target{{Address: "a:1", Resolve: true}},
-		Resolver: &model.Resolver{Servers: []string{"10.0.0.53", "[::1]:5353"}, Valid: "10s", Timeout: "2s", IPv6: &off},
+		Resolver: &model.Resolver{Servers: []string{"10.0.0.53", "[::1]:5353", "kube-dns.kube-system.svc.cluster.local", "dns:5353"}, Valid: "10s", Timeout: "2s", IPv6: &off},
 	}}
 	if es := model.Validate(ok); es != nil {
 		t.Errorf("resolver: %v", es)
@@ -1506,10 +1507,14 @@ func TestCompileRewriteSteps(t *testing.T) {
 		t.Errorf("break, rule = %v, %v", rw[1], rw[2])
 	}
 
-	// A set variable may not also be a lookup.
+	// set may overwrite a lookup, as in nginx: the name stays a lookup.
 	cfg.Lookups = []*model.Lookup{{Meta: meta("lk_who", "who"), Spec: model.LookupSpec{Type: model.LookupMap, Source: "$host", Map: &model.MapTable{Default: "x"}}}}
-	if _, err := Compile(cfg, 2); err == nil || !strings.Contains(err.Error(), "$who is also a set variable") {
-		t.Errorf("err = %v", err)
+	snap, err = Compile(cfg, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(snap.GetVariables(), "who") || len(snap.GetLookups()) != 1 {
+		t.Errorf("variables = %v, lookups = %v", snap.GetVariables(), snap.GetLookups())
 	}
 }
 
@@ -2355,9 +2360,15 @@ func TestListenerQuic(t *testing.T) {
 	if es := model.Validate(l); es != nil {
 		t.Errorf("quic groups: %v", es)
 	}
-	l.Spec.TLS.Groups = "X25519:ffdhe2048"
-	if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, "spec.tls.groups: ffdhe2048 is not available for HTTP/3") {
-		t.Errorf("ffdhe2048 over quic: %q", got)
+	// Groups only TCP has are left out of HTTP/3, as in nginx's
+	// ssl_ecdh_curve shared by both; a list with none HTTP/3 has is refused.
+	l.Spec.TLS.Groups = "X25519:ffdhe2048:secp521r1"
+	if es := model.Validate(l); es != nil {
+		t.Errorf("tcp-only groups beside x25519: %v", es)
+	}
+	l.Spec.TLS.Groups = "ffdhe2048:secp521r1"
+	if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, "spec.tls.groups: none is available for HTTP/3") {
+		t.Errorf("tcp-only groups over quic: %q", got)
 	}
 	l.Spec.HTTP3, l.Spec.QUIC = false, nil
 	if es := model.Validate(l); es != nil {

@@ -26,7 +26,8 @@ picks it up without a reload.
 ## Why Proxelo
 
 - **Bring your nginx or Caddy config.** `POST /api/v1/import/nginx` turns
-  `nginx -T` output (or a tarball of `/etc/nginx`) into resources, and
+  `nginx -T` output, a single `nginx.conf` or a tarball of `/etc/nginx` into
+  resources, and
   `POST /api/v1/import/caddy` does the same for a Caddyfile, each with a
   report naming every directive, its file and line, and how it was converted. 597 of
   nginx's 783 directives are implemented, 19 partly; a

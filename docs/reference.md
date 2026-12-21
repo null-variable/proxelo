@@ -217,8 +217,9 @@ bodies are never captured. Group members tap only sites they can read.
 
 ## Importing from nginx
 
-`POST /api/v1/import/nginx` takes `nginx -T` output, or a `.tar`, `.tar.gz` or
-`.zip` of the configuration directory (certificates, htpasswd and map/geo
+`POST /api/v1/import/nginx` takes `nginx -T` output, a single `nginx.conf`
+(read as `/etc/nginx/nginx.conf`; files it includes are reported missing), or
+a `.tar`, `.tar.gz` or `.zip` of the configuration directory (certificates, htpasswd and map/geo
 include files are read from it; symbolic and hard links such as
 `sites-enabled/*` are followed inside the archive, and an absolute include
 like `/etc/nginx/conf.d/*.conf` also matches the archive's own `conf.d/`), and
@@ -226,7 +227,12 @@ opens a change set holding the converted
 resources: servers become listeners and sites, locations routes, upstream
 blocks upstreams, `stream` servers streams, and directive groups (headers,
 allow/deny, limits, auth, logging, gzip, real IP) policies, with nginx's
-inheritance of array directives kept. The response carries a report with
+inheritance of array directives kept. Common third-party modules convert
+too: ngx_brotli and zstd-nginx-module become encodings of the compression
+policy, and headers-more's `more_set_headers` and `more_clear_headers` a
+headers policy (Server and Date stay the proxy's; `server_tokens off` hides
+the version). `http2` and `http3` at the `http` level apply to every server,
+and `set` may overwrite a `map` variable, as nginx allows. The response carries a report with
 every directive, its file and line, and one of four classes: converted,
 converted with a note, replaced by a built-in behavior, or unsupported.
 `?dryRun=true` returns the report and the resources without a change set.

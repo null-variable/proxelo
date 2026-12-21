@@ -191,6 +191,10 @@ type scope struct {
 	head      model.RequestHead
 	// http2_max_concurrent_streams (server level and above).
 	h2Streams uint32
+	// http2 and http3 on|off (server level and above); nil when not set.
+	// http2 on turns HTTP/2 on for the server's TLS listens, http3 off
+	// drops HTTP/3 from its quic listens.
+	h2, h3 *bool
 	// http3_hq, http3_stream_buffer_size and the quic_* settings (server
 	// level and above).
 	quic model.QUIC
@@ -199,8 +203,13 @@ type scope struct {
 	// add_header and add_trailer as set at this level or inherited
 	// (headers and trailers); *Inherit are add_header_inherit and
 	// add_trailer_inherit, "" for on.
-	addHeader                     []header
-	addTrailer                    []header
+	addHeader  []header
+	addTrailer []header
+	// more_set_headers and more_clear_headers (headers-more) of this level
+	// and the enclosing ones, outermost first: unlike add_header they add
+	// to the inherited ones.
+	moreSet                       []header
+	moreClear                     []string
 	headerInherit, trailerInherit string
 	setHeader                     []header
 	errorPages                    []model.ErrorPage
@@ -636,6 +645,8 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		}
 	case "add_header":
 		s.addHeader = append(slices.Clip(fresh(s, "add_header", s.addHeader)), header{arg(0), arg(1), arg(2) == "always"})
+	case "more_set_headers", "more_clear_headers":
+		return c.moreHeaders(d, s)
 	case "add_trailer":
 		s.addTrailer = append(slices.Clip(fresh(s, "add_trailer", s.addTrailer)), header{arg(0), arg(1), arg(2) == "always"})
 	case "add_header_inherit", "add_trailer_inherit":
@@ -850,6 +861,57 @@ func (c *converter) common(d *Directive, s *scope) bool {
 			}
 			g.Disable = strings.Join(res, "|")
 		}
+	case "brotli", "zstd":
+		// ngx_brotli and zstd-nginx-module: more dynamic encodings of the
+		// one compression policy, after gzip in the order they are turned
+		// on.
+		enc := map[string]string{"brotli": "br", "zstd": "zstd"}[d.Name]
+		if arg(0) == "on" {
+			if s.gzip == nil {
+				s.gzip = &model.CompressionPolicy{}
+			}
+			if !slices.Contains(s.gzip.Encodings, enc) {
+				s.gzip.Encodings = append(s.gzip.Encodings, enc)
+			}
+		} else if s.gzip != nil {
+			s.gzip.Encodings = slices.DeleteFunc(slices.Clone(s.gzip.Encodings), func(e string) bool { return e == enc })
+		}
+	case "brotli_comp_level", "zstd_comp_level":
+		if s.gzip == nil {
+			s.gzip = &model.CompressionPolicy{}
+		}
+		if d.Name == "zstd_comp_level" {
+			s.gzip.ZstdLevel = atou(arg(0))
+		} else {
+			l := atou(arg(0))
+			s.gzip.BrotliLevel = &l
+		}
+	case "brotli_types", "zstd_types", "brotli_min_length", "zstd_min_length":
+		// One policy holds one list of types and one minimum length for
+		// every encoding; gzip's are kept when they differ.
+		if s.gzip == nil {
+			s.gzip = &model.CompressionPolicy{}
+		}
+		g := s.gzip
+		if strings.HasSuffix(d.Name, "_types") {
+			if g.Types == nil {
+				g.Types = slices.Clone(d.Args)
+			} else if !slices.Equal(g.Types, d.Args) {
+				c.note(d, importer.ConvertedWithNote, "gzip_types applies to every encoding")
+				return true
+			}
+		} else if g.MinLength == "" {
+			g.MinLength = arg(0)
+		} else if g.MinLength != arg(0) {
+			c.note(d, importer.ConvertedWithNote, "gzip_min_length applies to every encoding")
+			return true
+		}
+	case "brotli_static", "zstd_static":
+		c.note(d, importer.Unsupported, "precompressed .br and .zst files are not served; gzip_static is")
+		return true
+	case "brotli_buffers", "brotli_window", "zstd_buffers":
+		c.note(d, importer.Replaced, "buffers are sized by the proxy")
+		return true
 	case "gzip_buffers", "gzip_window", "gzip_hash":
 		c.note(d, importer.Replaced, "buffers are sized by the proxy")
 		return true
@@ -1070,6 +1132,14 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		s.h2Streams = atou(arg(0))
 		c.note(d, importer.Converted, "")
 		return true
+	case "http2":
+		s.h2 = onOff(arg(0))
+		c.note(d, importer.Converted, "")
+		return true
+	case "http3":
+		s.h3 = onOff(arg(0))
+		c.note(d, importer.Converted, "")
+		return true
 	case "http3_hq":
 		s.quic.HQ = arg(0) == "on"
 		c.note(d, importer.Converted, "")
@@ -1218,6 +1288,52 @@ var builtinModules = map[string]bool{
 	"ngx_http_geoip_module.so":        true,
 	"ngx_stream_geoip_module.so":      true,
 	"ngx_http_xslt_filter_module.so":  true,
+}
+
+// moreHeaders reads headers-more's more_set_headers ('Name: value', for
+// every status) and more_clear_headers (names, "*" suffix for a prefix).
+// The -s and -t filters are not converted.
+func (c *converter) moreHeaders(d *Directive, s *scope) bool {
+	var specs []string
+	for i := 0; i < len(d.Args); i++ {
+		if d.Args[i] == "-s" || d.Args[i] == "-t" {
+			c.note(d, importer.Unsupported, "the -s and -t filters are not converted")
+			return true
+		}
+		specs = append(specs, d.Args[i])
+	}
+	if len(specs) == 0 {
+		c.note(d, importer.Unsupported, "needs a header")
+		return true
+	}
+	var set []header
+	var clear []string
+	for _, x := range specs {
+		name, value, _ := strings.Cut(x, ":")
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		switch {
+		case name == "" || strings.ContainsAny(name, " \t*"):
+			c.note(d, importer.Unsupported, "wildcard and malformed header names are not converted")
+			return true
+		case strings.EqualFold(name, "server") || strings.EqualFold(name, "date"):
+			// The proxy always sends its own; server_tokens off leaves
+			// the version out of Server.
+			c.note(d, importer.ConvertedWithNote, name+" is always sent by the proxy; server_tokens off hides the version")
+			continue
+		case d.Name == "more_clear_headers" || value == "":
+			clear = append(clear, name)
+		default:
+			set = append(set, header{name: name, value: value, always: true})
+		}
+	}
+	if len(set) == 0 && len(clear) == 0 {
+		return true
+	}
+	s.moreSet = append(slices.Clip(s.moreSet), set...)
+	s.moreClear = append(slices.Clip(s.moreClear), clear...)
+	s.set["more_headers"] = true
+	c.note(d, importer.Converted, "")
+	return true
 }
 
 // fresh returns cur, or nil on the level's first directive of family: a

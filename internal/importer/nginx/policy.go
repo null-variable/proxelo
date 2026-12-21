@@ -73,6 +73,28 @@ func (c *converter) scopePolicies(s *scope, parent scope) []string {
 		}
 		out = append(out, c.policy("headers", model.PolicySpec{Type: model.PolicyHeaders, Headers: h}))
 	}
+	// headers-more, after add_header: the level's own, or all of them when
+	// the level's add_header dropped the inherited response headers.
+	replaced := hset && len(parent.addHeader) > 0
+	if s.set["more_headers"] || replaced && len(s.moreSet) > 0 {
+		from := len(parent.moreSet)
+		if replaced {
+			from = 0
+		}
+		m := &model.HeadersPolicy{}
+		m.Response.Set = map[string]string{}
+		for _, x := range s.moreSet[from:] {
+			m.Response.Set[x.name] = x.value
+		}
+		m.Response.Always = len(m.Response.Set) > 0
+		if len(m.Response.Set) == 0 {
+			m.Response.Set = nil
+		}
+		m.Response.Remove = slices.Clone(s.moreClear[len(parent.moreClear):])
+		if m.Response.Set != nil || m.Response.Remove != nil {
+			out = append(out, c.policy("more-headers", model.PolicySpec{Type: model.PolicyHeaders, Headers: m}))
+		}
+	}
 	if s.set["access"] && len(s.rules) > 0 {
 		ip := &model.IPAccessPolicy{Rules: s.rules, Replace: len(parent.rules) > 0}
 		out = append(out, c.policy("ip-access", model.PolicySpec{Type: model.PolicyIPAccess, IPAccess: ip}))

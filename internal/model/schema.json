@@ -2528,7 +2528,7 @@
         },
         "groups": {
           "type": "string",
-          "description": "Key exchange groups, e.g. \"X25519:prime256v1\" (nginx ssl_ecdh_curve), for TCP and HTTP/3. Empty: the defaults, which prefer the hybrid post-quantum X25519MLKEM768. HTTP/3 takes X25519MLKEM768, SecP256r1MLKEM768, MLKEM768, MLKEM1024, X25519, prime256v1 and secp384r1."
+          "description": "Key exchange groups, e.g. \"X25519:prime256v1\" (nginx ssl_ecdh_curve), for TCP and HTTP/3. Empty: the defaults, which prefer the hybrid post-quantum X25519MLKEM768. HTTP/3 takes X25519MLKEM768, SecP256r1MLKEM768, MLKEM768, MLKEM1024, X25519, prime256v1 and secp384r1, and leaves the others out."
         },
         "maxVersion": {
           "type": "string",
@@ -3986,7 +3986,7 @@
         },
         "servers": {
           "type": "array",
-          "description": "Name server addresses, \"ip\" or \"ip:port\" (port 53 by default).",
+          "description": "Name servers, \"ip\", \"ip:port\", \"host\" or \"host:port\" (port 53 by default); a host name is looked up with the system resolver.",
           "items": {
             "type": "string"
           }

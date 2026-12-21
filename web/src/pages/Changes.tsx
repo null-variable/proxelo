@@ -120,10 +120,10 @@ type ImportSource = "nginx" | "caddy";
 const importSources: Record<ImportSource, { label: string; text: string; accept?: string; placeholder: string; pasteLabel: string }> = {
   nginx: {
     label: "nginx",
-    text: "Choose the configuration folder (such as /etc/nginx, with sites-enabled and conf.d), nginx -T output, or a .tar, .tar.gz or .zip of the folder. Browsers skip symlinks in a chosen folder, so for sites-enabled links upload nginx -T output or a tarball. Included files outside the upload are reported.",
+    text: "Choose the configuration folder (such as /etc/nginx, with sites-enabled and conf.d), nginx -T output, a single nginx.conf, or a .tar, .tar.gz or .zip of the folder. Browsers skip symlinks in a chosen folder, so for sites-enabled links upload nginx -T output or a tarball. Included files outside the upload are reported.",
     accept: ".conf,.txt,.tar,.tgz,.gz,.zip",
     placeholder: "# configuration file /etc/nginx/nginx.conf:\nevents {}\nhttp { ... }",
-    pasteLabel: "nginx -T output",
+    pasteLabel: "nginx -T output or nginx.conf",
   },
   caddy: {
     label: "Caddy",

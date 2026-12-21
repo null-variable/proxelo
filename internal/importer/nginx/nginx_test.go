@@ -126,6 +126,91 @@ func TestLoadModule(t *testing.T) {
 	}
 }
 
+// A single nginx.conf, without nginx -T's headers, is the main file; what
+// it includes is reported missing.
+func TestLoadSingleFile(t *testing.T) {
+	files, main, err := Load([]byte("include /etc/nginx/mime.types;\nevents {}\n"))
+	if err != nil || main != "/etc/nginx/nginx.conf" || len(files) != 1 {
+		t.Fatalf("%v %q %q", err, main, files)
+	}
+	if _, err := Parse(files, main); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Settings a common Kubernetes edge nginx.conf puts at the http level: http2
+// and http3 for every server, brotli and zstd beside gzip, headers-more, a
+// map a named fallback overwrites with set, and a resolver by name.
+func TestHTTPLevelEdgeSettings(t *testing.T) {
+	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
+http {
+    more_clear_headers Server X-Powered-By;
+    resolver kube-dns.kube-system.svc.cluster.local valid=30s;
+    http2 on;
+    http3 on;
+    gzip on; gzip_min_length 1; gzip_types text/css;
+    brotli on; brotli_comp_level 6; brotli_min_length 1; brotli_types text/css;
+    zstd on; zstd_comp_level 3; zstd_types text/plain;
+    map $host $upstream_host { default $host; }
+    map $host $sub { ~^(?<s>.+)\.old\.example$ $s.new.example; }
+    proxy_set_header Host $upstream_host;
+    server {
+        listen 443 ssl; listen 443 quic reuseport;
+        ssl_certificate /c.pem; ssl_certificate_key /k.pem;
+        location / {
+            set $gw gw.svc.cluster.local;
+            proxy_pass http://$gw:80;
+        }
+        location @fallback {
+            set $upstream_host example.com;
+            more_set_headers 'Cache-Control: no-store';
+            proxy_pass http://gw.svc.cluster.local:80;
+        }
+    }
+}`})
+	for _, e := range rep.Entries {
+		if e.Class == importer.Unsupported {
+			t.Errorf("unsupported: %+v", e)
+		}
+	}
+	l := cfg.Listeners[0]
+	if !l.Spec.HTTP2 || !l.Spec.HTTP3 {
+		t.Errorf("listener = %+v", l.Spec)
+	}
+	var comp *model.CompressionPolicy
+	var more []*model.HeadersPolicy
+	for _, p := range cfg.Policies {
+		switch {
+		case p.Spec.Compression != nil:
+			comp = p.Spec.Compression
+		case strings.HasPrefix(p.Name, "more-headers"):
+			more = append(more, p.Spec.Headers)
+		}
+	}
+	if comp == nil || !slices.Equal(comp.Encodings, []string{"gzip", "br", "zstd"}) ||
+		comp.BrotliLevel == nil || *comp.BrotliLevel != 6 || comp.ZstdLevel != 3 || comp.MinLength != "1" {
+		t.Errorf("compression = %+v", comp)
+	}
+	if len(more) != 2 || !slices.Equal(more[0].Response.Remove, []string{"X-Powered-By"}) ||
+		more[1].Response.Set["Cache-Control"] != "no-store" || !more[1].Response.Always {
+		t.Errorf("more headers = %+v", more)
+	}
+	// Server is the proxy's; the report says so instead of dropping it
+	// silently. zstd_types differing from gzip_types is noted.
+	notes := map[string]string{}
+	for _, e := range rep.Entries {
+		if e.Class == importer.ConvertedWithNote {
+			notes[e.Directive] = e.Note
+		}
+	}
+	if !strings.Contains(notes["more_clear_headers"], "Server") || !strings.Contains(notes["zstd_types"], "gzip_types") {
+		t.Errorf("notes = %v", notes)
+	}
+	if u := cfg.Upstreams[0].Spec.Resolver; u == nil || u.Servers[0] != "kube-dns.kube-system.svc.cluster.local" {
+		t.Errorf("resolver = %+v", u)
+	}
+}
+
 func TestSplitDump(t *testing.T) {
 	files, main, err := Load([]byte("# configuration file /etc/nginx/nginx.conf:\nevents {}\n\n# configuration file /etc/nginx/x.conf:\nserver {}\n"))
 	if err != nil || main != "/etc/nginx/nginx.conf" || files["/etc/nginx/x.conf"] != "server {}\n" {

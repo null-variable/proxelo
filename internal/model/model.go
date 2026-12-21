@@ -219,7 +219,7 @@ type ListenerTLS struct {
 	// for TCP and HTTP/3. Empty: the defaults, which prefer the hybrid
 	// post-quantum X25519MLKEM768. HTTP/3 takes X25519MLKEM768,
 	// SecP256r1MLKEM768, MLKEM768, MLKEM1024, X25519, prime256v1 and
-	// secp384r1.
+	// secp384r1, and leaves the others out.
 	Groups string `json:"groups,omitempty"`
 	// Refuse session tickets (nginx ssl_session_tickets off).
 	NoSessionTickets bool `json:"noSessionTickets,omitempty"`
@@ -1393,7 +1393,8 @@ type UpstreamSpec struct {
 // Resolver is nginx resolver: the name servers that look up resolve
 // targets.
 type Resolver struct {
-	// Name server addresses, "ip" or "ip:port" (port 53 by default).
+	// Name servers, "ip", "ip:port", "host" or "host:port" (port 53 by
+	// default); a host name is looked up with the system resolver.
 	Servers []string `json:"servers"`
 	// Answers are used this long instead of their TTL, such as "30s"
 	// (valid=). Empty: the TTL.

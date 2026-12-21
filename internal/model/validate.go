@@ -118,7 +118,8 @@ func Validate(r Resource) FieldErrors {
 }
 
 // quicGroups are the key exchange groups HTTP/3 takes, lowercased, as the
-// proxy's QUIC provider names them (OpenSSL names and aliases).
+// proxy's QUIC provider names them (OpenSSL names and aliases). HTTP/3
+// leaves out the others of a listener's groups, which TCP still offers.
 var quicGroups = []string{"x25519mlkem768", "secp256r1mlkem768", "mlkem768", "mlkem1024", "x25519", "prime256v1", "secp256r1", "p-256", "secp384r1", "p-384"}
 
 // TLSVersions maps ListenerTLS.MinVersion values.
@@ -204,12 +205,9 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 	if s.HTTP3 && s.TLS == nil {
 		es.add("spec.http3", "requires tls")
 	}
-	if s.HTTP3 && s.TLS != nil {
-		for g := range strings.SplitSeq(s.TLS.Groups, ":") {
-			if g != "" && !slices.Contains(quicGroups, strings.ToLower(g)) {
-				es.add("spec.tls.groups", "%s is not available for HTTP/3; use X25519MLKEM768, SecP256r1MLKEM768, MLKEM768, MLKEM1024, X25519, prime256v1 or secp384r1", g)
-			}
-		}
+	if s.HTTP3 && s.TLS != nil && s.TLS.Groups != "" &&
+		!slices.ContainsFunc(strings.Split(s.TLS.Groups, ":"), func(g string) bool { return slices.Contains(quicGroups, strings.ToLower(g)) }) {
+		es.add("spec.tls.groups", "none is available for HTTP/3, which takes X25519MLKEM768, SecP256r1MLKEM768, MLKEM768, MLKEM1024, X25519, prime256v1 and secp384r1")
 	}
 	if s.HTTP2MaxStreams != 0 && !s.HTTP2 {
 		es.add("spec.http2MaxStreams", "requires http2")
@@ -2006,7 +2004,8 @@ func checkRewrites(es *FieldErrors, path string, rs []Rewrite) {
 			if !variableRE.MatchString(r.Set.Variable) {
 				es.add(p+".set.variable", "must be 1-63 lowercase letters, digits or '_'")
 			}
-			checkOneLine(es, p+".set.value", r.Set.Value)
+			// Several lines are fine, as in nginx: a header value drops CR
+			// and LF, a log escapes them and a body takes them as written.
 			continue
 		case r.Return != nil:
 			r.Return.validate(es, p+".return")
@@ -2619,6 +2618,37 @@ func (d *Discovery) validate(es *FieldErrors) {
 	checkDuration(es, "spec.discovery.interval", d.Interval)
 }
 
+// hostLabelRE is one label of a DNS host name.
+var hostLabelRE = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?$`)
+
+// nameServer reports whether s names a name server as nginx resolver
+// does: an IP address or a host name, with an optional port. The proxy
+// looks a host name up with the system resolver.
+func nameServer(s string) bool {
+	if _, err := netip.ParseAddr(s); err == nil {
+		return true
+	}
+	if _, err := netip.ParseAddrPort(s); err == nil {
+		return true
+	}
+	host := s
+	if h, p, ok := strings.Cut(s, ":"); ok {
+		if n, err := strconv.ParseUint(p, 10, 16); err != nil || n == 0 {
+			return false
+		}
+		host = h
+	}
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	for l := range strings.SplitSeq(host, ".") {
+		if !hostLabelRE.MatchString(l) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Resolver) validate(es *FieldErrors, path string) {
 	if r == nil {
 		return
@@ -2627,11 +2657,8 @@ func (r *Resolver) validate(es *FieldErrors, path string) {
 		es.add(path+".servers", "at least one is required")
 	}
 	for i, a := range r.Servers {
-		if _, err := netip.ParseAddr(a); err == nil {
-			continue
-		}
-		if _, err := netip.ParseAddrPort(a); err != nil {
-			es.add(fmt.Sprintf("%s.servers[%d]", path, i), "must be an ip or ip:port")
+		if !nameServer(a) {
+			es.add(fmt.Sprintf("%s.servers[%d]", path, i), "must be an address or host name, with an optional port")
 		}
 	}
 	checkDuration(es, path+".valid", r.Valid)

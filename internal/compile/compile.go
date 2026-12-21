@@ -419,11 +419,11 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		tcp.claim(fmt.Sprintf("mails[%s].spec.address", m.ID), "mail "+m.ID, m.Spec.Address, m.Spec.Nodes)
 	}
 	snap.Mails = c.mails(mails, cert)
-	for _, l := range snap.Lookups {
-		if slices.Contains(snap.Variables, l.Name) {
-			c.add("lookups", "$%s is also a set variable", l.Name)
-		}
-	}
+	// set may overwrite a lookup (map, geo, ...), as in nginx; such a name
+	// stays a lookup instead of becoming a set variable.
+	snap.Variables = slices.DeleteFunc(snap.Variables, func(v string) bool {
+		return slices.ContainsFunc(snap.Lookups, func(l *snapshotv1.Lookup) bool { return l.Name == v })
+	})
 	return snap
 }
 

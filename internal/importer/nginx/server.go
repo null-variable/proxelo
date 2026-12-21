@@ -304,21 +304,6 @@ func (c *converter) server(d *Directive, sc scope) {
 			for i := range listens {
 				listens[i].ssl = true
 			}
-		case "http2":
-			if firstArg(a) == "on" {
-				for i := range listens {
-					listens[i].http2 = true
-				}
-			}
-			c.note(e, importer.Converted, "")
-		case "http3":
-			// On by default for quic listens; off drops HTTP/3.
-			if firstArg(a) == "off" {
-				for i := range listens {
-					listens[i].quic = false
-				}
-			}
-			c.note(e, importer.Converted, "")
 		case "return":
 			r, ok := returnAction(a)
 			if !ok {
@@ -354,6 +339,16 @@ func (c *converter) server(d *Directive, sc scope) {
 	if len(listens) == 0 {
 		// nginx: listen *:80 (or 8000 when not root).
 		listens = []listen{{addr: "0.0.0.0:80"}}
+	}
+	// http2 and http3, here or inherited from http: HTTP/3 is on for quic
+	// listens unless off.
+	for i := range listens {
+		if sc.h2 != nil && *sc.h2 {
+			listens[i].http2 = true
+		}
+		if sc.h3 != nil && !*sc.h3 {
+			listens[i].quic = false
+		}
 	}
 	label := "default"
 	if len(names) > 0 && names[0] != "_" && names[0] != "" {
