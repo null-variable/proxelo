@@ -72,7 +72,7 @@ func (a *api) create(w http.ResponseWriter, r *http.Request, ac *access) {
 		a.fail(w, err)
 		return
 	}
-	b, err := readBody(r)
+	b, err := readBody(r, maxResource)
 	if err != nil {
 		a.fail(w, err)
 		return
@@ -128,7 +128,7 @@ func (a *api) update(w http.ResponseWriter, r *http.Request, ac *access, merge b
 		a.fail(w, err)
 		return
 	}
-	b, err := readBody(r)
+	b, err := readBody(r, maxResource)
 	if err != nil {
 		a.fail(w, err)
 		return

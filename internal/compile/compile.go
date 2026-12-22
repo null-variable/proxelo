@@ -1103,7 +1103,13 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 		if pa == nil {
 			return nil
 		}
-		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Grpc{Grpc: &snapshotv1.GrpcAction{Proxy: pa, Web: a.Grpc.Web}}}
+		g := &snapshotv1.GrpcAction{Proxy: pa, Web: a.Grpc.Web}
+		if t := a.Grpc.Transcoder; t != nil {
+			// Validated.
+			b, _ := base64.StdEncoding.DecodeString(t.Descriptors)
+			g.Transcoder = &snapshotv1.GrpcTranscoder{Descriptors: b, Services: t.Services}
+		}
+		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Grpc{Grpc: g}}
 	case a.Type == model.ActionTunnel && a.Tunnel != nil:
 		pa := st.proxyAction(r.ID, "tunnel", a.Tunnel)
 		if pa == nil {

@@ -2338,6 +2338,9 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 			return
 		}
 		a.Grpc.validate(es, "spec.action.grpc")
+		if t := a.Grpc.Transcoder; t != nil {
+			t.validate(es, "spec.action.grpc.transcoder")
+		}
 		a.Grpc.onlyProxy(es, "spec.action.grpc")
 		a.Grpc.onlyProxyOrGateway(es, "spec.action.grpc")
 		if a.Grpc.LimitRate != "" {

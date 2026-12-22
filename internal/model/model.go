@@ -1060,6 +1060,9 @@ type GrpcAction struct {
 	// Translate gRPC-Web requests, which browsers send, to gRPC and their
 	// responses back. Browsers on another origin also need a cors policy.
 	Web bool `json:"web,omitempty"`
+	// Answer HTTP requests with JSON from the upstream's gRPC methods. Nil:
+	// off.
+	Transcoder *GrpcTranscoder `json:"transcoder,omitempty"`
 }
 
 type StaticAction struct {

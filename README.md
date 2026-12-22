@@ -208,7 +208,7 @@ path of an edit to traffic, and the security boundaries.
 |---|---|
 | Routing | nginx location kinds (exact, prefix, `^~`, `~`, `~*`) and nesting, rewrite, return, `error_page`, `try_files`, named-location handoff; match on method, headers, query and type-checked CEL expressions |
 | Static files | index, `try_files`, `gzip_static`, autoindex (HTML, JSON, XML), WebDAV, FLV seeking; bodies go out with sendfile(2) |
-| Proxying | HTTP, FastCGI, uwsgi, SCGI, gRPC and gRPC-Web, memcached, WebSocket over HTTP/1.1 and HTTP/2; timeouts, retries, header and cookie rewriting, request body and method control |
+| Proxying | HTTP, FastCGI, uwsgi, SCGI, gRPC, gRPC-Web and JSON to gRPC transcoding, memcached, WebSocket over HTTP/1.1 and HTTP/2; timeouts, retries, header and cookie rewriting, request body and method control |
 | Load balancing | round robin, least_conn, ip_hash, hash, consistent hash (same picks as nginx), random and random two; backups, slow start, max connections with queueing, DNS re-resolution |
 | TCP, UDP and mail | nginx `stream` servers and the mail proxy (POP3, IMAP, SMTP with STARTTLS) |
 | Service discovery | Docker labels, Kubernetes EndpointSlices, Consul |

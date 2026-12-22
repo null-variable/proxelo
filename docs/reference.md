@@ -108,6 +108,27 @@ gRPC service without a proxy of its own: the request becomes gRPC, and the
 trailers come back as the last frame of the body. Pages on another origin
 need a `cors` policy that exposes `grpc-status` and `grpc-message`.
 
+With `transcoder` they answer HTTP requests with JSON from gRPC methods, as
+grpc-gateway and Envoy's gRPC-JSON transcoder do. The methods'
+`google.api.http` options give the paths; `descriptors` is the services'
+descriptor set in base64:
+
+```sh
+protoc --include_imports --descriptor_set_out=set.pb library.proto
+base64 < set.pb | tr -d '\n'
+```
+
+- `services` limits it to some of the set's services. A request no option
+  matches is answered 404, one that does not fit the message 400. Requests
+  whose Content-Type is gRPC's or gRPC-Web's go on as before.
+- Unknown JSON fields are ignored, fields with default values are printed,
+  and 64-bit integers are strings.
+- A gRPC error becomes its HTTP status (NOT_FOUND is 404) with
+  `{"code": 5, "message": "...", "details": []}`; details are not decoded.
+- A server stream is a line of `{"result": ...}` for each message, and a
+  last line `{"error": ...}` when it fails. Methods with client streaming
+  and such an option are rejected; leave their service out.
+
 Proxy routes pass WebSocket and other protocol switches through: an
 HTTP/1.1 request with `Connection: upgrade` goes upstream with its Upgrade
 header, and on a 101 the proxy relays bytes both ways until either side

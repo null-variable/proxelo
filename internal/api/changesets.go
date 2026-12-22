@@ -382,7 +382,7 @@ func (a *api) export(w http.ResponseWriter, r *http.Request) {
 // importBundle makes change set {id} hold exactly the resources of a YAML
 // or JSON bundle.
 func (a *api) importBundle(w http.ResponseWriter, r *http.Request) {
-	raw, err := readBody(r)
+	raw, err := readBody(r, maxBody)
 	if err != nil {
 		a.fail(w, err)
 		return

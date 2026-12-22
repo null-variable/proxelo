@@ -17,8 +17,10 @@ import (
 	"testing"
 
 	snapshotv1 "github.com/null-variable/proxelo-api/gen/go/proxelo/snapshot/v1"
+	"google.golang.org/genproto/googleapis/api/annotations"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/null-variable/proxelo/internal/model"
 )
@@ -3120,5 +3122,34 @@ func TestGrpcWeb(t *testing.T) {
 		if got := snap.GetSites()[0].GetRoutes()[0].GetAction().GetGrpc(); got == nil || got.GetWeb() != web {
 			t.Errorf("web %v: %v", web, got)
 		}
+	}
+}
+
+// The grpc action's transcoder reaches the snapshot, decoded.
+func TestGrpcTranscoder(t *testing.T) {
+	opts := &descriptorpb.MethodOptions{}
+	proto.SetExtension(opts, annotations.E_Http, &annotations.HttpRule{Pattern: &annotations.HttpRule_Get{Get: "/a"}})
+	set, err := proto.Marshal(&descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{{
+		Name: proto.String("a.proto"), Package: proto.String("a"),
+		MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("M")}},
+		Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("B"), Method: []*descriptorpb.MethodDescriptorProto{{
+			Name: proto.String("C"), InputType: proto.String(".a.M"), OutputType: proto.String(".a.M"), Options: opts,
+		}}}},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := validConfig()
+	cfg.Routes[0].Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{
+		ProxyAction: model.ProxyAction{Upstream: "up_api"},
+		Transcoder:  &model.GrpcTranscoder{Descriptors: base64.StdEncoding.EncodeToString(set), Services: []string{"a.B"}},
+	}}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snap.GetSites()[0].GetRoutes()[0].GetAction().GetGrpc().GetTranscoder()
+	if !bytes.Equal(got.GetDescriptors(), set) || !slices.Equal(got.GetServices(), []string{"a.B"}) {
+		t.Errorf("transcoder %v", got)
 	}
 }

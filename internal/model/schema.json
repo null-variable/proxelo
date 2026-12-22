@@ -1885,6 +1885,11 @@
         "timeouts": {
           "$ref": "#/$defs/ProxyTimeouts"
         },
+        "transcoder": {
+          "$ref": "#/$defs/GrpcTranscoder",
+          "description": "Answer HTTP requests with JSON from the upstream's gRPC methods. Nil: off.",
+          "x-nullable": true
+        },
         "upstream": {
           "type": "string",
           "description": "Upstream ID.",
@@ -1915,10 +1920,35 @@
         "socket",
         "passTrailers",
         "store",
-        "web"
+        "web",
+        "transcoder"
       ],
       "required": [
         "upstream"
+      ]
+    },
+    "GrpcTranscoder": {
+      "type": "object",
+      "description": "GrpcTranscoder answers HTTP requests with JSON from gRPC methods, by their google.api.http options.",
+      "properties": {
+        "descriptors": {
+          "type": "string",
+          "description": "The services' FileDescriptorSet with its imports, in base64 (protoc --include_imports --descriptor_set_out)."
+        },
+        "services": {
+          "type": "array",
+          "description": "Full names of the services to serve, such as \"library.v1.Library\". Empty: all in descriptors.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "x-order": [
+        "descriptors",
+        "services"
+      ],
+      "required": [
+        "descriptors"
       ]
     },
     "HTTPSettings": {

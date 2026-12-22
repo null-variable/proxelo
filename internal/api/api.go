@@ -30,6 +30,9 @@ import (
 
 const maxBody = 1 << 20
 
+// maxResource is for a resource, which may hold a gRPC descriptor set.
+const maxResource = 8 << 20
+
 // Distributor delivers applied snapshots to proxies.
 type Distributor interface {
 	Publish(snapshot []byte) error
@@ -260,8 +263,8 @@ func etag(r model.Resource) string {
 	return `"` + strconv.FormatInt(r.Common().ResourceVersion, 10) + `"`
 }
 
-func readBody(r *http.Request) ([]byte, error) {
-	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, maxBody))
+func readBody(r *http.Request, limit int64) ([]byte, error) {
+	b, err := io.ReadAll(http.MaxBytesReader(nil, r.Body, limit))
 	if err != nil {
 		return nil, badRequest("reading body: %v", err)
 	}
@@ -285,7 +288,7 @@ func decodeStrict(b []byte, v any) error {
 
 // decode reads a JSON body into v; an empty body leaves v as is.
 func (a *api) decode(r *http.Request, v any) error {
-	b, err := readBody(r)
+	b, err := readBody(r, maxBody)
 	if err != nil || len(b) == 0 {
 		return err
 	}
