@@ -627,6 +627,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		PolicyTracing:     s.Tracing != nil,
 
 		PolicyGlobalRateLimit: s.GlobalRateLimit != nil,
+		PolicyCORS:            s.CORS != nil,
 	}
 	for _, t := range slices.Sorted(maps.Keys(set)) {
 		if set[t] && t != s.Type {
@@ -912,7 +913,41 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		}
 	case PolicyCache:
 		s.Cache.validate(es)
+	case PolicyCORS:
+		s.CORS.validate(es)
 	}
+}
+
+// corsOriginRE is the Gateway API's CORSOrigin, with IPv6 addresses.
+var corsOriginRE = regexp.MustCompile(`^https?://((\*\.)?([a-zA-Z0-9-]+\.)*[a-zA-Z0-9-]+|\*|\[[0-9a-fA-F:.]+\])(:([0-9]{1,5}))?$`)
+
+func (c *CORSPolicy) validate(es *FieldErrors) {
+	if len(c.AllowOrigins) == 0 && (c.Enabled == nil || *c.Enabled) {
+		es.add("spec.cors.allowOrigins", "is required")
+	}
+	list := func(field string, vs []string, ok func(string) bool, want string) {
+		for i, v := range vs {
+			at := fmt.Sprintf("spec.cors.%s[%d]", field, i)
+			switch {
+			case v == "*" && len(vs) > 1:
+				es.add(at, "%q must be the only entry", "*")
+			case v != "*" && !ok(v):
+				es.add(at, "must be %s or %q", want, "*")
+			}
+		}
+	}
+	list("allowOrigins", c.AllowOrigins, func(o string) bool {
+		m := corsOriginRE.FindStringSubmatch(o)
+		if m == nil {
+			return false
+		}
+		port, err := strconv.Atoi(cmp.Or(m[len(m)-1], "1"))
+		return err == nil && port > 0 && port < 65536
+	}, "an origin such as \"https://example.com\" or \"https://*.example.com\"")
+	list("allowMethods", c.AllowMethods, methodRE.MatchString, "an uppercase method")
+	list("allowHeaders", c.AllowHeaders, headerNameRE.MatchString, "a header name")
+	list("exposeHeaders", c.ExposeHeaders, headerNameRE.MatchString, "a header name")
+	checkDuration(es, "spec.cors.maxAge", c.MaxAge)
 }
 
 func (f *FiltersPolicy) validate(es *FieldErrors) {

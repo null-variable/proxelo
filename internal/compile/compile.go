@@ -1002,7 +1002,7 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 	out.ErrorPages = st.errorPages(fmt.Sprintf("routes[%s].spec.errorPages", r.ID), r.Spec.ErrorPages)
 	eff := st.effective(pols)
 	out.ResponseHeaders, out.RequestHeaders, out.AccessLog = eff.response, eff.request, eff.log
-	out.Tracer = eff.tracer
+	out.Tracer, out.Cors = eff.tracer, eff.cors
 	out.ResponseTrailers = eff.trailers
 	out.Access, out.Bandwidth = eff.access, eff.bandwidth
 	out.Compression = compression(pols)

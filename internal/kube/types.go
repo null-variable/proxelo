@@ -297,6 +297,14 @@ type httpFilter struct {
 		Hostname *string       `json:"hostname,omitempty"`
 		Path     *pathModifier `json:"path,omitempty"`
 	} `json:"urlRewrite,omitempty"`
+	CORS *struct {
+		AllowOrigins     []string `json:"allowOrigins,omitempty"`
+		AllowMethods     []string `json:"allowMethods,omitempty"`
+		AllowHeaders     []string `json:"allowHeaders,omitempty"`
+		ExposeHeaders    []string `json:"exposeHeaders,omitempty"`
+		AllowCredentials *bool    `json:"allowCredentials,omitempty"`
+		MaxAge           int32    `json:"maxAge,omitempty"`
+	} `json:"cors,omitempty"`
 	RequestMirror *struct {
 		BackendRef backendRef `json:"backendRef"`
 		Percent    *int32     `json:"percent,omitempty"`

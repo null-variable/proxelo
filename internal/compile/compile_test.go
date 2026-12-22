@@ -3050,3 +3050,52 @@ func TestGlobalRateLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestCORS(t *testing.T) {
+	cors := func(id string, p model.CORSPolicy) *model.Policy {
+		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyCORS, CORS: &p}}
+	}
+	off := false
+	cfg := validConfig()
+	cfg.Policies = []*model.Policy{
+		cors("pol_a", model.CORSPolicy{AllowOrigins: []string{"https://*.example.com", "http://[::1]:8080"}, AllowMethods: []string{"*"},
+			AllowHeaders: []string{"x-a"}, AllowCredentials: true, MaxAge: "1h"}),
+		cors("pol_off", model.CORSPolicy{Enabled: &off}),
+	}
+	for _, p := range cfg.Policies {
+		if es := model.Validate(p); es != nil {
+			t.Fatal(es)
+		}
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_a"}
+	cfg.Routes[1].Spec.Policies = []string{"pol_off"}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]*snapshotv1.Cors{}
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		got[r.GetId()] = r.GetCors()
+	}
+	if c := got[cfg.Routes[0].ID]; len(c.GetAllowOrigins()) != 2 || c.GetAllowMethods()[0] != "*" || !c.GetAllowCredentials() || c.GetMaxAgeS() != 3600 {
+		t.Errorf("cors = %v", c)
+	}
+	if c := got[cfg.Routes[1].ID]; c != nil {
+		t.Errorf("cors turned off = %v", c)
+	}
+
+	for field, p := range map[string]model.CORSPolicy{
+		"spec.cors.allowOrigins":     {},
+		"spec.cors.allowOrigins[0]":  {AllowOrigins: []string{"example.com"}},
+		"spec.cors.allowOrigins[1]":  {AllowOrigins: []string{"https://a.com", "*"}},
+		"spec.cors.allowMethods[0]":  {AllowOrigins: []string{"http://a:0", "*"}, AllowMethods: []string{"get"}},
+		"spec.cors.allowHeaders[0]":  {AllowOrigins: []string{"*"}, AllowHeaders: []string{"a b"}},
+		"spec.cors.exposeHeaders[0]": {AllowOrigins: []string{"*"}, ExposeHeaders: []string{"a:"}},
+		"spec.cors.maxAge":           {AllowOrigins: []string{"*"}, MaxAge: "long"},
+	} {
+		es := model.Validate(cors("pol_x", p))
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == field }) {
+			t.Errorf("%s: errors %v", field, es)
+		}
+	}
+}

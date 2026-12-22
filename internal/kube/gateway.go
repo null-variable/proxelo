@@ -804,6 +804,7 @@ func redirectPort(ls gatewayListener) int32 {
 func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port int32, source string) (model.RouteSpec, problem) {
 	var spec model.RouteSpec
 	var policyOps model.HeadersPolicy
+	var cors *model.CORSPolicy
 	hasHeaders := false
 	for _, f := range rule.Filters {
 		switch f.Type {
@@ -862,6 +863,17 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 			if u.Path != nil && u.Path.ReplaceFullPath != nil {
 				spec.Rewrite = append(spec.Rewrite, model.Rewrite{Regex: "^.*$", Replacement: *u.Path.ReplaceFullPath, Flag: model.RewriteBreak})
 			}
+		case "CORS":
+			c := f.CORS
+			if c == nil || len(c.AllowOrigins) == 0 {
+				continue
+			}
+			cors = &model.CORSPolicy{
+				AllowOrigins: c.AllowOrigins, AllowMethods: c.AllowMethods, AllowHeaders: c.AllowHeaders, ExposeHeaders: c.ExposeHeaders,
+				AllowCredentials: c.AllowCredentials != nil && *c.AllowCredentials,
+				// The API's default, for a server without defaulting.
+				MaxAge: fmt.Sprintf("%ds", cmp.Or(c.MaxAge, 5)),
+			}
 		case "RequestMirror":
 			// Added once the rule's header policy is known.
 		default:
@@ -887,6 +899,13 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 			return spec, p
 		}
 		spec.Policies = []string{id}
+	}
+	if cors != nil {
+		id, p := b.policy(m, "cors", model.PolicySpec{Type: model.PolicyCORS, CORS: cors}, *cors, source)
+		if !p.ok() {
+			return b.unavailable(spec), p
+		}
+		spec.Policies = append(spec.Policies, id)
 	}
 	if spec.Action.Type == model.ActionReturn {
 		return spec, problem{}
@@ -941,7 +960,13 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 
 // headerPolicy makes the headers policy of ops and returns its ID.
 func (b *builder) headerPolicy(m objectMeta, ops model.HeadersPolicy, source string) (string, problem) {
-	pol := &model.Policy{Meta: meta(model.PolicyKind, m.Name+"-headers", "policy/"+source+fmt.Sprint(ops)), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &ops}}
+	return b.policy(m, "headers", model.PolicySpec{Type: model.PolicyHeaders, Headers: &ops}, ops, source)
+}
+
+// policy adds a policy named after m and name, one for each distinct v of
+// the source.
+func (b *builder) policy(m objectMeta, name string, spec model.PolicySpec, v any, source string) (string, problem) {
+	pol := &model.Policy{Meta: meta(model.PolicyKind, m.Name+"-"+name, "policy/"+source+fmt.Sprint(v)), Spec: spec}
 	if es := model.Validate(pol); len(es) > 0 {
 		return "", problem{"UnsupportedValue", es.Err().Error()}
 	}

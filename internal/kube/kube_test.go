@@ -1450,3 +1450,24 @@ func TestServiceUpstream(t *testing.T) {
 		}
 	}
 }
+
+// TestCORSFilter: a rule's CORS filter becomes a cors policy of its route,
+// next to its headers policy.
+func TestCORSFilter(t *testing.T) {
+	b := &builder{policies: map[string]*model.Policy{}, sources: map[string][]string{}}
+	var rule httpRouteRule
+	if err := json.Unmarshal([]byte(`{"filters":[
+		{"type":"CORS","cors":{"allowOrigins":["https://*.bar.com"],"allowMethods":["GET"],"allowCredentials":true}},
+		{"type":"ResponseHeaderModifier","responseHeaderModifier":{"set":[{"name":"x-a","value":"b"}]}},
+		{"type":"RequestRedirect","requestRedirect":{}}]}`), &rule); err != nil {
+		t.Fatal(err)
+	}
+	spec, p := b.ruleSpec(objectMeta{Name: "web"}, "HTTPRoute", rule, 0, "test")
+	if !p.ok() || len(spec.Policies) != 2 {
+		t.Fatalf("spec = %+v, %v", spec, p)
+	}
+	c := b.policies[spec.Policies[1]].Spec.CORS
+	if c == nil || c.AllowOrigins[0] != "https://*.bar.com" || !c.AllowCredentials || c.MaxAge != "5s" {
+		t.Errorf("cors = %+v", c)
+	}
+}

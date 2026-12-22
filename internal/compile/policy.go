@@ -70,6 +70,7 @@ type effect struct {
 	tracer    *uint32
 	access    *snapshotv1.Access
 	bandwidth *snapshotv1.Bandwidth
+	cors      *snapshotv1.Cors
 }
 
 // zones are the limit zones of the snapshot, one per policy, by policy ID.
@@ -160,6 +161,8 @@ func (st *site) effective(all []*model.Policy) effect {
 			log = p.Spec.AccessLog
 		case model.PolicyTracing:
 			tracing = p.Spec.Tracing
+		case model.PolicyCORS:
+			e.cors = cors(p.Spec.CORS)
 		case model.PolicyRateLimit:
 			if i, ok := st.rateZone(p); ok && !slices.Contains(a.RateLimits, i) {
 				a.RateLimits = append(a.RateLimits, i)
@@ -226,6 +229,16 @@ func (st *site) effective(all []*model.Policy) effect {
 		e.tracer = proto.Uint32(st.tracer(tracing))
 	}
 	return e
+}
+
+func cors(c *model.CORSPolicy) *snapshotv1.Cors {
+	if c == nil || (c.Enabled != nil && !*c.Enabled) {
+		return nil
+	}
+	return &snapshotv1.Cors{
+		AllowOrigins: c.AllowOrigins, AllowMethods: c.AllowMethods, AllowHeaders: c.AllowHeaders,
+		ExposeHeaders: c.ExposeHeaders, AllowCredentials: c.AllowCredentials, MaxAgeS: seconds(c.MaxAge),
+	}
 }
 
 // tracer returns the index of the snapshot tracer for t, adding it on first

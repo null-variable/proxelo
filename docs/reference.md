@@ -133,6 +133,17 @@ policy applies, and `"enabled": false` turns it off below. Spans wait in a
 queue of 2048 and go out every 5s; `proxelo_trace_spans_total` counts those
 exported and dropped.
 
+`cors` lets scripts of other origins call its routes: `allowOrigins`
+(`https://app.example.com`, `https://*.example.com` for any depth of
+subdomains, or `*`), `allowMethods`, `allowHeaders` and `exposeHeaders`
+(names or `*`), `allowCredentials` and `maxAge`. Preflight requests are
+answered with 204 before any access check, also on routes that take only
+other methods. Every other response, refusals and error pages included,
+gets the policy's `Access-Control-*` headers in place of the upstream's.
+An origin that is not allowed gets none, which makes the browser refuse.
+The closest policy applies, and `"enabled": false` turns it off below. The
+CORS filter of an HTTPRoute becomes such a policy.
+
 ### Access control, WAF and WebAssembly
 
 Access policies run in nginx's order once the route is chosen:

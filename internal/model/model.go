@@ -1873,6 +1873,7 @@ const (
 	PolicyTracing     PolicyType = "tracing"
 	// The Envoy rate limit service shared by all proxies decides.
 	PolicyGlobalRateLimit PolicyType = "globalRateLimit"
+	PolicyCORS            PolicyType = "cors"
 )
 
 // PolicySpec carries the settings for Type and nothing else.
@@ -1897,6 +1898,32 @@ type PolicySpec struct {
 	Tracing     *TracingPolicy     `json:"tracing,omitempty"`
 	// Type globalRateLimit.
 	GlobalRateLimit *GlobalRateLimitPolicy `json:"globalRateLimit,omitempty"`
+	CORS            *CORSPolicy            `json:"cors,omitempty"`
+}
+
+// CORSPolicy answers preflight requests with 204 before any access check
+// and sets the Access-Control-* headers of the other responses, refusals
+// and error pages included, in place of the upstream's and of headers
+// policies'. An origin that is not allowed gets none of them. The closest
+// policy applies.
+type CORSPolicy struct {
+	// "*", or scheme://host[:port] where the host may be "*" or start with
+	// "*.", which matches one or more labels.
+	AllowOrigins []string `json:"allowOrigins,omitempty"`
+	// Methods, or just "*". GET, HEAD and POST need no mention.
+	AllowMethods []string `json:"allowMethods,omitempty"`
+	// Request header names, or just "*".
+	AllowHeaders []string `json:"allowHeaders,omitempty"`
+	// Response header names scripts may read, or just "*", which browsers
+	// take only without allowCredentials.
+	ExposeHeaders []string `json:"exposeHeaders,omitempty"`
+	// Cookies and HTTP authentication may be sent.
+	AllowCredentials bool `json:"allowCredentials,omitempty"`
+	// How long browsers keep a preflight's answer, such as "1h". Empty:
+	// their default, 5s.
+	MaxAge string `json:"maxAge,omitempty"`
+	// False turns CORS off below a policy that turned it on. Nil: true.
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 // GlobalRateLimitPolicy asks an Envoy rate limit service (the

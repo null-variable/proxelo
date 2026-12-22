@@ -445,6 +445,62 @@
         "ancientValue"
       ]
     },
+    "CORSPolicy": {
+      "type": "object",
+      "description": "CORSPolicy answers preflight requests with 204 before any access check and sets the Access-Control-* headers of the other responses, refusals and error pages included, in place of the upstream's and of headers policies'. An origin that is not allowed gets none of them. The closest policy applies.",
+      "properties": {
+        "allowCredentials": {
+          "type": "boolean",
+          "description": "Cookies and HTTP authentication may be sent."
+        },
+        "allowHeaders": {
+          "type": "array",
+          "description": "Request header names, or just \"*\".",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowMethods": {
+          "type": "array",
+          "description": "Methods, or just \"*\". GET, HEAD and POST need no mention.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "allowOrigins": {
+          "type": "array",
+          "description": "\"*\", or scheme://host[:port] where the host may be \"*\" or start with \"*.\", which matches one or more labels.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "enabled": {
+          "type": "boolean",
+          "description": "False turns CORS off below a policy that turned it on. Nil: true.",
+          "x-nullable": true
+        },
+        "exposeHeaders": {
+          "type": "array",
+          "description": "Response header names scripts may read, or just \"*\", which browsers take only without allowCredentials.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "maxAge": {
+          "type": "string",
+          "description": "How long browsers keep a preflight's answer, such as \"1h\". Empty: their default, 5s."
+        }
+      },
+      "x-order": [
+        "allowOrigins",
+        "allowMethods",
+        "allowHeaders",
+        "exposeHeaders",
+        "allowCredentials",
+        "maxAge",
+        "enabled"
+      ]
+    },
     "CachePolicy": {
       "type": "object",
       "description": "CachePolicy is nginx proxy_cache_path with proxy_cache and the proxy_cache_* directives. Each policy is one cache zone shared by every proxy route it applies to; the closest policy applies. Other routes ignore it.",
@@ -3402,6 +3458,10 @@
           "$ref": "#/$defs/ConnLimitPolicy",
           "x-nullable": true
         },
+        "cors": {
+          "$ref": "#/$defs/CORSPolicy",
+          "x-nullable": true
+        },
         "filters": {
           "$ref": "#/$defs/FiltersPolicy",
           "x-nullable": true
@@ -3463,7 +3523,8 @@
             "waf",
             "filters",
             "tracing",
-            "globalRateLimit"
+            "globalRateLimit",
+            "cors"
           ]
         },
         "waf": {
@@ -3494,7 +3555,8 @@
         "waf",
         "filters",
         "tracing",
-        "globalRateLimit"
+        "globalRateLimit",
+        "cors"
       ],
       "required": [
         "type"
