@@ -461,7 +461,7 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 			}
 		}
 		if svc.Spec.Type == "ExternalName" {
-			u.Spec.Targets = append(u.Spec.Targets, model.Target{Address: netJoin(svc.Spec.ExternalName, be.port), Weight: uint32(max(be.weight, 1)), Down: be.weight == 0})
+			u.Spec.Targets = append(u.Spec.Targets, model.Target{Address: netJoin(svc.Spec.ExternalName, be.port), Weight: uint32(max(be.weight, 1)), Down: be.weight == 0, Service: be.ns + "/" + be.name})
 			continue
 		}
 		if !found {
@@ -478,7 +478,7 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == "None" {
 			return "", fmt.Sprintf("Service %s/%s is headless, which weighted backends cannot use", be.ns, be.name)
 		}
-		u.Spec.Targets = append(u.Spec.Targets, model.Target{Address: netJoin(svc.Spec.ClusterIP, be.port), Weight: uint32(max(be.weight, 1)), Down: be.weight == 0})
+		u.Spec.Targets = append(u.Spec.Targets, model.Target{Address: netJoin(svc.Spec.ClusterIP, be.port), Weight: uint32(max(be.weight, 1)), Down: be.weight == 0, Service: be.ns + "/" + be.name})
 	}
 	if len(u.Spec.Targets) > 0 && !slices.ContainsFunc(u.Spec.Targets, func(t model.Target) bool { return !t.Down }) {
 		return "", "every backend has weight 0"

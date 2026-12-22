@@ -5348,6 +5348,10 @@
           "type": "string",
           "description": "Sticky route value naming this target (nginx server route=)."
         },
+        "service": {
+          "type": "string",
+          "description": "Kubernetes Service the target stands for, as \"namespace/name\": the service label of its metrics. Discovered targets have theirs from discovery."
+        },
         "slowStart": {
           "type": "string",
           "description": "After recovering, the weight grows from 1 over this time, e.g. \"30s\" (nginx slow_start)."
@@ -5372,7 +5376,8 @@
         "resolve",
         "resolveInterval",
         "route",
-        "zone"
+        "zone",
+        "service"
       ],
       "required": [
         "address"

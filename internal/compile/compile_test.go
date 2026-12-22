@@ -295,7 +295,7 @@ func TestCompileUpstreamFeatures(t *testing.T) {
 	cfg := validConfig()
 	cfg.Upstreams[0].Spec = model.UpstreamSpec{
 		Targets: []model.Target{
-			{Address: "10.0.0.1:8080", MaxConns: 10, SlowStart: "30s", Route: "a", Zone: "z1"},
+			{Address: "10.0.0.1:8080", MaxConns: 10, SlowStart: "30s", Route: "a", Zone: "z1", Service: "shop/web"},
 			{Address: "api.internal:8080", Resolve: true, ResolveInterval: "10s", Down: true},
 		},
 		Balancing:   model.Balancing{Algorithm: model.HashConsistent, Key: "$request_uri"},
@@ -328,7 +328,7 @@ func TestCompileUpstreamFeatures(t *testing.T) {
 		t.Fatalf("sticky = %v", s)
 	}
 	t0, t1 := u.GetTargets()[0], u.GetTargets()[1]
-	if t0.GetMaxConns() != 10 || t0.GetSlowStartMs() != 30_000 || t0.GetRoute() != "a" || t0.GetZone() != "z1" || !u.GetPreferZone() {
+	if t0.GetMaxConns() != 10 || t0.GetSlowStartMs() != 30_000 || t0.GetRoute() != "a" || t0.GetZone() != "z1" || t0.GetService() != "shop/web" || !u.GetPreferZone() {
 		t.Fatalf("target 0 = %v", t0)
 	}
 	if !t1.GetResolve() || t1.GetResolveIntervalMs() != 10_000 || !t1.GetDown() {
@@ -909,6 +909,24 @@ func TestValidateDiscovery(t *testing.T) {
 	u := &model.Upstream{Meta: model.Meta{ID: "up_1", Name: "u"}}
 	if es := model.Validate(u); len(es) == 0 {
 		t.Error("an upstream with neither targets nor discovery must fail")
+	}
+}
+
+// TestDiscoveredService: only Kubernetes discovery names a Service.
+func TestDiscoveredService(t *testing.T) {
+	for want, d := range map[string]model.Discovery{
+		"shop/web": {Provider: model.DiscoveryKubernetes, Selector: []string{"shop/web"}, Port: "http"},
+		"":         {Provider: model.DiscoveryConsul, Selector: []string{"web"}},
+	} {
+		cfg := validConfig()
+		cfg.Upstreams[0].Spec = model.UpstreamSpec{Discovery: &d}
+		snap, err := Compile(cfg, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if u := snap.GetUpstreams()[0]; !u.GetDiscovered() || u.GetDiscoveredService() != want {
+			t.Errorf("%s: discovered %v service %q, want %q", d.Provider, u.GetDiscovered(), u.GetDiscoveredService(), want)
+		}
 	}
 }
 

@@ -631,6 +631,38 @@ How Kubernetes objects map to Proxelo:
 - **Host**: the client's Host header reaches the backend as sent, port
   included.
 - **Unknown hosts** get a 404.
+- **Metrics**: the `proxelo_upstream_*` series of each target carry the
+  Service it stands for as `service="<namespace>/<name>"`.
+
+[Flagger](https://flagger.app) can run canaries through the HTTPRoutes it
+writes (`provider: gatewayapi:v1`). Its built-in `request-success-rate` and
+`request-duration` checks do not know Proxelo's metrics, so name
+MetricTemplates of your own under other names in the Canary's `analysis`:
+
+```yaml
+apiVersion: flagger.app/v1beta1
+kind: MetricTemplate
+metadata: {name: proxelo-success-rate, namespace: flagger-system}
+spec:
+  provider: {type: prometheus, address: http://prometheus.monitoring:9090}
+  query: |
+    100 * (sum(rate(proxelo_upstream_responses_total{service="{{ namespace }}/{{ service }}-canary",code!="5xx"}[{{ interval }}])) or vector(0))
+    / ((sum(rate(proxelo_upstream_responses_total{service="{{ namespace }}/{{ service }}-canary"}[{{ interval }}])) or vector(0))
+      + sum(rate(proxelo_upstream_failures_total{service="{{ namespace }}/{{ service }}-canary"}[{{ interval }}])))
+---
+apiVersion: flagger.app/v1beta1
+kind: MetricTemplate
+metadata: {name: proxelo-p99-seconds, namespace: flagger-system}
+spec:
+  provider: {type: prometheus, address: http://prometheus.monitoring:9090}
+  query: |
+    histogram_quantile(0.99, sum by (le) (
+      rate(proxelo_upstream_response_seconds_bucket{service="{{ namespace }}/{{ service }}-canary"}[{{ interval }}])))
+```
+
+Prometheus has to scrape port 9145 of every proxy pod. Each weight step
+starts new series, so make the metric's `interval` several scrapes long and
+no longer than the analysis `interval`.
 
 Each sync is one revision, authored `kubernetes`, and only when something
 changed.

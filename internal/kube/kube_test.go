@@ -333,6 +333,9 @@ func TestSync(t *testing.T) {
 		if len(u.Spec.Targets) != 2 || u.Spec.Targets[0].Address != "10.0.0.10:8080" || u.Spec.Targets[0].Weight != 90 || u.Spec.Targets[1].Weight != 10 {
 			t.Errorf("%s: weighted targets %+v", port, u.Spec.Targets)
 		}
+		if a, b := u.Spec.Targets[0].Service, u.Spec.Targets[1].Service; a != "shop/api" || b != "shop/web" {
+			t.Errorf("%s: target services %q %q", port, a, b)
+		}
 		// The second rule names a Service in another namespace without a
 		// ReferenceGrant: it answers 500.
 		found := false

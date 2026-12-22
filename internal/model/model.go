@@ -1521,6 +1521,10 @@ type Target struct {
 	Route string `json:"route,omitempty"`
 	// Zone the target runs in, for preferZone.
 	Zone string `json:"zone,omitempty"`
+	// Kubernetes Service the target stands for, as "namespace/name": the
+	// service label of its metrics. Discovered targets have theirs from
+	// discovery.
+	Service string `json:"service,omitempty"`
 }
 
 type HealthCheckType string
