@@ -691,6 +691,13 @@ func (b *builder) rules(s *siteBuild, hr *httpRoute, port int32, source string) 
 			if p := replacePrefix(rule, m, &spec); !p.ok() && first.ok() {
 				first = p
 			}
+			if p := b.backendRewrites(rule, m, &spec); !p.ok() {
+				spec = b.unavailable(spec)
+				spec.Rewrite = nil
+				if first.ok() {
+					first = p
+				}
+			}
 			for _, match := range b.match(m) {
 				b.route(s, match, spec, fmt.Sprintf("%s/%d/%d", source, ri, mi), source)
 			}
@@ -715,47 +722,91 @@ func replacePrefix(rule httpRouteRule, m httpRouteMatch, spec *model.RouteSpec) 
 	if with == nil {
 		return problem{}
 	}
+	base, flag := "", model.RewriteBreak
+	if redirect {
+		// The redirect's Location is the return text with the path
+		// replaced; the rest of it (scheme, host, port) stays.
+		ret := spec.Action.Return
+		if ret == nil {
+			return problem{}
+		}
+		base, flag = strings.TrimSuffix(ret.Text, "$request_uri"), model.RewriteRedirect
+		if ret.Status == 301 {
+			flag = model.RewritePermanent
+		}
+	}
+	rws, p := prefixRewrites(*with, m, base, flag)
+	spec.Rewrite = slices.Concat(spec.Rewrite, rws)
+	return p
+}
+
+// prefixRewrites replace the path prefix of m by with, after base.
+func prefixRewrites(with string, m httpRouteMatch, base string, flag model.RewriteFlag) ([]model.Rewrite, problem) {
 	prefix := "/"
 	if m.Path != nil && m.Path.Value != nil {
 		prefix = *m.Path.Value
 	}
 	if m.Path != nil && m.Path.Type != nil && *m.Path.Type != "PathPrefix" {
-		return problem{"UnsupportedValue", "replacePrefixMatch needs a PathPrefix match"}
+		return nil, problem{"UnsupportedValue", "replacePrefixMatch needs a PathPrefix match"}
 	}
 	// What follows the prefix ($1) keeps its leading "/", so /foo/bar
 	// with prefix /foo and replacement /xyz becomes /xyz/bar; an empty
 	// rest leaves the replacement, or "/" for an empty one.
-	regex := "^" + regexp.QuoteMeta(strings.TrimRight(prefix, "/")) + "(/.*)?$"
-	repl := strings.TrimRight(*with, "/")
-	if !redirect {
-		spec.Rewrite = append(spec.Rewrite,
-			model.Rewrite{Regex: regex, Replacement: repl + "$1", Flag: model.RewriteBreak})
-		if repl == "" {
-			// "/foo" with nothing left: the path is "/".
-			spec.Rewrite = append([]model.Rewrite{{Regex: "^" + regexp.QuoteMeta(strings.TrimRight(prefix, "/")) + "/?$", Replacement: "/", Flag: model.RewriteBreak}}, spec.Rewrite...)
+	at := "^" + regexp.QuoteMeta(strings.TrimRight(prefix, "/"))
+	repl := strings.TrimRight(with, "/")
+	var rws []model.Rewrite
+	if repl == "" {
+		// "/foo" with nothing left: the path is "/".
+		rws = append(rws, model.Rewrite{Regex: at + "/?$", Replacement: base + "/", Flag: flag})
+	}
+	return append(rws, model.Rewrite{Regex: at + "(/.*)?$", Replacement: base + repl + "$1", Flag: flag}), problem{}
+}
+
+// backendRewrites applies the path of the URLRewrite filters on the rule's
+// backendRefs to spec: a single backend's to the route, those of several
+// to the if block of their branch. They end the rewrites, so the rule's own
+// path rewrite gives way to them.
+func (b *builder) backendRewrites(rule httpRouteRule, m httpRouteMatch, spec *model.RouteSpec) problem {
+	if spec.Action.Type == model.ActionReturn {
+		return problem{}
+	}
+	rewrites := func(filters []httpFilter) ([]model.Rewrite, problem) {
+		for _, f := range filters {
+			if f.Type != "URLRewrite" || f.URLRewrite == nil || f.URLRewrite.Path == nil {
+				continue
+			}
+			switch path := f.URLRewrite.Path; {
+			case path.ReplaceFullPath != nil:
+				return []model.Rewrite{{Regex: "^.*$", Replacement: *path.ReplaceFullPath, Flag: model.RewriteBreak}}, problem{}
+			case path.ReplacePrefixMatch != nil:
+				return prefixRewrites(*path.ReplacePrefixMatch, m, "", model.RewriteBreak)
+			}
 		}
-		return problem{}
+		return nil, problem{}
 	}
-	// The redirect's Location is the return text with the path
-	// replaced; the rest of it (scheme, host, port) stays.
-	ret := spec.Action.Return
-	if ret == nil {
-		return problem{}
+	if len(rule.BackendRefs) == 1 {
+		rws, p := rewrites(rule.BackendRefs[0].Filters)
+		spec.Rewrite = slices.Concat(rws, spec.Rewrite)
+		return p
 	}
-	base := strings.TrimSuffix(ret.Text, "$request_uri")
-	flag := model.RewriteRedirect
-	if ret.Status == 301 {
-		flag = model.RewritePermanent
+	// The matches of a rule share its if blocks: change copies.
+	spec.Rewrite = slices.Clone(spec.Rewrite)
+	for i, rw := range spec.Rewrite {
+		if rw.If == nil {
+			continue
+		}
+		n, err := strconv.Atoi(rw.If.Operand)
+		if _, ok := b.pending[rw.If.Route]; !ok || err != nil {
+			continue
+		}
+		rws, p := rewrites(rule.BackendRefs[n].Filters)
+		if !p.ok() {
+			return p
+		}
+		f := *rw.If
+		f.Then = rws
+		spec.Rewrite[i].If = &f
 	}
-	path := repl + "$1"
-	if repl == "" {
-		path = "$1"
-	}
-	rw := model.Rewrite{Regex: regex, Replacement: base + path, Flag: flag}
-	if repl == "" {
-		spec.Rewrite = append(spec.Rewrite, model.Rewrite{Regex: "^" + regexp.QuoteMeta(strings.TrimRight(prefix, "/")) + "/?$", Replacement: base + "/", Flag: flag})
-	}
-	spec.Rewrite = append(spec.Rewrite, rw)
 	return problem{}
 }
 
@@ -998,8 +1049,8 @@ func (b *builder) policy(m objectMeta, name string, spec model.PolicySpec, v any
 	return pol.ID, problem{}
 }
 
-// backendOps converts the filters of one backendRef, which may only
-// modify headers.
+// backendOps converts the filters of one backendRef, which may modify
+// headers and rewrite the URL; backendRewrites takes the path.
 func backendOps(filters []httpFilter) (model.HeadersPolicy, problem) {
 	var ops model.HeadersPolicy
 	for _, f := range filters {
@@ -1008,6 +1059,10 @@ func backendOps(filters []httpFilter) (model.HeadersPolicy, problem) {
 			mergeOps(&ops.Request, headerOps(*f.RequestHeaderModifier))
 		case f.Type == "ResponseHeaderModifier" && f.ResponseHeaderModifier != nil:
 			mergeOps(&ops.Response, headerOps(*f.ResponseHeaderModifier))
+		case f.Type == "URLRewrite" && f.URLRewrite != nil:
+			if h := f.URLRewrite.Hostname; h != nil {
+				mergeOps(&ops.Request, model.HeaderOps{Set: map[string]string{"Host": *h}})
+			}
 		default:
 			return ops, problem{"UnsupportedValue", "backendRef filter " + f.Type + " is not supported"}
 		}

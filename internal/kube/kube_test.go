@@ -1472,6 +1472,81 @@ func TestServiceUpstream(t *testing.T) {
 	}
 }
 
+// TestBackendURLRewrite: a URLRewrite on a backendRef rewrites the route of
+// a single backend, and only its own branch among several.
+func TestBackendURLRewrite(t *testing.T) {
+	var svc service
+	if err := json.Unmarshal([]byte(`{"metadata":{"namespace":"shop","name":"web"},"spec":{"clusterIP":"10.0.0.9","ports":[{"port":80}]}}`), &svc); err != nil {
+		t.Fatal(err)
+	}
+	build := func(rule string) (*builder, []*model.Route, problem) {
+		t.Helper()
+		b := newBuilder(&world{services: map[string]service{"shop/web": svc}}, "0.0.0.0")
+		hr := httpRoute{Metadata: objectMeta{Namespace: "shop", Name: "r"}}
+		var r httpRouteRule
+		if err := json.Unmarshal([]byte(rule), &r); err != nil {
+			t.Fatal(err)
+		}
+		hr.Spec.Rules = []httpRouteRule{r}
+		s := &siteBuild{site: &model.Site{Meta: meta(model.SiteKind, "s", "s")}, routes: map[string]bool{}}
+		p := b.rules(s, &hr, 0, "test")
+		var out []*model.Route
+		for _, r := range b.routes {
+			if slices.Contains(s.site.Spec.Routes, r.ID) {
+				out = append(out, r)
+			}
+		}
+		return b, out, p
+	}
+	ref := func(rewrite string) string {
+		return `{"name":"web","port":80,"filters":[{"type":"URLRewrite","urlRewrite":` + rewrite + `}]}`
+	}
+	matches := `{"matches":[{"path":{"type":"PathPrefix","value":"/a"}},{"path":{"type":"PathPrefix","value":"/b"}}],`
+
+	b, routes, p := build(matches + `"filters":[{"type":"URLRewrite","urlRewrite":{"path":{"type":"ReplaceFullPath","replaceFullPath":"/rule"}}}],
+		"backendRefs":[` + ref(`{"hostname":"in.example","path":{"type":"ReplacePrefixMatch","replacePrefixMatch":"/x"}}`) + `]}`)
+	if !p.ok() || len(routes) != 4 {
+		t.Fatalf("single: %d routes, %v", len(routes), p)
+	}
+	for _, r := range routes {
+		prefix := r.Spec.Match.Path.Value[:2]
+		// The backend's comes before the rule's and ends the rewrites.
+		if rw := r.Spec.Rewrite; len(rw) != 2 || rw[0].Regex != "^"+prefix+"(/.*)?$" || rw[0].Replacement != "/x$1" || rw[0].Flag != model.RewriteBreak || rw[1].Replacement != "/rule" {
+			t.Errorf("%s: rewrite = %+v", r.Spec.Match.Path.Value, rw)
+		}
+		if h := b.policies[r.Spec.Policies[0]].Spec.Headers.Request.Set["Host"]; h != "in.example" {
+			t.Errorf("host = %q", h)
+		}
+	}
+
+	_, routes, p = build(matches + `"backendRefs":[` + ref(`{"path":{"type":"ReplaceFullPath","replaceFullPath":"/full"}}`) + `,` +
+		ref(`{"path":{"type":"ReplacePrefixMatch","replacePrefixMatch":"/"}}`) + `,{"name":"web","port":80}]}`)
+	if !p.ok() || len(routes) != 4 {
+		t.Fatalf("weighted: %d routes, %v", len(routes), p)
+	}
+	for _, r := range routes {
+		prefix, rw := r.Spec.Match.Path.Value[:2], r.Spec.Rewrite
+		if len(rw) != 3 {
+			t.Fatalf("rewrite = %+v", rw)
+		}
+		if then := rw[0].If.Then; len(then) != 1 || then[0].Replacement != "/full" {
+			t.Errorf("branch 0 = %+v", then)
+		}
+		if then := rw[1].If.Then; len(then) != 2 || then[0].Regex != "^"+prefix+"/?$" || then[0].Replacement != "/" || then[1].Regex != "^"+prefix+"(/.*)?$" || then[1].Replacement != "$1" {
+			t.Errorf("branch 1 = %+v", then)
+		}
+		if then := rw[2].If.Then; len(then) != 0 {
+			t.Errorf("branch 2 = %+v", then)
+		}
+	}
+
+	// A prefix to replace needs a prefix match; the rule answers 500.
+	_, routes, p = build(`{"matches":[{"path":{"type":"Exact","value":"/a"}}],"backendRefs":[` + ref(`{"path":{"type":"ReplacePrefixMatch","replacePrefixMatch":"/x"}}`) + `]}`)
+	if p.ok() || len(routes) != 1 || routes[0].Spec.Action.Return == nil || routes[0].Spec.Action.Return.Status != 500 {
+		t.Errorf("exact: %+v, %v", routes, p)
+	}
+}
+
 // TestCORSFilter: a rule's CORS filter becomes a cors policy of its route,
 // next to its headers policy.
 func TestCORSFilter(t *testing.T) {

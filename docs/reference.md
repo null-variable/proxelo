@@ -593,8 +593,9 @@ How Kubernetes objects map to Proxelo:
     becomes a rewrite; RequestRedirect's path replacements a redirect.
   - RequestMirror copies each request, or its `percent` or `fraction`
     of them, to its backend; the answers are dropped.
-  - Filters on a `backendRef` (header modifiers) apply only to the
-    requests sent to that backend.
+  - Filters on a `backendRef` (header modifiers and URLRewrite) apply only
+    to the requests sent to that backend; its path rewrite replaces the
+    rule's.
   - Other filters leave the rule out and are reported in the route's status.
 - **Timeouts**: a rule's `timeouts.request` bounds the whole request and
   `timeouts.backendRequest` each try at a backend. Past either the client
