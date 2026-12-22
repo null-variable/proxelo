@@ -645,6 +645,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 
 		PolicyGlobalRateLimit: s.GlobalRateLimit != nil,
 		PolicyCORS:            s.CORS != nil,
+		PolicyAuthorization:   s.Authorization != nil,
 	}
 	for _, t := range slices.Sorted(maps.Keys(set)) {
 		if set[t] && t != s.Type {
@@ -951,6 +952,24 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		s.Cache.validate(es)
 	case PolicyCORS:
 		s.CORS.validate(es)
+	case PolicyAuthorization:
+		s.Authorization.validate(es)
+	}
+}
+
+func (a *AuthorizationPolicy) validate(es *FieldErrors) {
+	if len(a.Deny) == 0 && len(a.Allow) == 0 {
+		es.add("spec.authorization", "needs allow or deny")
+	}
+	for _, l := range []struct {
+		field string
+		exprs []string
+	}{{"deny", a.Deny}, {"allow", a.Allow}} {
+		for i, e := range l.exprs {
+			if err := CheckAuthExpr(e); err != nil {
+				es.add(fmt.Sprintf("spec.authorization.%s[%d]", l.field, i), "%s", err)
+			}
+		}
 	}
 }
 

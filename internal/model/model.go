@@ -1886,6 +1886,7 @@ const (
 	// The Envoy rate limit service shared by all proxies decides.
 	PolicyGlobalRateLimit PolicyType = "globalRateLimit"
 	PolicyCORS            PolicyType = "cors"
+	PolicyAuthorization   PolicyType = "authorization"
 )
 
 // PolicySpec carries the settings for Type and nothing else.
@@ -1911,6 +1912,23 @@ type PolicySpec struct {
 	// Type globalRateLimit.
 	GlobalRateLimit *GlobalRateLimitPolicy `json:"globalRateLimit,omitempty"`
 	CORS            *CORSPolicy            `json:"cors,omitempty"`
+	Authorization   *AuthorizationPolicy   `json:"authorization,omitempty"`
+}
+
+// AuthorizationPolicy answers 403 to requests its CEL expressions do not
+// let pass, after basicAuth, jwt and oidc. Expressions read `request`, as
+// route conditions do, and `auth`: user (basicAuth), claims (jwt),
+// oidc_subject and oidc_email (oidc), and cert_subject and cert_issuer of a
+// verified client certificate. Every authorization policy on the site and
+// the route must let the request pass, also with satisfyAny.
+type AuthorizationPolicy struct {
+	// A request one of these holds for is denied, before allow is looked
+	// at. One that cannot be evaluated, such as for a claim the token does
+	// not have, denies too; has(auth.claims.x) tests for it.
+	Deny []string `json:"deny,omitempty"`
+	// When there are any, one must hold. One that cannot be evaluated does
+	// not hold.
+	Allow []string `json:"allow,omitempty"`
 }
 
 // CORSPolicy answers preflight requests with 204 before any access check

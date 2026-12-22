@@ -3110,6 +3110,52 @@ func TestCORS(t *testing.T) {
 	}
 }
 
+// Every authorization policy of the site and the route applies.
+func TestAuthorization(t *testing.T) {
+	policy := func(id string, a model.AuthorizationPolicy) *model.Policy {
+		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyAuthorization, Authorization: &a}}
+	}
+	cfg := validConfig()
+	cfg.Policies = []*model.Policy{
+		policy("pol_site", model.AuthorizationPolicy{Deny: []string{`request.path.startsWith("/internal")`}}),
+		policy("pol_route", model.AuthorizationPolicy{Allow: []string{
+			`"admin" in auth.claims.roles && auth.claims.level >= 3`,
+			`auth.user == "root" || auth.cert_subject == "CN=ops" || auth.oidc_email.endsWith("@example.com")`,
+		}}),
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_site"}
+	cfg.Routes[0].Spec.Policies = []string{"pol_route"}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]*snapshotv1.Authorization{}
+	for _, r := range snap.GetSites()[0].GetRoutes() {
+		got[r.GetId()] = r.GetAccess().GetAuthorizations()
+	}
+	if a := got[cfg.Routes[0].ID]; len(a) != 2 || len(a[0].GetDeny()) != 1 || len(a[1].GetAllow()) != 2 {
+		t.Errorf("site and route = %v", a)
+	}
+	if a := got[cfg.Routes[1].ID]; len(a) != 1 {
+		t.Errorf("site only = %v", a)
+	}
+
+	for field, a := range map[string]model.AuthorizationPolicy{
+		"spec.authorization":          {},
+		"spec.authorization.deny[1]":  {Deny: []string{"true", "auth.nope == 1"}},
+		"spec.authorization.allow[0]": {Allow: []string{"auth.user"}},
+	} {
+		es := model.Validate(policy("pol_x", a))
+		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == field }) {
+			t.Errorf("%s: errors %v", field, es)
+		}
+	}
+	// Routes are picked before anyone is authenticated.
+	if model.CheckExpr(`auth.user == "a"`) == nil {
+		t.Error("a route condition may read auth")
+	}
+}
+
 // The grpc action's web setting reaches the snapshot.
 func TestGrpcWeb(t *testing.T) {
 	for _, web := range []bool{false, true} {

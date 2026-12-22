@@ -163,6 +163,10 @@ func (st *site) effective(all []*model.Policy) effect {
 			tracing = p.Spec.Tracing
 		case model.PolicyCORS:
 			e.cors = cors(p.Spec.CORS)
+		case model.PolicyAuthorization:
+			if z := p.Spec.Authorization; z != nil {
+				a.Authorizations = append(a.Authorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})
+			}
 		case model.PolicyRateLimit:
 			if i, ok := st.rateZone(p); ok && !slices.Contains(a.RateLimits, i) {
 				a.RateLimits = append(a.RateLimits, i)
@@ -215,7 +219,7 @@ func (st *site) effective(all []*model.Policy) effect {
 			}
 		}
 	}
-	if len(a.RateLimits) > 0 || len(a.ConnLimits) > 0 || len(a.Rules) > 0 || a.BasicAuth != nil || a.ForwardAuth != nil || a.GlobalRateLimit != nil || a.Jwt != nil || a.Oidc != nil || len(a.Wasm) > 0 {
+	if proto.Size(a) > 0 {
 		e.access = a
 	}
 	e.response, e.request = resp.ops(), req.ops()
@@ -613,7 +617,7 @@ func (st *site) accessSettings(r *model.Route, out *snapshotv1.Route, h model.HT
 		for i, p := range pols {
 			switch p.Spec.Type {
 			case model.PolicyIPAccess, model.PolicyBasicAuth, model.PolicyJWT, model.PolicyOIDC, model.PolicyForwardAuth, model.PolicyGlobalRateLimit,
-				model.PolicyRateLimit, model.PolicyConnLimit, model.PolicyWasm, model.PolicyWAF:
+				model.PolicyAuthorization, model.PolicyRateLimit, model.PolicyConnLimit, model.PolicyWasm, model.PolicyWAF:
 			default:
 				st.c.add(fmt.Sprintf("%s[%d]", at, i), "%s policy %q does not apply inside limitExcept", p.Spec.Type, p.ID)
 			}

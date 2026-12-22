@@ -265,6 +265,30 @@
         "types"
       ]
     },
+    "AuthorizationPolicy": {
+      "type": "object",
+      "description": "AuthorizationPolicy answers 403 to requests its CEL expressions do not let pass, after basicAuth, jwt and oidc. Expressions read `request`, as route conditions do, and `auth`: user (basicAuth), claims (jwt), oidc_subject and oidc_email (oidc), and cert_subject and cert_issuer of a verified client certificate. Every authorization policy on the site and the route must let the request pass, also with satisfyAny.",
+      "properties": {
+        "allow": {
+          "type": "array",
+          "description": "When there are any, one must hold. One that cannot be evaluated does not hold.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "deny": {
+          "type": "array",
+          "description": "A request one of these holds for is denied, before allow is looked at. One that cannot be evaluated, such as for a claim the token does not have, denies too; has(auth.claims.x) tests for it.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "x-order": [
+        "deny",
+        "allow"
+      ]
+    },
     "Autoindex": {
       "type": "object",
       "description": "Autoindex is nginx autoindex and its settings.",
@@ -3628,6 +3652,10 @@
           "$ref": "#/$defs/AccessLogPolicy",
           "x-nullable": true
         },
+        "authorization": {
+          "$ref": "#/$defs/AuthorizationPolicy",
+          "x-nullable": true
+        },
         "bandwidth": {
           "$ref": "#/$defs/BandwidthPolicy",
           "x-nullable": true
@@ -3714,7 +3742,8 @@
             "filters",
             "tracing",
             "globalRateLimit",
-            "cors"
+            "cors",
+            "authorization"
           ]
         },
         "waf": {
@@ -3746,7 +3775,8 @@
         "filters",
         "tracing",
         "globalRateLimit",
-        "cors"
+        "cors",
+        "authorization"
       ],
       "required": [
         "type"

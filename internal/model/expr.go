@@ -21,9 +21,27 @@ var exprEnv = sync.OnceValues(func() (*cel.Env, error) {
 	)
 })
 
-// CheckExpr parses and type-checks a route expression, which must be a bool.
-func CheckExpr(src string) error {
+// authEnv is exprEnv with `auth`, a proxelo.expr.v1.Auth, for authorization
+// policies.
+var authEnv = sync.OnceValues(func() (*cel.Env, error) {
 	env, err := exprEnv()
+	if err != nil {
+		return nil, err
+	}
+	return env.Extend(
+		cel.Types(&exprv1.Auth{}),
+		cel.Variable("auth", cel.ObjectType("proxelo.expr.v1.Auth")),
+	)
+})
+
+// CheckExpr parses and type-checks a route expression, which must be a bool.
+func CheckExpr(src string) error { return checkExpr(exprEnv, src) }
+
+// CheckAuthExpr is CheckExpr for the expressions of authorization policies.
+func CheckAuthExpr(src string) error { return checkExpr(authEnv, src) }
+
+func checkExpr(get func() (*cel.Env, error), src string) error {
+	env, err := get()
 	if err != nil {
 		return err
 	}

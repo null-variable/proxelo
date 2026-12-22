@@ -201,7 +201,16 @@ given inline or fetched from a JWKS URL, as auth_jwt does, with the claims
 as `$jwt_claim_<name>`; and `oidc`, which signs users in with an OpenID
 Connect provider (code flow with PKCE) and keeps them in a signed session
 cookie, with `$oidc_sub` and `$oidc_email`. Client secrets are never
-returned by the API. `waf` runs the Coraza web application firewall with
+returned by the API. `authorization` then answers 403 by CEL expressions:
+a request that one of `deny` holds for is refused, and when there are
+`allow` expressions one must hold. They read `request`, as route conditions
+do, and `auth`: `user` (basicAuth), `claims` (jwt), `oidc_subject` and
+`oidc_email` (oidc), and `cert_subject` and `cert_issuer` of a verified
+client certificate, as in `"admin" in auth.claims.roles`. An expression that
+cannot be evaluated, such as one reading a claim the token does not have,
+refuses the request in `deny` and does not hold in `allow`;
+`has(auth.claims.x)` tests for a claim. Every authorization policy of the
+site and the route must let the request pass, also with `satisfyAny`. `waf` runs the Coraza web application firewall with
 the OWASP Core Rule Set (paranoia level, anomaly threshold, extra SecLang
 rules, rule exceptions everywhere or under a path), in `detect` mode,
 which only logs, or `block`, which answers 403; `wasm` runs any proxy-wasm
