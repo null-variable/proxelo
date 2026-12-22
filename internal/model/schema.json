@@ -5681,6 +5681,19 @@
         "verify": {
           "type": "boolean",
           "description": "Check the target's chain and name (nginx proxy_ssl_verify)."
+        },
+        "verifyDnsNames": {
+          "type": "array",
+          "description": "With either list set, the target's certificate must have one of these names among its subject alternative names, and serverName is only sent as SNI. A DNS name also matches a certificate's wildcard for it; \"*.name\" only that same wildcard. Need verify.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "verifyUris": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "x-order": [
@@ -5697,7 +5710,9 @@
         "crl",
         "noSessionReuse",
         "alpn",
-        "confCommands"
+        "confCommands",
+        "verifyDnsNames",
+        "verifyUris"
       ]
     },
     "UseridFilter": {

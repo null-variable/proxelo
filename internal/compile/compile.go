@@ -265,6 +265,8 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 				NoSessionReuse: t.NoSessionReuse,
 				Alpn:           t.ALPN,
 				ConfCommands:   confCommands(t.ConfCommands),
+				VerifyDnsNames: t.VerifyDNSNames,
+				VerifyUris:     t.VerifyURIs,
 			}
 			if id := t.Certificate; id != "" {
 				if i, ok := cert(fmt.Sprintf("upstreams[%s].spec.tls.certificate", u.ID), id); ok {

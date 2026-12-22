@@ -1504,6 +1504,12 @@ type UpstreamTLS struct {
 	// OpenSSL configuration commands applied in order after the other
 	// settings (nginx proxy_ssl_conf_command).
 	ConfCommands []ConfCommand `json:"confCommands,omitempty"`
+	// With either list set, the target's certificate must have one of these
+	// names among its subject alternative names, and serverName is only
+	// sent as SNI. A DNS name also matches a certificate's wildcard for it;
+	// "*.name" only that same wildcard. Need verify.
+	VerifyDNSNames []string `json:"verifyDnsNames,omitempty"`
+	VerifyURIs     []string `json:"verifyUris,omitempty"`
 }
 
 type Target struct {

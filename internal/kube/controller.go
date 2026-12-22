@@ -87,6 +87,8 @@ var collections = []string{
 	"/api/v1/services",
 	// Only TLS Secrets, by field selector, so others are never read.
 	"/api/v1/secrets?fieldSelector=type%3Dkubernetes.io%2Ftls",
+	backendTLSPoliciesPath,
+	configMapsPath,
 }
 
 // Run syncs on every change a watch reports, at most once per settle
@@ -223,6 +225,9 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	for _, s := range secs {
 		w.secrets[s.Metadata.key()] = s
 	}
+	if err := k.readBackendTLS(ctx, w); err != nil {
+		return nil, err
+	}
 	if p := k.cfg.PublishService; p != "" {
 		if s, ok := w.services[p]; ok {
 			w.publish = &s
@@ -295,7 +300,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
 	}
-	return k.status(ctx, w, ingProblems, gwResults, infra, routeResults)
+	return errors.Join(k.status(ctx, w, ingProblems, gwResults, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the

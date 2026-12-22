@@ -36,9 +36,12 @@ type world struct {
 	tcpRoutes      []l4Route
 	udpRoutes      []l4Route
 	grants         []referenceGrant
-	namespaces     map[string]namespace
-	services       map[string]service
-	secrets        map[string]secret
+	backendTLS     []backendTLSPolicy
+	// configMaps are those the policies name.
+	configMaps map[string]configMap
+	namespaces map[string]namespace
+	services   map[string]service
+	secrets    map[string]secret
 	// publish is the proxies' Service, whose load balancer addresses go
 	// into Ingress and Gateway status; nil when not set.
 	publish *service
@@ -72,6 +75,10 @@ type builder struct {
 	// for each route of the rule.
 	pending   map[string]model.RouteSpec
 	forwarded string // ID of the forwarded-headers policy
+	// gateway is the one whose routes are being added; nil for Ingresses.
+	gateway *gateway
+	// policyUses are the BackendTLSPolicies looked at, by "namespace/name".
+	policyUses map[string]*policyUse
 
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
@@ -98,7 +105,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
@@ -473,16 +480,25 @@ type backend struct {
 	// The Service port's appProtocol is kubernetes.io/h2c: HTTP/2
 	// without TLS.
 	h2c bool
+	// The BackendTLSPolicy to reach it with, "namespace/name" (secure).
+	policy string
 }
 
 // upstream makes the upstream for backends: the Service's ready endpoints
-// for one backend, the Services' cluster IPs by weight for several.
+// for one backend, the Services' cluster IPs by weight for several, which
+// must share their BackendTLSPolicy.
 func (b *builder) upstream(bs []backend, source string) (string, string) {
 	keys := make([]string, len(bs))
 	for i, be := range bs {
 		keys[i] = fmt.Sprintf("%s/%s:%d=%d", be.ns, be.name, be.port, be.weight)
+		if be.policy != bs[0].policy {
+			return "", "backends with different BackendTLSPolicies cannot be mixed here"
+		}
 	}
 	key := "upstream/" + strings.Join(keys, ",")
+	if bs[0].policy != "" {
+		key += "|tls=" + bs[0].policy
+	}
 	readable := fmt.Sprintf("%s-%s-%d", bs[0].ns, bs[0].name, bs[0].port)
 	m := meta(model.UpstreamKind, readable, key)
 	if u, ok := b.upstreams[m.ID]; ok {
@@ -490,6 +506,9 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		return u.ID, ""
 	}
 	u := &model.Upstream{Meta: m}
+	if p := bs[0].policy; p != "" {
+		u.Spec.TLS = b.policyUses[p].tls
+	}
 	for _, be := range bs {
 		svc, ok := b.w.services[be.ns+"/"+be.name]
 		if !ok {

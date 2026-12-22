@@ -538,6 +538,7 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 				}
 				continue
 			}
+			b.gateway = a.gw
 			if p := add(a, hosts); !p.ok() && rr.refs.ok() {
 				rr.refs = p
 			}
@@ -698,6 +699,12 @@ func (b *builder) l4Routes(kind string, routes []l4Route, listeners []acceptedLi
 			}
 			if len(bs) == 0 {
 				return problem{}
+			}
+			// Passed-through TLS is the client's own, and UDP has none.
+			if a.cert != nil || kind == "TCPRoute" {
+				if p := b.secure(bs); !p.ok() {
+					return p
+				}
 			}
 			up, err := b.upstream(bs, source)
 			if err != "" {
@@ -1039,6 +1046,9 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 		}
 	}
 	bs, p := b.backends(m, kind, plainRefs(rule.BackendRefs))
+	if p.ok() {
+		p = b.secure(bs)
+	}
 	if !p.ok() {
 		return b.unavailable(spec), p
 	}
@@ -1065,7 +1075,7 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 		}
 	}
 	filtered := slices.ContainsFunc(rule.BackendRefs, func(r httpBackendRef) bool { return len(r.Filters) > 0 })
-	mixed := slices.ContainsFunc(bs, func(x backend) bool { return x.h2c != bs[0].h2c })
+	mixed := slices.ContainsFunc(bs, func(x backend) bool { return x.h2c != bs[0].h2c || x.policy != bs[0].policy })
 	if len(bs) > 1 && (filtered || mixed) {
 		return b.branches(m, rule, bs, grpc, opts, spec, source)
 	}
@@ -1276,6 +1286,9 @@ func (b *builder) externalAuth(m objectMeta, kind string, a *externalAuth, sourc
 		f.MaxBody = strconv.Itoa(int(a.ForwardBody.MaxSize))
 	}
 	bs, p := b.backends(m, kind, []backendRef{a.BackendRef})
+	if p.ok() {
+		p = b.secure(bs)
+	}
 	if !p.ok() {
 		return "", p
 	}
@@ -1293,6 +1306,9 @@ func (b *builder) externalAuth(m objectMeta, kind string, a *externalAuth, sourc
 func (b *builder) mirror(m objectMeta, kind string, i int, f httpFilter, grpc bool, spec *model.RouteSpec, source string) problem {
 	rm := f.RequestMirror
 	bs, p := b.backends(m, kind, []backendRef{rm.BackendRef})
+	if p.ok() {
+		p = b.secure(bs)
+	}
 	if !p.ok() {
 		return p
 	}

@@ -3305,3 +3305,29 @@ func TestSeparateNames(t *testing.T) {
 		t.Errorf("names = %q, want %q", got, want)
 	}
 }
+
+func TestUpstreamAltNames(t *testing.T) {
+	cfg := validConfig()
+	tls := &model.UpstreamTLS{Verify: true, VerifyDNSNames: []string{"a.example"}, VerifyURIs: []string{"spiffe://a.example/x"}}
+	cfg.Upstreams[0].Spec.TLS = tls
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.ContainsFunc(snap.Upstreams, func(u *snapshotv1.Upstream) bool {
+		return slices.Equal(u.GetTls().GetVerifyDnsNames(), tls.VerifyDNSNames) && slices.Equal(u.GetTls().GetVerifyUris(), tls.VerifyURIs)
+	}) {
+		t.Error("no upstream has the names")
+	}
+	for want, bad := range map[string]model.UpstreamTLS{
+		"spec.tls.verify:":           {VerifyURIs: []string{"spiffe://a.example/x"}},
+		"spec.tls.verifyDnsNames[0]": {Verify: true, VerifyDNSNames: []string{"A.example"}},
+		"spec.tls.verifyUris[0]":     {Verify: true, VerifyURIs: []string{"a.example"}},
+	} {
+		u := *cfg.Upstreams[0]
+		u.Spec.TLS = &bad
+		if got := fmt.Sprint(model.Validate(&u)); !strings.Contains(got, want) {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}

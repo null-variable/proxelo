@@ -563,6 +563,16 @@ What it serves:
     exact `/service/method`; a service alone is the prefix `/service/`.
     The backends are spoken to with gRPC (h2c), and gRPC-Web requests are
     translated.
+  - A `BackendTLSPolicy` (v1) has its Services reached over TLS: the
+    `hostname` is sent as SNI and checked in the certificate, or one of the
+    `subjectAltNames` (DNS names and URIs such as SPIFFE IDs) when there are
+    any. The CA is `ca.crt` of the ConfigMaps in `caCertificateRefs`, or the
+    system's with `wellKnownCACertificates: System`. Of two policies for a
+    target the older one counts, and one naming the port comes before one for
+    the whole Service. While a policy cannot be used, its Services' rules
+    answer 500 rather than send unchecked. It applies to HTTPRoutes,
+    GRPCRoutes, TCPRoutes and TLSRoutes that terminate TLS, not to Ingresses.
+    On any upstream the names are `tls.verifyDnsNames` and `tls.verifyUris`.
   - A TLSRoute's hostnames are its SNI names. On one port the route
     whose own hostname is more specific gets a name, the older one on a tie;
     a TLSRoute without hostnames takes the rest.

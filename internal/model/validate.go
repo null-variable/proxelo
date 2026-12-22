@@ -2802,6 +2802,19 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 		if t.ServerName != "" && strings.ContainsAny(t.ServerName, " /:") {
 			es.add("spec.tls.serverName", "must be a host name")
 		}
+		if !t.Verify && len(t.VerifyDNSNames)+len(t.VerifyURIs) > 0 {
+			es.add("spec.tls.verify", "required with verifyDnsNames and verifyUris")
+		}
+		for i, n := range t.VerifyDNSNames {
+			if !IsHostname(strings.TrimPrefix(n, "*.")) {
+				es.add(fmt.Sprintf("spec.tls.verifyDnsNames[%d]", i), `must be a lowercase hostname or "*.name"`)
+			}
+		}
+		for i, u := range t.VerifyURIs {
+			if v, err := url.Parse(u); err != nil || v.Scheme == "" {
+				es.add(fmt.Sprintf("spec.tls.verifyUris[%d]", i), "must be an absolute URI")
+			}
+		}
 		for i, p := range t.ALPN {
 			if p == "" || len(p) > 255 {
 				es.add(fmt.Sprintf("spec.tls.alpn[%d]", i), "must have 1 to 255 bytes")
