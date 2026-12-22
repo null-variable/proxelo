@@ -2984,7 +2984,7 @@ stream {
 	for _, e := range rep.Entries {
 		notes[e.Directive] += string(e.Class) + " " + e.Note + ";"
 	}
-	if !strings.Contains(notes["ssl_ech_file"], "not in the upload") || !strings.Contains(notes["ssl_ech_file"], "OpenSSL 4.0") {
+	if !strings.Contains(notes["ssl_ech_file"], "not in the upload") {
 		t.Errorf("notes = %v", notes["ssl_ech_file"])
 	}
 	if _, err := compile.Compile(cfg, 1); err != nil {

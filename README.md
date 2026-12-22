@@ -29,8 +29,8 @@ picks it up without a reload.
   `nginx -T` output, a single `nginx.conf` or a tarball of `/etc/nginx` into
   resources, and
   `POST /api/v1/import/caddy` does the same for a Caddyfile, each with a
-  report naming every directive, its file and line, and how it was converted. 597 of
-  nginx's 783 directives are implemented, 19 partly; a
+  report naming every directive, its file and line, and how it was converted. 599 of
+  nginx's 783 directives are implemented, 17 partly; a
   [differential test](test/conformance) runs the same requests against
   nginx and Proxelo in CI.
 - **Changes are safe by default.** Edits go into change sets that merge

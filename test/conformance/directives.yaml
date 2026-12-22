@@ -2314,9 +2314,9 @@ directives:
   - name: ssl_ech_file
     module: ngx_http_ssl_module
     contexts: [http, server]
-    status: partial
+    status: implemented
     field: Listener.spec.tls.echKeys
-    note: needs OpenSSL 4.0 or newer in the proxy, which the release images do not have yet; ignored with a warning otherwise, as nginx
+    note: needs OpenSSL 4.0 or newer in the proxy, which the release images have; ignored with a warning otherwise, as nginx
   - name: ssl_password_file
     module: ngx_http_ssl_module
     contexts: [http, server]
@@ -3850,9 +3850,9 @@ directives:
   - name: ssl_ech_file
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]
-    status: partial
+    status: implemented
     field: Stream.spec.tls.echKeys
-    note: needs OpenSSL 4.0 or newer in the proxy, which the release images do not have yet; ignored with a warning otherwise, as nginx
+    note: needs OpenSSL 4.0 or newer in the proxy, which the release images have; ignored with a warning otherwise, as nginx
   - name: ssl_password_file
     module: ngx_stream_ssl_module
     contexts: [stream, stream server]

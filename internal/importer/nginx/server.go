@@ -530,7 +530,7 @@ func (c *converter) tlsDirective(e *Directive, t *model.ListenerTLS) {
 			return
 		}
 		t.ECHKeys = append(t.ECHKeys, pem)
-		c.note(e, importer.ConvertedWithNote, "needs OpenSSL 4.0 or newer in the proxy; ignored with a warning otherwise")
+		c.note(e, importer.Converted, "")
 	case "ssl_dhparam":
 		if pem, ok := c.lookupFile(firstArg(a)); ok {
 			t.DHParams = pem
