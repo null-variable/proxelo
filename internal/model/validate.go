@@ -783,14 +783,33 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		if f.Upstream == "" {
 			es.add("spec.forwardAuth.upstream", "is required")
 		}
-		if f.URI != "" && !strings.HasPrefix(f.URI, "/") {
-			es.add("spec.forwardAuth.uri", "must start with /")
+		if f.URI != "" && !strings.HasPrefix(f.URI, "/") && !strings.HasPrefix(f.URI, "$request_uri") {
+			es.add("spec.forwardAuth.uri", "must start with / or $request_uri")
 		}
 		checkOneLine(es, "spec.forwardAuth.uri", f.URI)
 		checkDuration(es, "spec.forwardAuth.timeout", f.Timeout)
 		for i, h := range f.CopyHeaders {
 			checkHeaderName(es, fmt.Sprintf("spec.forwardAuth.copyHeaders[%d]", i), h)
 		}
+		if f.GRPC {
+			for _, x := range []struct {
+				field string
+				set   bool
+			}{{"uri", f.URI != ""}, {"copyHeaders", len(f.CopyHeaders) > 0}, {"original", f.Original}, {"passDenial", f.PassDenial}} {
+				if x.set {
+					es.add("spec.forwardAuth."+x.field, "does not apply with grpc")
+				}
+			}
+		}
+		if len(f.RequestHeaders) > 0 && !f.LimitHeaders {
+			es.add("spec.forwardAuth.requestHeaders", "needs limitHeaders")
+		}
+		for i, h := range f.RequestHeaders {
+			if !headerNameRE.MatchString(h) {
+				es.add(fmt.Sprintf("spec.forwardAuth.requestHeaders[%d]", i), "must be a header name")
+			}
+		}
+		checkSizeField(es, "spec.forwardAuth.maxBody", f.MaxBody)
 	case PolicyWasm:
 		w := s.Wasm
 		if !IsModuleHash(w.Module) {

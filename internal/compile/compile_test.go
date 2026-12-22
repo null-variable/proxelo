@@ -431,6 +431,7 @@ func TestCompileAccessPolicies(t *testing.T) {
 		}}}),
 		pol("pol_fwd", model.PolicySpec{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{
 			Upstream: "up_api", URI: "/check", Timeout: "2s", CopyHeaders: []string{"X-User"},
+			LimitHeaders: true, RequestHeaders: []string{"X-Token"}, MaxBody: "1k", FailureModeAllow: true, Original: true, PassDenial: true,
 		}}),
 		pol("pol_bw", model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "100k", After: "1m"}}),
 		pol("pol_real", model.PolicySpec{Type: model.PolicyRealIP, RealIP: &model.RealIPPolicy{From: []string{"10.0.0.0/8"}, Header: "X-Forwarded-For", Recursive: true}}),
@@ -470,6 +471,10 @@ func TestCompileAccessPolicies(t *testing.T) {
 		a.GetForwardAuth().GetCopyHeaders()[0] != "x-user" {
 		t.Fatalf("auth = %v", a)
 	}
+	if f := a.GetForwardAuth(); f.GetGrpc() || !f.GetLimitHeaders() || f.GetRequestHeaders()[0] != "x-token" || f.GetMaxBody() != 1024 ||
+		!f.GetFailureModeAllow() || !f.GetOriginal() || !f.GetPassDenial() {
+		t.Fatalf("forward auth = %v", f)
+	}
 	if b := api.GetBandwidth(); b.GetRate() != 100*1024 || b.GetAfter() != 1024*1024 {
 		t.Fatalf("bandwidth = %v", b)
 	}
@@ -491,6 +496,9 @@ func TestValidateAccessPolicies(t *testing.T) {
 		{Type: model.PolicyIPAccess, IPAccess: &model.IPAccessPolicy{Rules: []model.IPRule{{Action: "allow", From: "10.0.0.0/33"}}}},
 		{Type: model.PolicyBasicAuth, BasicAuth: &model.BasicAuthPolicy{Realm: "r", Users: []model.BasicUser{{Name: "a", Hash: "plain"}}}},
 		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", URI: "check"}},
+		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", GRPC: true, URI: "/check"}},
+		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", RequestHeaders: []string{"x-a"}}},
+		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", MaxBody: "big"}},
 		{Type: model.PolicyRealIP, RealIP: &model.RealIPPolicy{}},
 		{Type: model.PolicyRealIP, IPAccess: &model.IPAccessPolicy{}},
 		{Type: "nope"},

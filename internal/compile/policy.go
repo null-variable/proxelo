@@ -336,9 +336,19 @@ func (st *site) forwardAuth(p *model.Policy) *snapshotv1.ForwardAuth {
 	if !ok {
 		return nil
 	}
-	out := &snapshotv1.ForwardAuth{Upstream: ui, Uri: cmp.Or(f.URI, "/"), TimeoutMs: millis(f.Timeout)}
+	out := &snapshotv1.ForwardAuth{
+		Upstream: ui, Uri: cmp.Or(f.URI, "/"), TimeoutMs: millis(f.Timeout),
+		Grpc: f.GRPC, LimitHeaders: f.LimitHeaders, FailureModeAllow: f.FailureModeAllow,
+		Original: f.Original, PassDenial: f.PassDenial,
+	}
+	if f.MaxBody != "" {
+		out.MaxBody, _ = model.ParseSize(f.MaxBody)
+	}
 	for _, h := range f.CopyHeaders {
 		out.CopyHeaders = append(out.CopyHeaders, strings.ToLower(h))
+	}
+	for _, h := range f.RequestHeaders {
+		out.RequestHeaders = append(out.RequestHeaders, strings.ToLower(h))
 	}
 	return out
 }

@@ -1471,3 +1471,53 @@ func TestCORSFilter(t *testing.T) {
 		t.Errorf("cors = %+v", c)
 	}
 }
+
+// TestExternalAuthFilter: a rule's ExternalAuth filter becomes a forwardAuth
+// policy of its route, and the rule answers 500 when it cannot.
+func TestExternalAuthFilter(t *testing.T) {
+	var svc service
+	if err := json.Unmarshal([]byte(`{"metadata":{"namespace":"shop","name":"auth"},"spec":{"clusterIP":"10.0.0.9","ports":[{"port":9000}]}}`), &svc); err != nil {
+		t.Fatal(err)
+	}
+	build := func(filter string) (*builder, model.RouteSpec, problem) {
+		b := &builder{
+			w: &world{services: map[string]service{"shop/auth": svc}}, policies: map[string]*model.Policy{},
+			upstreams: map[string]*model.Upstream{}, sources: map[string][]string{},
+		}
+		var rule httpRouteRule
+		if err := json.Unmarshal([]byte(`{"backendRefs":[{"name":"auth","port":9000}],"filters":[{"type":"ExternalAuth","externalAuth":`+filter+`}]}`), &rule); err != nil {
+			t.Fatal(err)
+		}
+		spec, p := b.ruleSpec(objectMeta{Namespace: "shop", Name: "web"}, "HTTPRoute", rule, 0, "test")
+		return b, spec, p
+	}
+	policy := func(filter string) *model.ForwardAuthPolicy {
+		t.Helper()
+		b, spec, p := build(filter)
+		if !p.ok() || len(spec.Policies) != 1 {
+			t.Fatalf("%s: spec = %+v, %v", filter, spec, p)
+		}
+		return b.policies[spec.Policies[0]].Spec.ForwardAuth
+	}
+	f := policy(`{"protocol":"HTTP","backendRef":{"name":"auth","port":9000},"http":{"path":"/a$b/","allowedHeaders":["x-t"],"allowedResponseHeaders":["x-user"]},"forwardBody":{"maxSize":1024}}`)
+	if f.GRPC || !f.Original || !f.PassDenial || !f.LimitHeaders || f.URI != "/a%24b$request_uri" || f.MaxBody != "1024" ||
+		!slices.Equal(f.RequestHeaders, []string{"x-t"}) || !slices.Equal(f.CopyHeaders, []string{"x-user"}) {
+		t.Errorf("http = %+v", f)
+	}
+	if f := policy(`{"protocol":"HTTP","backendRef":{"name":"auth","port":9000},"http":{}}`); f.URI != "$request_uri" || !f.LimitHeaders {
+		t.Errorf("http defaults = %+v", f)
+	}
+	// Without a list a gRPC service gets every header.
+	if f := policy(`{"protocol":"GRPC","backendRef":{"name":"auth","port":9000},"grpc":{}}`); !f.GRPC || f.LimitHeaders || f.URI != "" {
+		t.Errorf("grpc = %+v", f)
+	}
+	for _, bad := range []string{
+		`{"protocol":"HTTP","backendRef":{"name":"gone","port":9000},"http":{}}`,
+		`{"protocol":"HTTP","backendRef":{"name":"auth","port":9000},"http":{"allowedResponseHeaders":["Host"]}}`,
+		`{"protocol":"HTTP","backendRef":{"name":"auth","port":9000},"http":{"allowedResponseHeaders":["Transfer-Encoding"]}}`,
+	} {
+		if _, spec, p := build(bad); p.ok() || spec.Action.Return == nil || spec.Action.Return.Status != 500 {
+			t.Errorf("%s: spec = %+v, %v", bad, spec, p)
+		}
+	}
+}

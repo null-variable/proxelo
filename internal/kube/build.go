@@ -606,6 +606,12 @@ func sortedValues[T any](m map[string]T) []T {
 
 // drop removes the resources in bad and what depends on them.
 func (b *builder) drop(bad map[string]bool) {
+	// A route must not outlive the service that guards it.
+	for id, p := range b.policies {
+		if f := p.Spec.ForwardAuth; f != nil && bad[f.Upstream] {
+			bad[id] = true
+		}
+	}
 	b.routes = slices.DeleteFunc(b.routes, func(r *model.Route) bool {
 		up, _ := r.Spec.Action.Upstream()
 		return bad[r.ID] || bad[up] || slices.ContainsFunc(r.Spec.Policies, func(p string) bool { return bad[p] })

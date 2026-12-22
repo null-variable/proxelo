@@ -805,6 +805,7 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 	var spec model.RouteSpec
 	var policyOps model.HeadersPolicy
 	var cors *model.CORSPolicy
+	var auth *externalAuth
 	hasHeaders := false
 	for _, f := range rule.Filters {
 		switch f.Type {
@@ -874,6 +875,11 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 				// The API's default, for a server without defaulting.
 				MaxAge: fmt.Sprintf("%ds", cmp.Or(c.MaxAge, 5)),
 			}
+		case "ExternalAuth":
+			if f.ExternalAuth == nil {
+				return b.unavailable(spec), problem{"UnsupportedValue", "filter ExternalAuth has no externalAuth"}
+			}
+			auth = f.ExternalAuth
 		case "RequestMirror":
 			// Added once the rule's header policy is known.
 		default:
@@ -909,6 +915,14 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 	}
 	if spec.Action.Type == model.ActionReturn {
 		return spec, problem{}
+	}
+	if auth != nil {
+		// After the redirect: that is answered without asking.
+		id, p := b.externalAuth(m, kind, auth, source)
+		if !p.ok() {
+			return b.unavailable(spec), p
+		}
+		spec.Policies = append(spec.Policies, id)
 	}
 	grpc := kind == "GRPCRoute"
 	for i, f := range rule.Filters {
@@ -1114,6 +1128,54 @@ func (b *builder) branches(m objectMeta, rule httpRouteRule, bs []backend, grpc 
 	// Before the rule's own rewrites, which may end with a break.
 	spec.Rewrite = append(ifs, spec.Rewrite...)
 	return spec, problem{}
+}
+
+// authControlHeaders are those the Gateway API forbids copying from an
+// authorization response, besides model.ReservedHeaders.
+var authControlHeaders = []string{"http2-settings", "expect", "host", "authority", ":authority", "proxy-authenticate", "proxy-authorization"}
+
+// externalAuth makes the forwardAuth policy of an ExternalAuth filter and
+// returns its ID.
+func (b *builder) externalAuth(m objectMeta, kind string, a *externalAuth, source string) (string, problem) {
+	f := model.ForwardAuthPolicy{}
+	switch {
+	case a.Protocol == "GRPC":
+		f.GRPC = true
+		if a.GRPC != nil && len(a.GRPC.AllowedHeaders) > 0 {
+			f.LimitHeaders, f.RequestHeaders = true, a.GRPC.AllowedHeaders
+		}
+	case a.Protocol == "HTTP":
+		f.LimitHeaders, f.Original, f.PassDenial = true, true, true
+		f.URI = "$request_uri"
+		if h := a.HTTP; h != nil {
+			f.RequestHeaders, f.CopyHeaders = h.AllowedHeaders, h.AllowedResponseHeaders
+			// The path may hold "$", which would start a variable.
+			f.URI = strings.ReplaceAll(strings.Trim(h.Path, "/"), "$", "%24") + f.URI
+		}
+		if !strings.HasPrefix(f.URI, "$") {
+			f.URI = "/" + f.URI
+		}
+		for _, h := range f.CopyHeaders {
+			if slices.Contains(authControlHeaders, strings.ToLower(h)) {
+				return "", problem{"UnsupportedValue", fmt.Sprintf("externalAuth allowedResponseHeaders must not have %q", h)}
+			}
+		}
+	default:
+		return "", problem{"UnsupportedValue", fmt.Sprintf("externalAuth protocol %q is not supported", a.Protocol)}
+	}
+	if a.ForwardBody != nil && a.ForwardBody.MaxSize > 0 {
+		f.MaxBody = strconv.Itoa(int(a.ForwardBody.MaxSize))
+	}
+	bs, p := b.backends(m, kind, []backendRef{a.BackendRef})
+	if !p.ok() {
+		return "", p
+	}
+	up, err := b.upstream(bs, source)
+	if err != "" {
+		return "", problem{"BackendNotFound", err}
+	}
+	f.Upstream = up
+	return b.policy(m, "auth", model.PolicySpec{Type: model.PolicyForwardAuth, ForwardAuth: &f}, f, source)
 }
 
 // mirror adds the RequestMirror filter f (the i-th of the rule) to spec:

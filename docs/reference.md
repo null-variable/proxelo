@@ -162,7 +162,14 @@ answers; `ipAccess` allow
 and deny rules, the first match deciding; `basicAuth` with inline users
 hashed by htpasswd or openssl passwd; and `forwardAuth`, which asks an
 upstream about each request as auth_request does and can copy its response
-headers upstream; `jwt`, which needs a JSON Web Token signed by keys
+headers upstream. With `passDenial` the client gets the service's own
+answer, such as a redirect to a login page, `original` checks with the
+client's method and Host, `maxBody` sends the body along (413 past it),
+`limitHeaders` sends only `requestHeaders`, and `failureModeAllow` lets
+requests through when the check fails. With `grpc` the service is an Envoy
+ext_authz one (`envoy.service.auth.v3`, such as OPA or Authorino), which can
+also change the request's headers and query and add response headers. A
+client cannot set the headers a service answers with. Then `jwt`, which needs a JSON Web Token signed by keys
 given inline or fetched from a JWKS URL, as auth_jwt does, with the claims
 as `$jwt_claim_<name>`; and `oidc`, which signs users in with an OpenID
 Connect provider (code flow with PKCE) and keeps them in a signed session

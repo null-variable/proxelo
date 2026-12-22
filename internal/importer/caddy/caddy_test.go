@@ -530,11 +530,11 @@ func TestForwardAuth(t *testing.T) {
 }
 `)
 	cl := classes(rep)
-	if cl["forward_auth"] != importer.ConvertedWithNote || cl["uri"] != importer.Converted || cl["copy_headers"] != importer.Converted {
+	if cl["forward_auth"] != importer.Converted || cl["uri"] != importer.Converted || cl["copy_headers"] != importer.Converted {
 		t.Errorf("classes: %v", cl)
 	}
 	f := policies(cfg, site(cfg, "app.example").Spec.Policies)[model.PolicyForwardAuth]
-	if f == nil || f.Spec.ForwardAuth.URI != "/api/verify?rd=https://auth.example/" || !slices.Equal(f.Spec.ForwardAuth.CopyHeaders, []string{"Remote-User", "Remote-Groups"}) {
+	if f == nil || !f.Spec.ForwardAuth.PassDenial || f.Spec.ForwardAuth.URI != "/api/verify?rd=https://auth.example/" || !slices.Equal(f.Spec.ForwardAuth.CopyHeaders, []string{"Remote-User", "Remote-Groups"}) {
 		t.Fatalf("forward auth: %+v", f)
 	}
 	if u := upstreamOf(cfg, f.Spec.ForwardAuth.Upstream); u.Spec.Targets[0].Address != "authelia:9091" {

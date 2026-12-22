@@ -2123,7 +2123,8 @@ type BasicUser struct {
 // ForwardAuthPolicy is nginx auth_request: an upstream decides whether to
 // serve each request. It gets a GET with the request headers and
 // X-Forwarded-Method, -Proto, -Host and -Uri; 2xx allows, 401 and 403 are
-// sent to the client, anything else is a 500. The closest policy applies.
+// sent to the client, anything else is a 500. With GRPC the upstream is an
+// Envoy ext_authz service instead. The closest policy applies.
 type ForwardAuthPolicy struct {
 	Upstream string `json:"upstream"`
 	// Path and query of the check, a template. Default "/".
@@ -2133,6 +2134,26 @@ type ForwardAuthPolicy struct {
 	// Response headers of a successful check added to the request sent
 	// upstream; also variables $auth_resp_<name>.
 	CopyHeaders []string `json:"copyHeaders,omitempty"`
+	// Call envoy.service.auth.v3.Authorization/Check over HTTP/2 (h2c, or
+	// TLS when the upstream has tls). The service's answer sets the request
+	// and response headers to change, and a denial's status, headers and
+	// body; uri, copyHeaders, original and passDenial do not apply.
+	GRPC bool `json:"grpc,omitempty"`
+	// Send the service only the client headers in requestHeaders, and over
+	// HTTP Authorization. Default: all of them.
+	LimitHeaders   bool     `json:"limitHeaders,omitempty"`
+	RequestHeaders []string `json:"requestHeaders,omitempty"`
+	// Send the request body along, up to this size such as "64k"; a larger
+	// one is answered 413. Empty: the body is not sent.
+	MaxBody string `json:"maxBody,omitempty"`
+	// Let requests through when the check fails or is late.
+	FailureModeAllow bool `json:"failureModeAllow,omitempty"`
+	// Check with the client's method and Host rather than GET and the
+	// upstream's host.
+	Original bool `json:"original,omitempty"`
+	// Send any answer but 2xx to the client as it is, with its headers and
+	// body, such as a redirect to a login page.
+	PassDenial bool `json:"passDenial,omitempty"`
 }
 
 // JWTPolicy is nginx auth_jwt: requests need a JSON Web Token signed by

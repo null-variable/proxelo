@@ -2807,7 +2807,7 @@ func (c *converter) basicAuth(d *Directive, args []string, sc *scope) {
 // forwardAuth converts forward_auth: each request is checked with a GET to
 // uri on the upstreams first, sending the client's headers and
 // X-Forwarded-Method, -Proto, -Host and -Uri; a 2xx lets it through with
-// copy_headers added.
+// copy_headers added, and any other answer is the client's.
 func (c *converter) forwardAuth(d *Directive, args []string, sc *scope) {
 	u := model.UpstreamSpec{}
 	var tls *model.UpstreamTLS
@@ -2853,7 +2853,7 @@ func (c *converter) forwardAuth(d *Directive, args []string, sc *scope) {
 			return
 		}
 	}
-	f := &model.ForwardAuthPolicy{}
+	f := &model.ForwardAuthPolicy{PassDenial: true}
 	for _, e := range d.Block {
 		ok, n := true, ""
 		switch e.Name {
@@ -2896,7 +2896,7 @@ func (c *converter) forwardAuth(d *Directive, args []string, sc *scope) {
 	f.Upstream = c.upstream(u)
 	sc.auth = f
 	sc.mark("auth")
-	c.note(d, importer.ConvertedWithNote, "a check answering other than 2xx, 401 or 403 gives the client 500, not the check's response (such as a login redirect)")
+	c.note(d, importer.Converted, "")
 }
 
 // rateLimit converts the mholt/caddy-ratelimit plugin: each zone's events

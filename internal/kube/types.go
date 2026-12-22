@@ -305,6 +305,7 @@ type httpFilter struct {
 		AllowCredentials *bool    `json:"allowCredentials,omitempty"`
 		MaxAge           int32    `json:"maxAge,omitempty"`
 	} `json:"cors,omitempty"`
+	ExternalAuth  *externalAuth `json:"externalAuth,omitempty"`
 	RequestMirror *struct {
 		BackendRef backendRef `json:"backendRef"`
 		Percent    *int32     `json:"percent,omitempty"`
@@ -313,6 +314,22 @@ type httpFilter struct {
 			Denominator *int32 `json:"denominator,omitempty"`
 		} `json:"fraction,omitempty"`
 	} `json:"requestMirror,omitempty"`
+}
+
+type externalAuth struct {
+	Protocol   string     `json:"protocol"`
+	BackendRef backendRef `json:"backendRef"`
+	GRPC       *struct {
+		AllowedHeaders []string `json:"allowedHeaders,omitempty"`
+	} `json:"grpc,omitempty"`
+	HTTP *struct {
+		Path                   string   `json:"path,omitempty"`
+		AllowedHeaders         []string `json:"allowedHeaders,omitempty"`
+		AllowedResponseHeaders []string `json:"allowedResponseHeaders,omitempty"`
+	} `json:"http,omitempty"`
+	ForwardBody *struct {
+		MaxSize int32 `json:"maxSize,omitempty"`
+	} `json:"forwardBody,omitempty"`
 }
 
 type referenceGrant struct {
