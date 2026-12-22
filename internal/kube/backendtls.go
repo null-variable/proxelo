@@ -16,8 +16,8 @@ import (
 
 const backendTLSPoliciesPath = "/apis/gateway.networking.k8s.io/v1/backendtlspolicies"
 
-// configMapsPath is only watched: the few ConfigMaps the policies name are
-// read one by one.
+// configMapsPath is only watched: the few ConfigMaps the policies and
+// Gateways name are read one by one.
 const configMapsPath = "/api/v1/configmaps"
 
 type configMap struct {
@@ -215,28 +215,45 @@ func (b *builder) caCertificates(ns string, r localRef) (string, problem) {
 	return out.String(), problem{}
 }
 
-// readBackendTLS reads the policies and the ConfigMaps they name.
+// readBackendTLS reads the policies, and the ConfigMaps they and our
+// Gateways name.
 func (k *Controller) readBackendTLS(ctx context.Context, w *world) error {
 	var err error
 	if w.backendTLS, err = list[backendTLSPolicy](ctx, k.c, backendTLSPoliciesPath); err != nil {
 		return err
 	}
 	w.configMaps = map[string]configMap{}
+	read := func(ns string, r localRef) error {
+		key := ns + "/" + r.Name
+		if _, ok := w.configMaps[key]; ok || r.Group != "" || r.Kind != "ConfigMap" {
+			return nil
+		}
+		var cm configMap
+		err := k.c.get(ctx, fmt.Sprintf("/api/v1/namespaces/%s/configmaps/%s", ns, r.Name), &cm)
+		if errors.Is(err, errNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		w.configMaps[key] = cm
+		return nil
+	}
 	for _, p := range w.backendTLS {
 		for _, r := range p.Spec.Validation.CACertificateRefs {
-			key := p.Metadata.Namespace + "/" + r.Name
-			if _, ok := w.configMaps[key]; ok || r.Group != "" || r.Kind != "ConfigMap" {
-				continue
-			}
-			var cm configMap
-			err := k.c.get(ctx, fmt.Sprintf("/api/v1/namespaces/%s/configmaps/%s", p.Metadata.Namespace, r.Name), &cm)
-			if errors.Is(err, errNotFound) {
-				continue
-			}
-			if err != nil {
+			if err := read(p.Metadata.Namespace, r); err != nil {
 				return err
 			}
-			w.configMaps[key] = cm
+		}
+	}
+	gws, _ := ourGateways(w)
+	for _, g := range gws {
+		for _, v := range g.Spec.TLS.validations() {
+			for _, r := range v.CACertificateRefs {
+				if err := read(r.in(g.Metadata.Namespace)); err != nil {
+					return err
+				}
+			}
 		}
 	}
 	return nil

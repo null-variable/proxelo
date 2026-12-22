@@ -37,7 +37,7 @@ type world struct {
 	udpRoutes      []l4Route
 	grants         []referenceGrant
 	backendTLS     []backendTLSPolicy
-	// configMaps are those the policies name.
+	// configMaps are those the policies and our Gateways name.
 	configMaps map[string]configMap
 	namespaces map[string]namespace
 	services   map[string]service
@@ -79,6 +79,9 @@ type builder struct {
 	gateway *gateway
 	// policyUses are the BackendTLSPolicies looked at, by "namespace/name".
 	policyUses map[string]*policyUse
+	// clientCerts are the certificate IDs Gateways show to backends, by
+	// Gateway "namespace/name".
+	clientCerts map[string]string
 
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
@@ -105,7 +108,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
@@ -496,8 +499,15 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		}
 	}
 	key := "upstream/" + strings.Join(keys, ",")
+	cert := ""
 	if bs[0].policy != "" {
 		key += "|tls=" + bs[0].policy
+		if b.gateway != nil {
+			cert = b.clientCerts[b.gateway.Metadata.key()]
+		}
+		if cert != "" {
+			key += "|cert=" + cert
+		}
 	}
 	readable := fmt.Sprintf("%s-%s-%d", bs[0].ns, bs[0].name, bs[0].port)
 	m := meta(model.UpstreamKind, readable, key)
@@ -507,7 +517,9 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 	}
 	u := &model.Upstream{Meta: m}
 	if p := bs[0].policy; p != "" {
-		u.Spec.TLS = b.policyUses[p].tls
+		tls := *b.policyUses[p].tls
+		tls.Certificate = cert
+		u.Spec.TLS = &tls
 	}
 	for _, be := range bs {
 		svc, ok := b.w.services[be.ns+"/"+be.name]

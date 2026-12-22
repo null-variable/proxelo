@@ -21,8 +21,10 @@ const gatewayGroup = "gateway.networking.k8s.io"
 // gatewayResult is what a sync decided about one Gateway, for its status.
 type gatewayResult struct {
 	// Why the Gateway is not accepted; reason "" when it is.
-	invalid   problem
-	listeners []listenerResult
+	invalid problem
+	// Why tls.backend.clientCertificateRef cannot be used.
+	clientCert problem
+	listeners  []listenerResult
 }
 
 // rejected is why the Gateway is not accepted: its own problem, or that
@@ -163,6 +165,7 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 			res.invalid = problem{"InvalidParameters", fmt.Sprintf("parametersRef %s/%s %s is not supported", pr.Group, pr.Kind, pr.Name)}
 			continue
 		}
+		res.clientCert = b.backendCertificate(g)
 		for _, ls := range g.Spec.Listeners {
 			lr, a, ok := b.gatewayListener(g, ls)
 			if ok {
@@ -265,8 +268,17 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 				return lr, a, false
 			}
 			a.cert = c
+			auth, refs, accepted := b.clientAuth(g, ls.Port)
+			if lr.refs.ok() {
+				lr.refs = refs
+			}
+			if accepted.ok() {
+				a.l, accepted = b.httpsListener(g, ls.Port, auth)
+			}
+			lr.accepted = accepted
+			return lr, a, accepted.ok()
 		}
-		l, ok := b.listener(b.gatewayPool(g), ls.Port, tls)
+		l, ok := b.listener(b.gatewayPool(g), ls.Port, false)
 		if !ok {
 			lr.accepted = problem{"PortUnavailable", fmt.Sprintf("port %d is used with another protocol", ls.Port)}
 			return lr, a, false
@@ -305,9 +317,14 @@ func (b *builder) listenerCert(g *gateway, ls gatewayListener) (*model.Certifica
 	if len(ls.TLS.CertificateRefs) == 0 {
 		return nil, problem{"InvalidCertificateRef", "a listener that terminates TLS needs a certificateRef"}
 	}
-	ref := ls.TLS.CertificateRefs[0]
+	return b.gatewayCert(g, ls.TLS.CertificateRefs[0], "InvalidCertificateRef")
+}
+
+// gatewayCert is the certificate in the Secret ref names; invalid is the
+// reason when there is none to use.
+func (b *builder) gatewayCert(g *gateway, ref objectRef, invalid string) (*model.Certificate, problem) {
 	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Secret") {
-		return nil, problem{"InvalidCertificateRef", "certificateRefs must be Secrets"}
+		return nil, problem{invalid, "certificates must be Secrets"}
 	}
 	ns := g.Metadata.Namespace
 	if ref.Namespace != nil && *ref.Namespace != ns {
@@ -318,7 +335,7 @@ func (b *builder) listenerCert(g *gateway, ls gatewayListener) (*model.Certifica
 	}
 	c, err := b.cert(ns, ref.Name, "Gateway/"+g.Metadata.key())
 	if err != "" {
-		return nil, problem{"InvalidCertificateRef", err}
+		return nil, problem{invalid, err}
 	}
 	return c, problem{}
 }

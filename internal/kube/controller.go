@@ -566,10 +566,18 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		if static, _ := staticAddresses(&g); prog.ok() && len(static) > 0 {
 			prog = unbound(static, st.Addresses)
 		}
-		st.Conditions = append([]condition{
+		st.Conditions = []condition{
 			acc,
 			condOf("Programmed", prog, "Programmed", gen, g.Status.Conditions),
-		}, foreign(g.Status.Conditions, gatewayCondTypes)...)
+		}
+		if g.Spec.TLS.showsCertificate() {
+			st.Conditions = append(st.Conditions, condOf("ResolvedRefs", r.clientCert, "ResolvedRefs", gen, g.Status.Conditions))
+		}
+		if g.Spec.TLS.insecure() {
+			st.Conditions = append(st.Conditions, cond("InsecureFrontendValidationMode", true, "ConfigurationChanged",
+				"clients without a valid certificate are let in (AllowInsecureFallback)", gen, g.Status.Conditions))
+		}
+		st.Conditions = append(st.Conditions, foreign(g.Status.Conditions, gatewayCondTypes)...)
 		if sameGatewayStatus(g.Status, st) {
 			continue
 		}
@@ -639,7 +647,7 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 // The condition types Proxelo writes on Gateways and their listeners;
 // others belong to other controllers and are kept as they are.
 var (
-	gatewayCondTypes  = []string{"Accepted", "Programmed"}
+	gatewayCondTypes  = []string{"Accepted", "Programmed", "ResolvedRefs", "InsecureFrontendValidationMode"}
 	listenerCondTypes = []string{"Accepted", "ResolvedRefs", "Programmed", "Conflicted"}
 )
 

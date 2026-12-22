@@ -573,6 +573,15 @@ What it serves:
     answer 500 rather than send unchecked. It applies to HTTPRoutes,
     GRPCRoutes, TCPRoutes and TLSRoutes that terminate TLS, not to Ingresses.
     On any upstream the names are `tls.verifyDnsNames` and `tls.verifyUris`.
+  - A Gateway's `tls.backend.clientCertificateRef` is the client certificate
+    shown to the backends a `BackendTLSPolicy` has reached over TLS.
+  - A Gateway's `tls.frontend` checks client certificates on its `HTTPS`
+    listeners, by `default` or `perPort`, against `ca.crt` of ConfigMaps.
+    `AllowValidOnly` fails the handshake without a valid one (on any listener
+    `tls.clientAuth` with `mode: require` and `reject: true`);
+    `AllowInsecureFallback` asks for one and lets every client in. A port has
+    one check: of Gateways and Ingresses sharing proxies, a listener asking
+    for another than the port has is not accepted (`PortUnavailable`).
   - A TLSRoute's hostnames are its SNI names. On one port the route
     whose own hostname is more specific gets a name, the older one on a tie;
     a TLSRoute without hostnames takes the rest.

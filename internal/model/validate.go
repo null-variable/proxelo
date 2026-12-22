@@ -149,6 +149,9 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 			default:
 				es.add("spec.tls.clientAuth.mode", "must be require, optional or optional_no_ca")
 			}
+			if a.Reject && a.Mode == ClientAuthOptionalNoCA {
+				es.add("spec.tls.clientAuth.reject", "conflicts with optional_no_ca")
+			}
 			if a.CA != "" {
 				checkPEM(es, "spec.tls.clientAuth.ca", a.CA, "CERTIFICATE")
 			}

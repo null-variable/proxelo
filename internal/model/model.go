@@ -284,7 +284,8 @@ const (
 )
 
 // ClientAuth asks for a client certificate. A missing (require) or invalid one
-// answers 400; the result is in $ssl_client_verify.
+// answers 400, or fails the handshake with reject; the result is in
+// $ssl_client_verify. HTTP/3 asks for none, so require answers 400 there.
 type ClientAuth struct {
 	Mode ClientAuthMode `json:"mode"`
 	// PEM CA certificates that sign client certificates (nginx
@@ -300,6 +301,9 @@ type ClientAuth struct {
 	// Check verified certificates with OCSP after the handshake (nginx
 	// ssl_ocsp). Nil: no.
 	OCSP *ClientOCSP `json:"ocsp,omitempty"`
+	// Fail the TLS handshake instead of answering 400. What OCSP finds is
+	// still answered with 400. Not with optional_no_ca.
+	Reject bool `json:"reject,omitempty"`
 }
 
 // ClientOCSP asks OCSP responders about client certificates; a revoked or

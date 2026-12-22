@@ -142,6 +142,7 @@ type gateway struct {
 				Name  string `json:"name"`
 			} `json:"parametersRef,omitempty"`
 		} `json:"infrastructure,omitempty"`
+		TLS *gatewayTLS `json:"tls,omitempty"`
 	} `json:"spec"`
 	Status gatewayStatus `json:"status"`
 }
