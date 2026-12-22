@@ -232,7 +232,12 @@ too: ngx_brotli and zstd-nginx-module become encodings of the compression
 policy, and headers-more's `more_set_headers` and `more_clear_headers` a
 headers policy (Server and Date stay the proxy's; `server_tokens off` hides
 the version). `http2` and `http3` at the `http` level apply to every server,
-and `set` may overwrite a `map` variable, as nginx allows. The response carries a report with
+and `set` may overwrite a `map` variable, as nginx allows. Diagnostic and log
+variables work as in nginx, among them `$sent_http_*`, `$request_completion`,
+`$pipe`, `$hostname`, `$tcpinfo_*`, `$ssl_curve`, `$ssl_curves`,
+`$ssl_ciphers`, `$ssl_session_id` and the client certificate's
+`$ssl_client_fingerprint` and `$ssl_client_v_*`; `$nginx_version` is the
+proxy's version. The response carries a report with
 every directive, its file and line, and one of four classes: converted,
 converted with a note, replaced by a built-in behavior, or unsupported.
 `?dryRun=true` returns the report and the resources without a change set.
