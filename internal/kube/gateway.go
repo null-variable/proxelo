@@ -370,30 +370,30 @@ func (b *builder) granted(fromGroup, fromKind, fromNS, toGroup, toKind, toNS, na
 
 // allows reports whether a listener takes routes from namespace ns.
 func (b *builder) allows(a acceptedListener, ns string) bool {
-	from := "Same"
-	var sel map[string]string
-	if ar := a.spec.AllowedRoutes; ar != nil && ar.Namespaces != nil {
-		from = cmp.Or(ar.Namespaces.From, "Same")
-		if ar.Namespaces.Selector != nil {
-			sel = ar.Namespaces.Selector.MatchLabels
-		}
+	var from *fromNamespaces
+	if a.spec.AllowedRoutes != nil {
+		from = a.spec.AllowedRoutes.Namespaces
+	}
+	return b.selects(from, "Same", ns, a.gw.Metadata.Namespace)
+}
+
+// selects reports whether f, whose from defaults to def, takes namespace ns
+// for an object in own.
+func (b *builder) selects(f *fromNamespaces, def, ns, own string) bool {
+	from := def
+	if f != nil {
+		from = cmp.Or(f.From, def)
 	}
 	switch from {
 	case "All":
 		return true
+	case "Same":
+		return ns == own
 	case "Selector":
 		n, ok := b.w.namespaces[ns]
-		if !ok {
-			return false
-		}
-		for k, v := range sel {
-			if n.Metadata.Labels[k] != v {
-				return false
-			}
-		}
-		return true
+		return ok && f.Selector.matches(n.Metadata.Labels)
 	}
-	return ns == a.gw.Metadata.Namespace
+	return false
 }
 
 // hostnames intersects a route's hostnames with a listener's: nil when

@@ -1720,3 +1720,31 @@ func TestExternalAuthFilter(t *testing.T) {
 		}
 	}
 }
+
+// TestLabelSelector: matchLabels and matchExpressions must all hold.
+func TestLabelSelector(t *testing.T) {
+	labels := map[string]string{"team": "a", "env": "prod"}
+	for sel, want := range map[string]bool{
+		`null`:                         false,
+		`{}`:                           true,
+		`{"matchLabels":{"team":"a"}}`: true,
+		`{"matchLabels":{"team":"b"}}`: false,
+		`{"matchLabels":{"none":""}}`:  false,
+		`{"matchExpressions":[{"key":"team","operator":"In","values":["a","b"]}]}`:                           true,
+		`{"matchExpressions":[{"key":"team","operator":"In","values":["b"]}]}`:                               false,
+		`{"matchExpressions":[{"key":"team","operator":"NotIn","values":["a"]}]}`:                            false,
+		`{"matchExpressions":[{"key":"none","operator":"NotIn","values":["a"]}]}`:                            true,
+		`{"matchExpressions":[{"key":"none","operator":"Exists"}]}`:                                          false,
+		`{"matchExpressions":[{"key":"team","operator":"Exists"},{"key":"none","operator":"DoesNotExist"}]}`: true,
+		`{"matchExpressions":[{"key":"team","operator":"Other"}]}`:                                           false,
+		`{"matchLabels":{"team":"a"},"matchExpressions":[{"key":"env","operator":"DoesNotExist"}]}`:          false,
+	} {
+		var s *labelSelector
+		if err := json.Unmarshal([]byte(sel), &s); err != nil {
+			t.Fatal(err)
+		}
+		if got := s.matches(labels); got != want {
+			t.Errorf("%s: %v", sel, got)
+		}
+	}
+}

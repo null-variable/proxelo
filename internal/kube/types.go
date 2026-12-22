@@ -1,6 +1,9 @@
 package kube
 
-import "time"
+import (
+	"slices"
+	"time"
+)
 
 // The fields of the Kubernetes objects the controller reads, as the API
 // server returns them in JSON.
@@ -157,17 +160,58 @@ type gatewayListener struct {
 		CertificateRefs []objectRef `json:"certificateRefs,omitempty"`
 	} `json:"tls,omitempty"`
 	AllowedRoutes *struct {
-		Namespaces *struct {
-			From     string `json:"from,omitempty"`
-			Selector *struct {
-				MatchLabels map[string]string `json:"matchLabels,omitempty"`
-			} `json:"selector,omitempty"`
-		} `json:"namespaces,omitempty"`
-		Kinds []struct {
+		Namespaces *fromNamespaces `json:"namespaces,omitempty"`
+		Kinds      []struct {
 			Group *string `json:"group,omitempty"`
 			Kind  string  `json:"kind"`
 		} `json:"kinds,omitempty"`
 	} `json:"allowedRoutes,omitempty"`
+}
+
+// fromNamespaces are the namespaces a listener takes routes from.
+type fromNamespaces struct {
+	From     string         `json:"from,omitempty"`
+	Selector *labelSelector `json:"selector,omitempty"`
+}
+
+type labelSelector struct {
+	MatchLabels      map[string]string `json:"matchLabels,omitempty"`
+	MatchExpressions []struct {
+		Key      string   `json:"key"`
+		Operator string   `json:"operator"`
+		Values   []string `json:"values,omitempty"`
+	} `json:"matchExpressions,omitempty"`
+}
+
+// matches reports whether every requirement holds for labels. No selector
+// matches nothing, an empty one everything.
+func (s *labelSelector) matches(labels map[string]string) bool {
+	if s == nil {
+		return false
+	}
+	for k, v := range s.MatchLabels {
+		if got, ok := labels[k]; !ok || got != v {
+			return false
+		}
+	}
+	for _, e := range s.MatchExpressions {
+		v, has := labels[e.Key]
+		ok := false
+		switch e.Operator {
+		case "In":
+			ok = has && slices.Contains(e.Values, v)
+		case "NotIn":
+			ok = !has || !slices.Contains(e.Values, v)
+		case "Exists":
+			ok = has
+		case "DoesNotExist":
+			ok = !has
+		}
+		if !ok {
+			return false
+		}
+	}
+	return true
 }
 
 type objectRef struct {
