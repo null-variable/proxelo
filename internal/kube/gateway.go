@@ -186,6 +186,7 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 			}
 		}
 	}
+	separateNames(accepted)
 	results := map[string][]routeResult{}
 	b.httpRoutes(accepted, results)
 	b.grpcRoutes(accepted, results)
@@ -193,6 +194,34 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 	b.l4Routes("TCPRoute", b.w.tcpRoutes, accepted, results)
 	b.l4Routes("UDPRoute", b.w.udpRoutes, accepted, results)
 	return gwResults, results
+}
+
+// separateNames has each HTTPS port answer 421 to a request for a hostname
+// another Gateway listener on it serves than the one the connection's SNI
+// name chose: browsers reuse a connection for every name its certificate
+// covers.
+func separateNames(listeners []acceptedListener) {
+	for _, a := range listeners {
+		if a.inert || a.l == nil || a.l.Spec.TLS == nil {
+			continue
+		}
+		name := ""
+		if a.spec.Hostname != nil {
+			name = *a.spec.Hostname
+		}
+		if t := a.l.Spec.TLS; !slices.Contains(t.SeparateNames, name) {
+			t.SeparateNames = append(t.SeparateNames, name)
+		}
+	}
+	for _, a := range listeners {
+		if a.l == nil || a.l.Spec.TLS == nil {
+			continue
+		}
+		// A lone catch-all has nothing to tell apart.
+		if t := a.l.Spec.TLS; len(t.SeparateNames) == 1 && t.SeparateNames[0] == "" {
+			t.SeparateNames = nil
+		}
+	}
 }
 
 // gatewayListener checks one Gateway listener and makes what it runs on.

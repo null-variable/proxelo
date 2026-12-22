@@ -463,6 +463,7 @@ func listenerTLS(t *model.ListenerTLS) *snapshotv1.ListenerTls {
 		EarlyData:              t.EarlyData,
 		EchKeys:                slices.Clone(t.ECHKeys),
 		SessionCacheName:       t.SessionCacheName,
+		SeparateNames:          slices.Clone(t.SeparateNames),
 	}
 	if s := t.Stapling; s != nil {
 		out.Stapling = &snapshotv1.Stapling{Responder: s.Responder, Verify: s.Verify, Trusted: s.Trusted}

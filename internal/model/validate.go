@@ -174,6 +174,11 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 		if t.SessionCacheName != "" && t.SessionCacheSize == 0 {
 			es.add("spec.tls.sessionCacheSize", "required with sessionCacheName")
 		}
+		for i, n := range t.SeparateNames {
+			if n != "" && !IsHostname(strings.TrimPrefix(n, "*.")) {
+				es.add(fmt.Sprintf("spec.tls.separateNames[%d]", i), `must be a lowercase hostname, "*.name" or ""`)
+			}
+		}
 		for i, k := range t.ECHKeys {
 			if !strings.Contains(k, "-----BEGIN ECHCONFIG-----") || !strings.Contains(k, "-----BEGIN PRIVATE KEY-----") {
 				es.add(fmt.Sprintf("spec.tls.echKeys[%d]", i), "must be PEM with a PRIVATE KEY and an ECHCONFIG")
@@ -289,6 +294,9 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		if t.EarlyData {
 			es.add("spec.tls.earlyData", "only for listeners")
 		}
+		if len(t.SeparateNames) > 0 {
+			es.add("spec.tls.separateNames", "only for listeners")
+		}
 		if t.DefaultCertificate == "" && !s.RejectHandshake {
 			es.add("spec.tls.defaultCertificate", "required unless rejectHandshake is set")
 		}
@@ -358,6 +366,9 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 			if t.EarlyData {
 				es.add(p+".earlyData", "only for listeners")
 			}
+			if len(t.SeparateNames) > 0 {
+				es.add(p+".separateNames", "only for listeners")
+			}
 			if t.DefaultCertificate == "" {
 				es.add(p+".defaultCertificate", "required")
 			}
@@ -396,6 +407,9 @@ func (s *MailSpec) validate(es *FieldErrors) {
 	if t := s.TLS; t != nil {
 		if t.EarlyData {
 			es.add("spec.tls.earlyData", "only for listeners")
+		}
+		if len(t.SeparateNames) > 0 {
+			es.add("spec.tls.separateNames", "only for listeners")
 		}
 		if t.DefaultCertificate == "" {
 			es.add("spec.tls.defaultCertificate", "required")

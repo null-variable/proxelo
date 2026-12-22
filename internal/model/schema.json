@@ -2829,6 +2829,13 @@
           "type": "boolean",
           "description": "Server cipher order over the client's (nginx ssl_prefer_server_ciphers)."
         },
+        "separateNames": {
+          "type": "array",
+          "description": "Names this port serves apart from each other: exact, \"*.name\" or \"\" for every other name. A request whose Host belongs to another of them than the connection's SNI name, by the most specific one covering each, gets 421. Connections without SNI are not checked. Listeners only. Empty: no check.",
+          "items": {
+            "type": "string"
+          }
+        },
         "sessionCacheName": {
           "type": "string",
           "description": "Keep sessions resumable by ID in the cache with this name, shared by every listener and stream naming it (nginx ssl_session_cache shared:NAME); sessionCacheSize is its size. Empty: a cache per listener."
@@ -2874,7 +2881,8 @@
         "stapling",
         "earlyData",
         "echKeys",
-        "sessionCacheName"
+        "sessionCacheName",
+        "separateNames"
       ]
     },
     "LookupSpec": {

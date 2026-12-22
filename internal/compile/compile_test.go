@@ -2315,6 +2315,7 @@ func TestOCSPAndCertificateCompression(t *testing.T) {
 		want string
 	}{
 		{model.ListenerTLS{SessionCacheName: "s"}, "spec.tls.sessionCacheSize: required with sessionCacheName"},
+		{model.ListenerTLS{SeparateNames: []string{"", "*.a.example", "A.example"}}, "spec.tls.separateNames[2]: must be a lowercase hostname"},
 		{model.ListenerTLS{ECHKeys: []string{ca}}, "spec.tls.echKeys[0]: must be PEM with a PRIVATE KEY and an ECHCONFIG"},
 	} {
 		l := &model.Listener{Meta: cfg.Listeners[0].Meta, Spec: model.ListenerSpec{Address: "127.0.0.1:9443", TLS: &tc.tls}}
@@ -3289,5 +3290,18 @@ func TestRouteTier(t *testing.T) {
 	cfg.Routes = []*model.Route{route("rt_t0", "/", 0, "rt_t1"), route("rt_t1", "/a", 1)}
 	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "tier") {
 		t.Errorf("nested tier: %v", err)
+	}
+}
+
+func TestSeparateNames(t *testing.T) {
+	cfg := validConfig()
+	want := []string{"", "a.example", "*.b.example"}
+	cfg.Listeners[0].Spec.TLS = &model.ListenerTLS{SeparateNames: want}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.Listeners[0].GetTls().GetSeparateNames(); !slices.Equal(got, want) {
+		t.Errorf("names = %q, want %q", got, want)
 	}
 }

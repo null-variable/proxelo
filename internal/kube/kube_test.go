@@ -1473,6 +1473,26 @@ func TestServiceUpstream(t *testing.T) {
 	}
 }
 
+// TestSeparateNames: an HTTPS port tells its listeners' names apart; one
+// without any, plain HTTP and listeners that serve nothing do not count.
+func TestSeparateNames(t *testing.T) {
+	https := func() *model.Listener { return &model.Listener{Spec: model.ListenerSpec{TLS: &model.ListenerTLS{}}} }
+	on := func(l *model.Listener, name string, inert bool) acceptedListener {
+		return acceptedListener{l: l, inert: inert, spec: gatewayListener{Hostname: &name}}
+	}
+	many, lone, plain := https(), https(), &model.Listener{}
+	separateNames([]acceptedListener{
+		{l: many}, on(many, "a.example.com", false), on(many, "*.example.com", false), on(many, "a.example.com", false),
+		on(many, "inert.example.com", true), {l: lone}, on(plain, "a.example.com", false), {},
+	})
+	if got, want := many.Spec.TLS.SeparateNames, []string{"", "a.example.com", "*.example.com"}; !slices.Equal(got, want) {
+		t.Errorf("names = %q, want %q", got, want)
+	}
+	if got := lone.Spec.TLS.SeparateNames; got != nil {
+		t.Errorf("a lone catch-all has names %q", got)
+	}
+}
+
 // TestOriginRank: a name a listener narrowed ranks by the hostname the route
 // itself has.
 func TestOriginRank(t *testing.T) {

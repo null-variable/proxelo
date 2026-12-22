@@ -260,6 +260,12 @@ type ListenerTLS struct {
 	// shared:NAME); sessionCacheSize is its size. Empty: a cache per
 	// listener.
 	SessionCacheName string `json:"sessionCacheName,omitempty"`
+	// Names this port serves apart from each other: exact, "*.name" or ""
+	// for every other name. A request whose Host belongs to another of them
+	// than the connection's SNI name, by the most specific one covering
+	// each, gets 421. Connections without SNI are not checked. Listeners
+	// only. Empty: no check.
+	SeparateNames []string `json:"separateNames,omitempty"`
 }
 
 // ConfCommand is one OpenSSL SSL_CONF_cmd, such as {"Options",

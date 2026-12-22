@@ -634,6 +634,11 @@ How Kubernetes objects map to Proxelo:
   and ages; the wildcard's route gets the requests the first does not match.
   Proxelo's routes carry this as `tier`: a site searches its lowest tier
   first, and the next one only when nothing there matches.
+- **Misdirected requests**: on an HTTPS port, a request for a hostname that
+  belongs to another Gateway listener than the one the connection's SNI name
+  chose gets a 421, so a browser reusing the connection opens a new one. A
+  hostname no listener or route takes stays a 404. Listeners carry the names
+  as `tls.separateNames`.
 - **Listener isolation**: a request goes only to routes of the most
   specific listener on its port whose hostname matches it.
 - **Host**: the client's Host header reaches the backend as sent, port
