@@ -89,6 +89,7 @@ var collections = []string{
 	"/api/v1/secrets?fieldSelector=type%3Dkubernetes.io%2Ftls",
 	backendTLSPoliciesPath,
 	configMapsPath,
+	listenerSetsPath,
 }
 
 // Run syncs on every change a watch reports, at most once per settle
@@ -225,6 +226,9 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	for _, s := range secs {
 		w.secrets[s.Metadata.key()] = s
 	}
+	if w.listenerSets, err = list[listenerSet](ctx, k.c, listenerSetsPath); err != nil {
+		return nil, err
+	}
 	if err := k.readBackendTLS(ctx, w); err != nil {
 		return nil, err
 	}
@@ -294,13 +298,17 @@ func (k *Controller) Sync(ctx context.Context) error {
 			if r := gwResults[key]; r != nil {
 				r.invalid = problem{"Invalid", msg}
 			}
+		case "ListenerSet":
+			if r := b.sets[key]; r != nil {
+				r.invalid = problem{"Invalid", msg}
+			}
 		}
 	}
 	var infra map[string]infraResult
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, gwResults, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.status(ctx, w, ingProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -463,7 +471,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing map[string]string, gws map[string]*gatewayResult, infra map[string]infraResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -506,6 +514,7 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		}
 	}
 
+	programmed := map[string]problem{}
 	for _, g := range w.gateways {
 		r, ok := gws[g.Metadata.key()]
 		if !ok {
@@ -526,21 +535,17 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 			}
 		}
 		rejected := r.rejected()
-		allOK := rejected.ok()
-		for _, l := range r.listeners {
-			prev := listenerConds(g.Status.Listeners, l.name)
-			ls := listenerStatus{Name: l.name, SupportedKinds: l.kinds, AttachedRoutes: l.attached}
-			if ls.SupportedKinds == nil {
-				ls.SupportedKinds = []routeGroupKind{}
+		var allOK bool
+		st.Listeners, allOK = listenerStatuses(r.listeners, g.Status.Listeners, gen)
+		attached := int32(0)
+		for _, s := range sets {
+			if s.gateway == g.Metadata.key() && s.rejected().ok() && rejected.ok() {
+				attached++
 			}
-			ls.Conditions = append([]condition{
-				condOf("Accepted", l.accepted, "Accepted", gen, prev),
-				condOf("ResolvedRefs", l.refs, "ResolvedRefs", gen, prev),
-				condOf("Programmed", l.programmed, "Programmed", gen, prev),
-				cond("Conflicted", false, "NoConflicts", "", gen, prev),
-			}, foreign(prev, listenerCondTypes)...)
-			allOK = allOK && l.accepted.ok() && l.refs.ok() && l.programmed.ok()
-			st.Listeners = append(st.Listeners, ls)
+		}
+		// Older CRDs drop the field, so it is written only once it counts.
+		if attached > 0 || g.Status.AttachedListenerSets != nil {
+			st.AttachedListenerSets = &attached
 		}
 		// A listener with problems does not stop the Gateway: it stays
 		// Accepted (reason ListenersNotValid) and Programmed with the rest.
@@ -566,6 +571,7 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		if static, _ := staticAddresses(&g); prog.ok() && len(static) > 0 {
 			prog = unbound(static, st.Addresses)
 		}
+		programmed[g.Metadata.key()] = prog
 		st.Conditions = []condition{
 			acc,
 			condOf("Programmed", prog, "Programmed", gen, g.Status.Conditions),
@@ -585,6 +591,10 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		if err := k.c.patchStatus(ctx, path, st); err != nil {
 			errs = append(errs, err)
 		}
+	}
+
+	if err := k.listenerSetStatus(ctx, w, sets, gws, programmed); err != nil {
+		errs = append(errs, err)
 	}
 
 	type routeObj struct {

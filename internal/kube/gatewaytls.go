@@ -154,7 +154,7 @@ func (b *builder) backendCertificate(g *gateway) problem {
 	if !g.Spec.TLS.showsCertificate() {
 		return problem{}
 	}
-	c, p := b.gatewayCert(g, *g.Spec.TLS.Backend.ClientCertificateRef, "InvalidClientCertificateRef")
+	c, p := b.gatewayCert(owner{"Gateway", g.Metadata}, *g.Spec.TLS.Backend.ClientCertificateRef, "InvalidClientCertificateRef")
 	if p.ok() {
 		b.clientCerts[g.Metadata.key()] = c.ID
 	}

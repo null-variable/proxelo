@@ -108,7 +108,7 @@ func (k *Controller) infra(ctx context.Context, w *world, gws map[string]*gatewa
 		want[g.Metadata.Namespace+"/"+name] = true
 		pools[pool] = true
 		res := infraResult{}
-		if err := k.ensureInfra(ctx, w, g, name, pool); err != nil {
+		if err := k.ensureInfra(ctx, w, g, r.extra, name, pool); err != nil {
 			res.problem = problem{"Pending", "making the Gateway's proxies: " + err.Error()}
 			if static, _ := staticAddresses(g); len(static) > 0 && errors.Is(err, errInvalid) {
 				// The address asked for is taken or out of range: the
@@ -193,7 +193,7 @@ type applied struct {
 
 // ensureInfra applies the objects of a Gateway's proxies where they
 // changed, are missing or were last applied long ago.
-func (k *Controller) ensureInfra(ctx context.Context, w *world, g *gateway, name, pool string) error {
+func (k *Controller) ensureInfra(ctx context.Context, w *world, g *gateway, extra []gatewayListener, name, pool string) error {
 	gp := k.cfg.GatewayProxies
 	ns := g.Metadata.Namespace
 	tok, err := k.poolToken(ctx, ns, name, pool)
@@ -201,7 +201,7 @@ func (k *Controller) ensureInfra(ctx context.Context, w *world, g *gateway, name
 		return err
 	}
 	static, _ := staticAddresses(g)
-	objs := infraObjects(g, *gp, name, pool, tok, static)
+	objs := infraObjects(g, extra, *gp, name, pool, tok, static)
 	sig := mustJSON(objs)
 	key := ns + "/" + name
 	cur, hasSvc := w.services[key]
@@ -252,8 +252,8 @@ func (k *Controller) poolToken(ctx context.Context, ns, name, pool string) (stri
 }
 
 // infraObjects are the ServiceAccount, Secret, Service and Deployment of a
-// Gateway's proxies.
-func infraObjects(g *gateway, gp GatewayProxies, name, pool, token string, static []string) []map[string]any {
+// Gateway's proxies; extra are its ListenerSets' listeners.
+func infraObjects(g *gateway, extra []gatewayListener, gp GatewayProxies, name, pool, token string, static []string) []map[string]any {
 	ns := g.Metadata.Namespace
 	sel := map[string]string{gatewayLabel: hash(g.Metadata.key(), 16)}
 	labels := map[string]string{ManagedLabel: managedBy, gatewayLabel: sel[gatewayLabel]}
@@ -287,7 +287,7 @@ func infraObjects(g *gateway, gp GatewayProxies, name, pool, token string, stati
 	}
 	var svcPorts, podPorts []port
 	seen := map[string]bool{}
-	for _, ls := range g.Spec.Listeners {
+	for _, ls := range slices.Concat(g.Spec.Listeners, extra) {
 		if _, ok := protocolKinds[ls.Protocol]; !ok {
 			continue
 		}

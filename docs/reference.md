@@ -593,6 +593,13 @@ What it serves:
   - TCPRoute and UDPRoute take the first rule's backends; one route per
     listener.
   - `allowedRoutes`, listener hostnames and `sectionName` apply.
+  - A `ListenerSet` (v1) adds listeners to a Gateway whose `allowedListeners`
+    takes its namespace (none by default). Routes name it as their parent
+    (`kind: ListenerSet`), and its certificates in other namespaces need a
+    ReferenceGrant from `ListenerSet`. The Gateway's own listeners come
+    first, then the oldest ListenerSet's: a later one with the same port and
+    hostname, or another protocol on the port, is `Conflicted` and does not
+    serve.
   - Backends in another namespace need a ReferenceGrant.
 
 How Kubernetes objects map to Proxelo:

@@ -24,7 +24,9 @@ type gatewayResult struct {
 	invalid problem
 	// Why tls.backend.clientCertificateRef cannot be used.
 	clientCert problem
-	listeners  []listenerResult
+	listeners  []*listenerResult
+	// Accepted listeners of its ListenerSets.
+	extra []gatewayListener
 }
 
 // rejected is why the Gateway is not accepted: its own problem, or that
@@ -33,7 +35,7 @@ func (r *gatewayResult) rejected() problem {
 	if !r.invalid.ok() {
 		return r.invalid
 	}
-	if !slices.ContainsFunc(r.listeners, func(l listenerResult) bool { return l.accepted.ok() }) {
+	if len(r.extra) == 0 && !slices.ContainsFunc(r.listeners, func(l *listenerResult) bool { return l.accepted.ok() }) {
 		return problem{"ListenersNotValid", "no listener is accepted; see their conditions"}
 	}
 	return problem{}
@@ -76,7 +78,9 @@ type listenerResult struct {
 	// Problems: a reason and message for Accepted, ResolvedRefs and
 	// Programmed false.
 	accepted, refs, programmed problem
-	kinds                      []routeGroupKind
+	// Set when a listener before it on the Gateway has its port or name.
+	conflict problem
+	kinds    []routeGroupKind
 }
 
 type problem struct {
@@ -96,6 +100,7 @@ type routeResult struct {
 // proxelo listener or stream it runs on.
 type acceptedListener struct {
 	gw     *gateway
+	set    *listenerSet // nil: one of the Gateway's own
 	spec   gatewayListener
 	l      *model.Listener // HTTP and HTTPS
 	stream *streamBuild    // TLS, TCP and UDP
@@ -157,37 +162,29 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 		gwResults[g.Metadata.key()] = res
 		if _, p := staticAddresses(g); !p.ok() {
 			res.invalid = p
+			b.listenerSets(g, res, nil)
 			continue
 		}
 		// Proxelo takes no parameters for a Gateway's infrastructure.
 		if inf := g.Spec.Infrastructure; inf != nil && inf.ParametersRef != nil {
 			pr := inf.ParametersRef
 			res.invalid = problem{"InvalidParameters", fmt.Sprintf("parametersRef %s/%s %s is not supported", pr.Group, pr.Kind, pr.Name)}
+			b.listenerSets(g, res, nil)
 			continue
 		}
 		res.clientCert = b.backendCertificate(g)
+		var taken claims
+		add := func(set *listenerSet, ls gatewayListener) *listenerResult {
+			lr, a := b.addListener(g, set, ls, &taken)
+			if a != nil {
+				accepted = append(accepted, *a)
+			}
+			return lr
+		}
 		for _, ls := range g.Spec.Listeners {
-			lr, a, ok := b.gatewayListener(g, ls)
-			if ok {
-				accepted = append(accepted, a)
-			} else if lr.accepted.ok() && len(lr.kinds) > 0 {
-				a.inert = true
-				accepted = append(accepted, a)
-			}
-			if !ok {
-				lr.programmed = problem{"Invalid", "the listener is not programmed"}
-			}
-			res.listeners = append(res.listeners, lr)
+			res.listeners = append(res.listeners, add(nil, ls))
 		}
-	}
-	// Bind results to the accepted listeners now the slices are complete.
-	for i := range accepted {
-		res := gwResults[accepted[i].gw.Metadata.key()]
-		for j := range res.listeners {
-			if res.listeners[j].name == accepted[i].spec.Name {
-				accepted[i].res = &res.listeners[j]
-			}
-		}
+		b.listenerSets(g, res, add)
 	}
 	separateNames(accepted)
 	results := map[string][]routeResult{}
@@ -227,8 +224,27 @@ func separateNames(listeners []acceptedListener) {
 	}
 }
 
-// gatewayListener checks one Gateway listener and makes what it runs on.
-func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResult, acceptedListener, bool) {
+// addListener is gatewayListener with the result routes count on. The
+// listener is nil when routes cannot attach to it.
+func (b *builder) addListener(g *gateway, set *listenerSet, ls gatewayListener, taken *claims) (*listenerResult, *acceptedListener) {
+	lr, a, ok := b.gatewayListener(g, set, ls, taken)
+	if !ok {
+		lr.programmed = problem{"Invalid", "the listener is not programmed"}
+		if !lr.conflict.ok() {
+			lr.accepted, lr.programmed = lr.conflict, lr.conflict
+		}
+		if !lr.accepted.ok() || len(lr.kinds) == 0 {
+			return &lr, nil
+		}
+		a.inert = true
+	}
+	a.res = &lr
+	return &lr, &a
+}
+
+// gatewayListener checks one listener of a Gateway or of a ListenerSet on it
+// and makes what it runs on.
+func (b *builder) gatewayListener(g *gateway, set *listenerSet, ls gatewayListener, taken *claims) (listenerResult, acceptedListener, bool) {
 	lr := listenerResult{name: ls.Name}
 	supported, known := protocolKinds[ls.Protocol]
 	if !known {
@@ -253,7 +269,10 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 			return lr, acceptedListener{}, false
 		}
 	}
-	a := acceptedListener{gw: g, spec: ls}
+	a := acceptedListener{gw: g, set: set, spec: ls}
+	if lr.conflict = taken.claim(ls); !lr.conflict.ok() {
+		return lr, a, false
+	}
 	switch ls.Protocol {
 	case "HTTP", "HTTPS":
 		tls := ls.Protocol == "HTTPS"
@@ -262,7 +281,7 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 				lr.accepted = problem{"UnsupportedValue", "HTTPS listeners need tls.mode Terminate"}
 				return lr, a, false
 			}
-			c, p := b.listenerCert(g, ls)
+			c, p := b.listenerCert(a.owner(), ls)
 			if !p.ok() {
 				lr.refs = p
 				return lr, a, false
@@ -292,7 +311,7 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 			return lr, a, false
 		}
 		if ls.TLS.Mode != "Passthrough" {
-			c, p := b.listenerCert(g, ls)
+			c, p := b.listenerCert(a.owner(), ls)
 			if !p.ok() {
 				lr.refs = p
 				return lr, a, false
@@ -313,27 +332,27 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 
 // listenerCert is the certificate of the first certificateRef of a
 // listener that terminates TLS.
-func (b *builder) listenerCert(g *gateway, ls gatewayListener) (*model.Certificate, problem) {
+func (b *builder) listenerCert(o owner, ls gatewayListener) (*model.Certificate, problem) {
 	if len(ls.TLS.CertificateRefs) == 0 {
 		return nil, problem{"InvalidCertificateRef", "a listener that terminates TLS needs a certificateRef"}
 	}
-	return b.gatewayCert(g, ls.TLS.CertificateRefs[0], "InvalidCertificateRef")
+	return b.gatewayCert(o, ls.TLS.CertificateRefs[0], "InvalidCertificateRef")
 }
 
-// gatewayCert is the certificate in the Secret ref names; invalid is the
-// reason when there is none to use.
-func (b *builder) gatewayCert(g *gateway, ref objectRef, invalid string) (*model.Certificate, problem) {
+// gatewayCert is the certificate in the Secret o's ref names; invalid is
+// the reason when there is none to use.
+func (b *builder) gatewayCert(o owner, ref objectRef, invalid string) (*model.Certificate, problem) {
 	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Secret") {
 		return nil, problem{invalid, "certificates must be Secrets"}
 	}
-	ns := g.Metadata.Namespace
+	ns := o.meta.Namespace
 	if ref.Namespace != nil && *ref.Namespace != ns {
-		if !b.granted(gatewayGroup, "Gateway", ns, "", "Secret", *ref.Namespace, ref.Name) {
+		if !b.granted(gatewayGroup, o.kind, ns, "", "Secret", *ref.Namespace, ref.Name) {
 			return nil, problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows Secret %s", *ref.Namespace, ref.Name)}
 		}
 		ns = *ref.Namespace
 	}
-	c, err := b.cert(ns, ref.Name, "Gateway/"+g.Metadata.key())
+	c, err := b.cert(ns, ref.Name, o.kind+"/"+o.meta.key())
 	if err != "" {
 		return nil, problem{invalid, err}
 	}
@@ -374,7 +393,7 @@ func (b *builder) allows(a acceptedListener, ns string) bool {
 	if a.spec.AllowedRoutes != nil {
 		from = a.spec.AllowedRoutes.Namespaces
 	}
-	return b.selects(from, "Same", ns, a.gw.Metadata.Namespace)
+	return b.selects(from, "Same", ns, a.owner().meta.Namespace)
 }
 
 // selects reports whether f, whose from defaults to def, takes namespace ns
@@ -504,7 +523,11 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 	ns := m.Namespace
 	var out []routeResult
 	for _, pr := range parents {
-		if (pr.Group != nil && *pr.Group != gatewayGroup) || (pr.Kind != nil && *pr.Kind != "Gateway") {
+		parentKind := "Gateway"
+		if pr.Kind != nil {
+			parentKind = *pr.Kind
+		}
+		if (pr.Group != nil && *pr.Group != gatewayGroup) || (parentKind != "Gateway" && parentKind != "ListenerSet") {
 			continue
 		}
 		gwNS := ns
@@ -514,7 +537,7 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 		var mine []acceptedListener
 		gwFound := false
 		for _, a := range listeners {
-			if a.gw.Metadata.Namespace != gwNS || a.gw.Metadata.Name != pr.Name {
+			if o := a.owner(); o.kind != parentKind || o.meta.Namespace != gwNS || o.meta.Name != pr.Name {
 				continue
 			}
 			gwFound = true
@@ -526,8 +549,8 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 			}
 			mine = append(mine, a)
 		}
-		if !gwFound && !b.ourGateway(gwNS, pr.Name) {
-			continue // another controller's Gateway
+		if !gwFound && !b.ourParent(parentKind, gwNS, pr.Name) {
+			continue // another controller's
 		}
 		rr := routeResult{parent: pr}
 		attached, allowed := 0, 0
@@ -562,9 +585,9 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 		}
 		switch {
 		case len(mine) == 0:
-			rr.accepted = problem{"NoMatchingParent", "no accepted listener of the Gateway matches the parentRef"}
+			rr.accepted = problem{"NoMatchingParent", fmt.Sprintf("no accepted listener of the %s matches the parentRef", parentKind)}
 		case allowed == 0:
-			rr.accepted = problem{"NotAllowedByListeners", fmt.Sprintf("the Gateway's listeners do not take %ss from this namespace", kind)}
+			rr.accepted = problem{"NotAllowedByListeners", fmt.Sprintf("the %s's listeners do not take %ss from this namespace", parentKind, kind)}
 		case attached == 0:
 			rr.accepted = problem{"NoMatchingListenerHostname", "no listener hostname matches the route's hostnames"}
 		}
@@ -738,7 +761,12 @@ func (b *builder) l4Routes(kind string, routes []l4Route, listeners []acceptedLi
 	}
 }
 
-func (b *builder) ourGateway(ns, name string) bool {
+// ourParent reports whether a route's parent is a Gateway of ours or a
+// ListenerSet on one.
+func (b *builder) ourParent(kind, ns, name string) bool {
+	if kind == "ListenerSet" {
+		return b.sets[ns+"/"+name] != nil
+	}
 	gws, _ := ourGateways(b.w)
 	return slices.ContainsFunc(gws, func(g *gateway) bool { return g.Metadata.Namespace == ns && g.Metadata.Name == name })
 }

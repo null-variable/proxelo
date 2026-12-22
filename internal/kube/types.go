@@ -146,6 +146,10 @@ type gateway struct {
 			} `json:"parametersRef,omitempty"`
 		} `json:"infrastructure,omitempty"`
 		TLS *gatewayTLS `json:"tls,omitempty"`
+		// Whose ListenerSets may add listeners; none by default.
+		AllowedListeners *struct {
+			Namespaces *fromNamespaces `json:"namespaces,omitempty"`
+		} `json:"allowedListeners,omitempty"`
 	} `json:"spec"`
 	Status gatewayStatus `json:"status"`
 }
@@ -222,9 +226,10 @@ type objectRef struct {
 }
 
 type gatewayStatus struct {
-	Addresses  []gatewayAddress `json:"addresses,omitempty"`
-	Conditions []condition      `json:"conditions,omitempty"`
-	Listeners  []listenerStatus `json:"listeners,omitempty"`
+	Addresses            []gatewayAddress `json:"addresses,omitempty"`
+	Conditions           []condition      `json:"conditions,omitempty"`
+	Listeners            []listenerStatus `json:"listeners,omitempty"`
+	AttachedListenerSets *int32           `json:"attachedListenerSets,omitempty"`
 }
 
 type gatewayAddress struct {

@@ -30,6 +30,7 @@ type world struct {
 	ingresses      []ingress
 	gatewayClasses []gatewayClass
 	gateways       []gateway
+	listenerSets   []listenerSet
 	routes         []httpRoute
 	grpcRoutes     []grpcRoute
 	tlsRoutes      []l4Route
@@ -82,6 +83,9 @@ type builder struct {
 	// clientCerts are the certificate IDs Gateways show to backends, by
 	// Gateway "namespace/name".
 	clientCerts map[string]string
+	// sets is what became of each ListenerSet of our Gateways, by
+	// "namespace/name".
+	sets map[string]*listenerSetResult
 
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
@@ -108,7 +112,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
