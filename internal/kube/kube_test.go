@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1472,6 +1473,79 @@ func TestServiceUpstream(t *testing.T) {
 	}
 }
 
+// TestOriginRank: a name a listener narrowed ranks by the hostname the route
+// itself has.
+func TestOriginRank(t *testing.T) {
+	const h = "abc.example.com"
+	order := [][]string{nil, {"*.com"}, {"*.example.com", "*.com"}, {h, "*.com"}}
+	for i := 1; i < len(order); i++ {
+		if lo, hi := originRank(order[i-1], h), originRank(order[i], h); lo >= hi {
+			t.Errorf("%v ranks %d, %v ranks %d", order[i-1], lo, order[i], hi)
+		}
+	}
+	if got := originRank([]string{"other.example.com"}, h); got != 0 {
+		t.Errorf("a name that does not cover the host ranks %d", got)
+	}
+}
+
+// TestStreamRouteRank: of two TLSRoutes for a name the more specific hostname
+// gets it, whichever came first; the older one keeps it on a tie.
+func TestStreamRouteRank(t *testing.T) {
+	const h = "abc.example.com"
+	type add struct {
+		hosts, route []string
+		up           string
+		ok           bool
+	}
+	for name, c := range map[string]struct {
+		adds []add
+		want map[string]string
+	}{
+		"exact over an older wildcard": {
+			[]add{{[]string{h}, []string{"*.example.com"}, "old", true}, {[]string{h}, []string{h}, "new", true}},
+			map[string]string{h: "new"},
+		},
+		"wildcard after an exact name": {
+			[]add{{[]string{h}, []string{h}, "old", true}, {[]string{h}, []string{"*.example.com"}, "new", true}},
+			map[string]string{h: "old"},
+		},
+		"tie": {
+			[]add{{[]string{h}, []string{h}, "old", true}, {[]string{h}, []string{h}, "new", false}},
+			map[string]string{h: "old"},
+		},
+		"the other names stay": {
+			[]add{{[]string{h, "x.org"}, []string{"*.example.com", "x.org"}, "old", true}, {[]string{h}, []string{h}, "new", true}},
+			map[string]string{h: "new", "x.org": "old"},
+		},
+	} {
+		b := newBuilder(&world{}, "0.0.0.0")
+		st, ok := b.stream("", 443, "tls")
+		if !ok {
+			t.Fatal("no stream")
+		}
+		for _, a := range c.adds {
+			if got := b.streamRoute(st, a.hosts, a.route, a.up, nil, a.up); got != a.ok {
+				t.Errorf("%s: %s = %v, want %v", name, a.up, got, a.ok)
+			}
+		}
+		got := map[string]string{}
+		for i, r := range st.st.Spec.Routes {
+			if len(r.ServerNames) == 0 {
+				t.Errorf("%s: %s takes every name", name, r.Upstream)
+			}
+			if st.sources[i] != r.Upstream {
+				t.Errorf("%s: source of %s = %s", name, r.Upstream, st.sources[i])
+			}
+			for _, n := range r.ServerNames {
+				got[n.Value] = r.Upstream
+			}
+		}
+		if !maps.Equal(got, c.want) {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}
+
 // TestBackendURLRewrite: a URLRewrite on a backendRef rewrites the route of
 // a single backend, and only its own branch among several.
 func TestBackendURLRewrite(t *testing.T) {
@@ -1489,7 +1563,7 @@ func TestBackendURLRewrite(t *testing.T) {
 		}
 		hr.Spec.Rules = []httpRouteRule{r}
 		s := &siteBuild{site: &model.Site{Meta: meta(model.SiteKind, "s", "s")}, routes: map[string]bool{}}
-		p := b.rules(s, &hr, 0, "test")
+		p := b.rules(s, &hr, 0, 0, "test")
 		var out []*model.Route
 		for _, r := range b.routes {
 			if slices.Contains(s.site.Spec.Routes, r.ID) {

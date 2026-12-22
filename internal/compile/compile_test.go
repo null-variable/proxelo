@@ -3262,3 +3262,32 @@ func TestStreamRouteTLS(t *testing.T) {
 		}
 	}
 }
+
+// TestRouteTier: routes with the same path may differ by tier alone; nested
+// routes have none.
+func TestRouteTier(t *testing.T) {
+	ret := model.Action{Type: model.ActionReturn, Return: &model.ReturnAction{Status: 204}}
+	route := func(id, path string, tier uint32, children ...string) *model.Route {
+		return &model.Route{Meta: meta(id, strings.TrimPrefix(id, "rt_")), Spec: model.RouteSpec{
+			Match:  model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: path}},
+			Action: ret, Tier: tier, Children: children,
+		}}
+	}
+	cfg := validConfig()
+	cfg.Sites[0].Spec.Routes = []string{"rt_t0", "rt_t1"}
+	cfg.Routes = []*model.Route{route("rt_t0", "/", 0), route("rt_t1", "/", 1)}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rs := snap.Sites[0].Routes; len(rs) != 2 || rs[0].Tier != 0 || rs[1].Tier != 1 {
+		t.Errorf("routes = %v", rs)
+	}
+
+	cfg = validConfig()
+	cfg.Sites[0].Spec.Routes = []string{"rt_t0"}
+	cfg.Routes = []*model.Route{route("rt_t0", "/", 0, "rt_t1"), route("rt_t1", "/a", 1)}
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "tier") {
+		t.Errorf("nested tier: %v", err)
+	}
+}

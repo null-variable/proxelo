@@ -508,6 +508,10 @@ type RouteSpec struct {
 	HTTP *HTTPSettings `json:"http,omitempty"`
 	// Access for methods not listed (nginx limit_except).
 	LimitExcept *LimitExcept `json:"limitExcept,omitempty"`
+	// Routes of a lower tier are searched first, by path and conditions; the
+	// next tier is searched only when none of them matches. Only for a
+	// site's top-level routes.
+	Tier uint32 `json:"tier,omitempty"`
 }
 
 // Fault injects a delay or an error into a share of a route's requests,

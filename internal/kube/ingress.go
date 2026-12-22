@@ -163,7 +163,7 @@ func (b *builder) ingress(in ingress, httpPort, httpsPort int32) []string {
 			s := b.site(l, p.host)
 			for _, m := range pathMatches(p.kind, cmpOr(p.value, "/")) {
 				spec := model.RouteSpec{Action: model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: up}}}
-				if !b.route(s, model.Match{Path: m}, spec, source, source) {
+				if !b.route(s, model.Match{Path: m}, spec, specificity(p.host), source, source) {
 					note("%s %s on %s is served by an older Ingress", p.kind, cmpOr(p.value, "/"), hostOrAll(p.host))
 				}
 			}

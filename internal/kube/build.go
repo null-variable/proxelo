@@ -80,9 +80,10 @@ type builder struct {
 
 type streamBuild struct {
 	st *model.Stream
-	// names already routed ("" for every session) and the source of each
-	// route, in the order added.
-	names   map[string]bool
+	// names already routed ("" for every session) with the rank of the
+	// hostname each came from (originRank), and the source of each route, in
+	// the order added.
+	names   map[string]int
 	sources []string
 }
 
@@ -136,6 +137,17 @@ func (b *builder) config() model.Config {
 		byID[r.ID] = r
 	}
 	for _, s := range b.sites {
+		// Tiers 0, 1, 2, ... in place of the ranks.
+		var tiers []uint32
+		for _, id := range s.site.Spec.Routes {
+			tiers = append(tiers, byID[id].Spec.Tier)
+		}
+		slices.Sort(tiers)
+		tiers = slices.Compact(tiers)
+		for _, id := range s.site.Spec.Routes {
+			r := byID[id]
+			r.Spec.Tier = uint32(slices.Index(tiers, r.Spec.Tier))
+		}
 		slices.SortStableFunc(s.site.Spec.Routes, func(x, y string) int {
 			mx, my := byID[x].Spec.Match, byID[y].Spec.Match
 			return cmp.Or(
@@ -302,30 +314,42 @@ func (b *builder) stream(pool string, port int32, protocol string) (*streamBuild
 	if net == "udp" {
 		spec.Protocol = model.StreamUDP
 	}
-	st := &streamBuild{st: &model.Stream{Meta: meta(model.StreamKind, readablePool(pool, fmt.Sprintf("%s-%d", protocol, port)), "stream/"+key), Spec: spec}, names: map[string]bool{}}
+	st := &streamBuild{st: &model.Stream{Meta: meta(model.StreamKind, readablePool(pool, fmt.Sprintf("%s-%d", protocol, port)), "stream/"+key), Spec: spec}, names: map[string]int{}}
 	b.streams[key] = st
 	return st, true
 }
 
 // streamRoute routes the SNI names hosts (nil: every session) on st to
-// upstream up, unless an older route has any of them; with cert TLS
-// terminates here.
-func (b *builder) streamRoute(st *streamBuild, hosts []string, up string, cert *model.Certificate, source string) bool {
+// upstream up; with cert TLS terminates here. route are the hostnames the
+// route itself has: of two routes for a name, the one whose own hostname is
+// more specific gets it. With equally specific ones the older route keeps the
+// name and streamRoute reports false.
+func (b *builder) streamRoute(st *streamBuild, hosts, route []string, up string, cert *model.Certificate, source string) bool {
 	keys := hosts
 	if len(keys) == 0 {
 		keys = []string{""}
 	}
 	for _, h := range keys {
-		if st.names[h] {
+		if rank, ok := st.names[h]; ok && rank == originRank(route, h) {
 			return false
 		}
+	}
+	keys = slices.DeleteFunc(slices.Clone(keys), func(h string) bool {
+		rank, ok := st.names[h]
+		return ok && rank > originRank(route, h)
+	})
+	if len(keys) == 0 {
+		return true
 	}
 	r := model.StreamRoute{Upstream: up}
 	if cert != nil {
 		r.TLS = &model.ListenerTLS{DefaultCertificate: cert.ID}
 	}
 	for _, h := range keys {
-		st.names[h] = true
+		if _, ok := st.names[h]; ok {
+			st.release(h)
+		}
+		st.names[h] = originRank(route, h)
 		switch {
 		case h == "":
 		case strings.HasPrefix(h, "*."):
@@ -348,6 +372,24 @@ func (b *builder) streamRoute(st *streamBuild, hosts []string, up string, cert *
 	st.sources = append(st.sources, source)
 	b.from(st.st.ID, source)
 	return true
+}
+
+// release takes the name h from the route that has it, and drops the route
+// when it was its last.
+func (st *streamBuild) release(h string) {
+	rs := st.st.Spec.Routes
+	for i := range rs {
+		n := slices.IndexFunc(rs[i].ServerNames, func(m model.HostMatch) bool { return m.Value == h })
+		if n < 0 {
+			continue
+		}
+		rs[i].ServerNames = slices.Delete(rs[i].ServerNames, n, n+1)
+		if len(rs[i].ServerNames) == 0 {
+			st.st.Spec.Routes = slices.Delete(rs, i, i+1)
+			st.sources = slices.Delete(st.sources, i, i+1)
+		}
+		return
+	}
 }
 
 func netJoin(host string, port int32) string {
@@ -556,8 +598,12 @@ func (b *builder) extraRoute(readable, key string, spec model.RouteSpec, source 
 
 // route adds a route to s unless one with the same match is there: the
 // first object to claim a match keeps it.
-func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, key, source string) bool {
-	sig := fmt.Sprintf("%v|%v|%v|%v|%s", m.Path, m.Methods, m.Headers, m.Query, m.Expr)
+//
+// rank is the originRank of the site's host: routes of a higher one are
+// searched first.
+func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank int, key, source string) bool {
+	spec.Tier = uint32(exactRank - rank)
+	sig := fmt.Sprintf("%d|%v|%v|%v|%v|%s", spec.Tier, m.Path, m.Methods, m.Headers, m.Query, m.Expr)
 	if s.routes[sig] {
 		return false
 	}

@@ -563,8 +563,9 @@ What it serves:
     exact `/service/method`; a service alone is the prefix `/service/`.
     The backends are spoken to with gRPC (h2c), and gRPC-Web requests are
     translated.
-  - A TLSRoute's hostnames are its SNI names. On one port the older route
-    keeps a name; a TLSRoute without hostnames takes the rest.
+  - A TLSRoute's hostnames are its SNI names. On one port the route
+    whose own hostname is more specific gets a name, the older one on a tie;
+    a TLSRoute without hostnames takes the rest.
   - `TLS` listeners of both modes may share a port, told apart by SNI name.
   - `TLS` and `HTTPS` listeners may share a port. The HTTPS listener's
     `passthrough` then names the TLS stream, which has no address of its
@@ -627,6 +628,12 @@ How Kubernetes objects map to Proxelo:
     PeerAuthentication there should stay `PERMISSIVE`, as clients outside
     the mesh reach the proxies.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
+- **Hostname precedence**: routes a listener narrows to the same name rank by
+  their own hostnames first. On a listener for `abc.example.com`, a route for
+  that name is searched before one for `*.example.com`, whatever their paths
+  and ages; the wildcard's route gets the requests the first does not match.
+  Proxelo's routes carry this as `tier`: a site searches its lowest tier
+  first, and the next one only when nothing there matches.
 - **Listener isolation**: a request goes only to routes of the most
   specific listener on its port whose hostname matches it.
 - **Host**: the client's Host header reaches the backend as sent, port

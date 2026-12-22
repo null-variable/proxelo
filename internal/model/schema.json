@@ -4582,6 +4582,11 @@
           "items": {
             "$ref": "#/$defs/Rewrite"
           }
+        },
+        "tier": {
+          "type": "integer",
+          "description": "Routes of a lower tier are searched first, by path and conditions; the next tier is searched only when none of them matches. Only for a site's top-level routes.",
+          "minimum": 0
         }
       },
       "x-order": [
@@ -4596,7 +4601,8 @@
         "mirror",
         "fault",
         "http",
-        "limitExcept"
+        "limitExcept",
+        "tier"
       ],
       "required": [
         "match",

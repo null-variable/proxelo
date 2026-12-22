@@ -415,7 +415,23 @@ func specificity(h string) int {
 	case strings.HasPrefix(h, "*."):
 		return 1 + len(h)
 	}
-	return 1 << 20
+	return exactRank
+}
+
+// exactRank is the specificity of an exact name, above every wildcard's.
+const exactRank = 1 << 20
+
+// originRank is the specificity of the hostname in route that host was
+// narrowed from (hostnames): the most specific one covering it, 0 for a route
+// without hostnames.
+func originRank(route []string, host string) int {
+	rank := 0
+	for _, h := range route {
+		if h == host || wildMatch(h, host) {
+			rank = max(rank, specificity(h))
+		}
+	}
+	return rank
 }
 
 // wildMatch reports whether the wildcard pattern "*.x" covers host, a
@@ -537,7 +553,7 @@ func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]
 				if a.cert != nil {
 					b.addCert(a.l, s, a.cert)
 				}
-				if p := b.rules(s, hr, redirectPort(a.spec), source); !p.ok() && first.ok() {
+				if p := b.rules(s, hr, redirectPort(a.spec), originRank(hr.Spec.Hostnames, h), source); !p.ok() && first.ok() {
 					first = p
 				}
 			}
@@ -586,7 +602,7 @@ func (b *builder) grpcRoutes(listeners []acceptedListener, results map[string][]
 						for _, h := range m.Headers {
 							match.Headers = append(match.Headers, valueMatchOf(h))
 						}
-						b.route(s, match, spec, fmt.Sprintf("%s/%d/%d", source, ri, mi), source)
+						b.route(s, match, spec, originRank(gr.Spec.Hostnames, h), fmt.Sprintf("%s/%d/%d", source, ri, mi), source)
 					}
 				}
 			}
@@ -658,7 +674,7 @@ func (b *builder) l4Routes(kind string, routes []l4Route, listeners []acceptedLi
 			if err != "" {
 				return problem{"BackendNotFound", err}
 			}
-			if !b.streamRoute(a.stream, hosts, up, a.cert, source) {
+			if !b.streamRoute(a.stream, hosts, r.Spec.Hostnames, up, a.cert, source) {
 				return problem{"Conflicted", "an older route already serves these names on this port"}
 			}
 			return problem{}
@@ -675,7 +691,7 @@ func (b *builder) ourGateway(ns, name string) bool {
 }
 
 // rules adds the rules of hr to s and returns the first backend problem.
-func (b *builder) rules(s *siteBuild, hr *httpRoute, port int32, source string) problem {
+func (b *builder) rules(s *siteBuild, hr *httpRoute, port int32, rank int, source string) problem {
 	var first problem
 	for ri, rule := range hr.Spec.Rules {
 		spec, p := b.ruleSpec(hr.Metadata, "HTTPRoute", rule, port, source)
@@ -699,7 +715,7 @@ func (b *builder) rules(s *siteBuild, hr *httpRoute, port int32, source string) 
 				}
 			}
 			for _, match := range b.match(m) {
-				b.route(s, match, spec, fmt.Sprintf("%s/%d/%d", source, ri, mi), source)
+				b.route(s, match, spec, rank, fmt.Sprintf("%s/%d/%d", source, ri, mi), source)
 			}
 		}
 	}

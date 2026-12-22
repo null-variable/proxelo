@@ -706,6 +706,7 @@ var pathKinds = map[model.PathMatchType]snapshotv1.PathMatch_Kind{
 }
 
 type pathKey struct {
+	tier  uint32
 	kind  model.PathMatchType
 	value string
 }
@@ -759,10 +760,14 @@ func (st *site) level(path, parent string, ids []string, inherited []*snapshotv1
 		st.placed[id] = ref
 		r := st.routes.items[ri]
 		m := r.Spec.Match.Path
-		k := pathKey{m.Type, m.Value}
+		k := pathKey{kind: m.Type, value: m.Value}
 		// nginx rejects "location /a" next to "location ^~ /a".
 		if k.kind == model.PathPrefixPriority {
 			k.kind = model.PathPrefix
+		}
+		k.tier = r.Spec.Tier
+		if k.tier != 0 && len(ancestors) > 0 {
+			c.add(ref, "route %q has a tier, which only a site's top-level routes take", id)
 		}
 		// Routes sharing a path are told apart by their conditions; only
 		// one of them may have none.
@@ -784,6 +789,7 @@ func (st *site) level(path, parent string, ids []string, inherited []*snapshotv1
 		if route == nil {
 			continue
 		}
+		route.Tier = r.Spec.Tier
 		merged := r.Spec.HTTP.Merge(http)
 		route.Http = httpSettings(merged)
 		route.PostAction = st.postAction(merged.PostAction)
