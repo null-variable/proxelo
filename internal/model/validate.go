@@ -350,6 +350,23 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		if len(r.ServerNames) > 0 && s.TLS == nil && !s.SSLPreread {
 			es.add(fmt.Sprintf("spec.routes[%d].serverNames", i), "need tls or sslPreread")
 		}
+		if t := r.TLS; t != nil {
+			p := fmt.Sprintf("spec.routes[%d].tls", i)
+			if !s.SSLPreread {
+				es.add(p, "needs sslPreread")
+			}
+			if t.EarlyData {
+				es.add(p+".earlyData", "only for listeners")
+			}
+			if t.DefaultCertificate == "" {
+				es.add(p+".defaultCertificate", "required")
+			}
+			var sub FieldErrors
+			(&ListenerSpec{Address: "0.0.0.0:443", TLS: t}).validate(&sub)
+			for _, e := range sub {
+				es.add(p+strings.TrimPrefix(e.Path, "spec.tls"), "%s", e.Message)
+			}
+		}
 	}
 	checkDuration(es, "spec.connectTimeout", s.ConnectTimeout)
 	checkDuration(es, "spec.nextUpstreamTimeout", s.NextUpstreamTimeout)

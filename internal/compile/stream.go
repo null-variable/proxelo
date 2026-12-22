@@ -69,6 +69,12 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 					sr.ServerNames = append(sr.ServerNames, &snapshotv1.HostMatch{Kind: kind, Value: h.Value})
 				}
 			}
+			if t := r.TLS; t != nil {
+				sr.Tls = listenerTLS(t)
+				if ci, ok := cert(fmt.Sprintf("%s.routes[%d].tls.defaultCertificate", base, i), t.DefaultCertificate); ok {
+					sr.Tls.DefaultCertificate = proto.Uint32(ci)
+				}
+			}
 			out.Routes = append(out.Routes, sr)
 		}
 		var log *model.AccessLogPolicy

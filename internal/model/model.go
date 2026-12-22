@@ -2736,6 +2736,10 @@ type StreamRoute struct {
 	// a template of host:port, matched against upstream hosts and resolved
 	// like ProxyAction.Target. Empty: Upstream's targets.
 	Target string `json:"target,omitempty"`
+	// Terminate TLS for this route's sessions, on a stream with sslPreread:
+	// the upstream gets the decrypted bytes, while other routes pass TLS
+	// through. defaultCertificate is required.
+	TLS *ListenerTLS `json:"tls,omitempty"`
 }
 
 // Mail is a mail proxy (nginx mail server): POP3, IMAP or SMTP clients
@@ -3135,6 +3139,9 @@ func Refs(r Resource) []Ref {
 		}
 		for i, rt := range r.Spec.Routes {
 			add(UpstreamKind, fmt.Sprintf("spec.routes[%d].upstream", i), rt.Upstream)
+			if t := rt.TLS; t != nil {
+				add(CertificateKind, fmt.Sprintf("spec.routes[%d].tls.defaultCertificate", i), t.DefaultCertificate)
+			}
 		}
 		add(PolicyKind, "spec.policies", r.Spec.Policies...)
 	case *Mail:

@@ -265,7 +265,7 @@ func (b *builder) listener(pool string, port int32, tls bool) (*model.Listener, 
 	if l, ok := b.listeners[key]; ok {
 		return l, (l.Spec.TLS != nil) == tls
 	}
-	// HTTPS shares its port with TLS passthrough, told apart by SNI.
+	// HTTPS shares its port with TLS listeners, told apart by SNI.
 	if st, ok := b.streams[portKey(pool, "tcp/"+strconv.Itoa(int(port)))]; ok && !(tls && st.st.Spec.SSLPreread) {
 		return nil, false
 	}
@@ -283,7 +283,7 @@ func (b *builder) listener(pool string, port int32, tls bool) (*model.Listener, 
 	return l, true
 }
 
-// stream returns the stream on port for protocol "tls" (passthrough by
+// stream returns the stream on port for protocol "tls" (routed by
 // SNI), "tcp" or "udp"; ok is false when the port is taken otherwise.
 func (b *builder) stream(pool string, port int32, protocol string) (*streamBuild, bool) {
 	p := strconv.Itoa(int(port))
@@ -308,8 +308,9 @@ func (b *builder) stream(pool string, port int32, protocol string) (*streamBuild
 }
 
 // streamRoute routes the SNI names hosts (nil: every session) on st to
-// upstream up, unless an older route has any of them.
-func (b *builder) streamRoute(st *streamBuild, hosts []string, up, source string) bool {
+// upstream up, unless an older route has any of them; with cert TLS
+// terminates here.
+func (b *builder) streamRoute(st *streamBuild, hosts []string, up string, cert *model.Certificate, source string) bool {
 	keys := hosts
 	if len(keys) == 0 {
 		keys = []string{""}
@@ -320,6 +321,9 @@ func (b *builder) streamRoute(st *streamBuild, hosts []string, up, source string
 		}
 	}
 	r := model.StreamRoute{Upstream: up}
+	if cert != nil {
+		r.TLS = &model.ListenerTLS{DefaultCertificate: cert.ID}
+	}
 	for _, h := range keys {
 		st.names[h] = true
 		switch {
@@ -647,7 +651,7 @@ func (b *builder) drop(bad map[string]bool) {
 			continue
 		}
 		for i := len(st.st.Spec.Routes) - 1; i >= 0; i-- {
-			if bad[st.st.Spec.Routes[i].Upstream] {
+			if r := st.st.Spec.Routes[i]; bad[r.Upstream] || r.TLS != nil && bad[r.TLS.DefaultCertificate] {
 				st.st.Spec.Routes = slices.Delete(st.st.Spec.Routes, i, i+1)
 				st.sources = slices.Delete(st.sources, i, i+1)
 			}

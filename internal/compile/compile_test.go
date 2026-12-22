@@ -3153,3 +3153,48 @@ func TestGrpcTranscoder(t *testing.T) {
 		t.Errorf("transcoder %v", got)
 	}
 }
+
+// A route of an sslPreread stream may terminate TLS with its own
+// certificate.
+func TestStreamRouteTLS(t *testing.T) {
+	read := func(n string) string {
+		b, err := os.ReadFile("../importer/nginx/testdata/" + n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	cfg := validConfig()
+	cfg.Certificates = []*model.Certificate{{Meta: meta("cert_a", "a"), Spec: model.CertificateSpec{ChainPEM: read("cert.pem"), KeyPEM: read("key.pem")}}}
+	route := func(host string, tls *model.ListenerTLS) model.StreamRoute {
+		return model.StreamRoute{Upstream: "up_api", ServerNames: []model.HostMatch{{Type: model.HostExact, Value: host}}, TLS: tls}
+	}
+	cert := "cert_a"
+	s := &model.Stream{Meta: meta("st_x", "x"), Spec: model.StreamSpec{Address: "0.0.0.0:8443", SSLPreread: true, Routes: []model.StreamRoute{
+		route("a.test", &model.ListenerTLS{DefaultCertificate: cert}), route("b.test", nil),
+	}}}
+	cfg.Streams = []*model.Stream{s}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rs := snap.GetStreams()[0].GetRoutes()
+	if got := rs[0].GetTls(); got == nil || got.DefaultCertificate == nil || snap.GetCertificates()[got.GetDefaultCertificate()].GetId() != cert {
+		t.Errorf("route tls = %v", got)
+	}
+	if rs[1].GetTls() != nil {
+		t.Errorf("passthrough route has tls %v", rs[1].GetTls())
+	}
+	if !slices.ContainsFunc(model.Refs(s), func(r model.Ref) bool { return r.ID == cert }) {
+		t.Error("the certificate is not a reference")
+	}
+
+	s.Spec.SSLPreread = false
+	s.Spec.Routes = []model.StreamRoute{{Upstream: "up_api", TLS: &model.ListenerTLS{MinVersion: "9"}}}
+	got := fmt.Sprint(model.Validate(s))
+	for _, want := range []string{"spec.routes[0].tls: needs sslPreread", "spec.routes[0].tls.defaultCertificate: required", "spec.routes[0].tls.minVersion"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("%s, want %q", got, want)
+		}
+	}
+}

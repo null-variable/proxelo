@@ -472,7 +472,7 @@ func TestSyncBlamesCompileErrors(t *testing.T) {
 	_ = api
 }
 
-// TLS passthrough, TCP and UDP listeners become streams; GRPCRoutes become
+// TLS, TCP and UDP listeners become streams; GRPCRoutes become
 // gRPC routes on an HTTPS listener.
 func TestStreamsAndGRPC(t *testing.T) {
 	ctx := context.Background()
@@ -485,13 +485,16 @@ func TestStreamsAndGRPC(t *testing.T) {
 			{"name":"db","port":5432,"protocol":"TCP"},
 			{"name":"dns","port":5353,"protocol":"UDP"},
 			{"name":"grpc","port":9443,"protocol":"HTTPS","tls":{"certificateRefs":[{"name":"shop-tls"}]}},
-			{"name":"bad","port":8444,"protocol":"TLS","tls":{"mode":"Terminate"}},
+			{"name":"bad","port":8444,"protocol":"TLS"},
+			{"name":"nocert","port":8446,"protocol":"TLS","tls":{"mode":"Terminate"}},
+			{"name":"term","port":8443,"protocol":"TLS","hostname":"term.example.com","tls":{"mode":"Terminate","certificateRefs":[{"name":"shop-tls"}]}},
 			{"name":"gone","port":8445,"protocol":"TLS","tls":{"mode":"Passthrough"}},
 			{"name":"web","port":8443,"protocol":"HTTPS","tls":{"certificateRefs":[{"name":"shop-tls"}]}}]}}`),
 	}
 	api.objects["/apis/gateway.networking.k8s.io/v1alpha2/tlsroutes"] = []any{
 		obj(t, `{"metadata":{"namespace":"shop","name":"a","creationTimestamp":"2027-01-01T00:00:00Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"hostnames":["a.example.com","*.b.example.com"],"rules":[{"backendRefs":[{"name":"api","port":8080}]}]}}`),
 		obj(t, `{"metadata":{"namespace":"shop","name":"rest","creationTimestamp":"2027-01-01T00:00:01Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"pass"}],"rules":[{"backendRefs":[{"name":"web","port":80}]}]}}`),
+		obj(t, `{"metadata":{"namespace":"shop","name":"term","creationTimestamp":"2027-01-01T00:00:03Z"},"spec":{"parentRefs":[{"name":"l4","sectionName":"term"}],"rules":[{"backendRefs":[{"name":"api","port":8080}]}]}}`),
 		// Its only backend does not exist: the port stays bound and closes
 		// sessions.
 		obj(t, `{"metadata":{"namespace":"shop","name":"nobackend"},"spec":{"parentRefs":[{"name":"l4","sectionName":"gone"}],"rules":[{"backendRefs":[{"name":"nonexistent","port":443}]}]}}`),
@@ -556,10 +559,19 @@ func TestStreamsAndGRPC(t *testing.T) {
 		for _, n := range r.ServerNames {
 			names = append(names, n.Value)
 		}
-		got = append(got, strings.Join(names, ",")+" -> "+ups[r.Upstream])
+		line := strings.Join(names, ",") + " -> " + ups[r.Upstream]
+		if r.TLS != nil {
+			i := slices.IndexFunc(head.Certificates, func(c *model.Certificate) bool { return c.ID == r.TLS.DefaultCertificate })
+			if i < 0 {
+				t.Errorf("no certificate %q", r.TLS.DefaultCertificate)
+			}
+			line += " terminated"
+		}
+		got = append(got, line)
 	}
-	// The named route comes first; the duplicate name stays with the older route.
-	if want := []string{"a.example.com,*.b.example.com -> shop/api:http", " -> shop/web:"}; !slices.Equal(got, want) {
+	// Named routes come first; the duplicate name stays with the older
+	// route. Only the Terminate listener's route has a certificate.
+	if want := []string{"a.example.com,*.b.example.com -> shop/api:http", "term.example.com -> shop/api:http terminated", " -> shop/web:"}; !slices.Equal(got, want) {
 		t.Errorf("passthrough routes = %q", got)
 	}
 	if s := streams["0.0.0.0:5432"]; s == nil || s.Spec.SSLPreread || len(s.Spec.Routes) != 1 || ups[s.Spec.Routes[0].Upstream] != "shop/api:http" {
@@ -584,8 +596,11 @@ func TestStreamsAndGRPC(t *testing.T) {
 	}
 
 	gw := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/gateways/l4/status"])
-	if !strings.Contains(gw, "tls.mode Passthrough") {
+	if !strings.Contains(gw, "TLS listeners need tls") {
 		t.Errorf("bad TLS listener not reported: %s", gw)
+	}
+	if !strings.Contains(gw, "a listener that terminates TLS needs a certificateRef") {
+		t.Errorf("TLS listener without a certificate not reported: %s", gw)
 	}
 	dup := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1alpha2/namespaces/shop/tlsroutes/dup/status"])
 	if !strings.Contains(dup, `"reason":"Conflicted"`) {
@@ -612,7 +627,7 @@ func TestGatewayRejected(t *testing.T) {
 	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{
 		obj(t, `{"metadata":{"namespace":"shop","name":"bad","generation":1},"spec":{"gatewayClassName":"proxelo","listeners":[
 			{"name":"invalid","port":1111,"protocol":"INVALID"},
-			{"name":"term","port":8443,"protocol":"TLS","tls":{"mode":"Terminate"}}]},
+			{"name":"term","port":8443,"protocol":"TLS"}]},
 			"status":{"conditions":[{"type":"example.com/Other","status":"True","reason":"Seeded","observedGeneration":1,"lastTransitionTime":"2026-01-01T00:00:00Z"}],
 			"listeners":[{"name":"term","attachedRoutes":0,"supportedKinds":[],"conditions":[{"type":"example.com/Other","status":"True","reason":"Seeded","observedGeneration":1,"lastTransitionTime":"2026-01-01T00:00:00Z"}]}]}}`),
 		obj(t, `{"metadata":{"namespace":"shop","name":"params","generation":1},"spec":{"gatewayClassName":"proxelo",

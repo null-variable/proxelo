@@ -96,7 +96,7 @@ type acceptedListener struct {
 	gw     *gateway
 	spec   gatewayListener
 	l      *model.Listener // HTTP and HTTPS
-	stream *streamBuild    // TLS passthrough, TCP and UDP
+	stream *streamBuild    // TLS, TCP and UDP
 	res    *listenerResult
 	cert   *model.Certificate
 	// inert listeners have unresolved references: routes attach to them
@@ -244,11 +244,19 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 		}
 		a.l = l
 	case "TLS":
-		if ls.TLS == nil || ls.TLS.Mode != "Passthrough" {
+		if ls.TLS == nil {
 			// Not accepted, so it takes no route kind.
 			lr.kinds = nil
-			lr.accepted = problem{"UnsupportedValue", "TLS listeners need tls.mode Passthrough; use HTTPS to terminate TLS"}
+			lr.accepted = problem{"UnsupportedValue", "TLS listeners need tls"}
 			return lr, a, false
+		}
+		if ls.TLS.Mode != "Passthrough" {
+			c, p := b.listenerCert(g, ls)
+			if !p.ok() {
+				lr.refs = p
+				return lr, a, false
+			}
+			a.cert = c
 		}
 		fallthrough
 	default:
@@ -262,11 +270,11 @@ func (b *builder) gatewayListener(g *gateway, ls gatewayListener) (listenerResul
 	return lr, a, true
 }
 
-// listenerCert is the certificate of an HTTPS listener's first
-// certificateRef.
+// listenerCert is the certificate of the first certificateRef of a
+// listener that terminates TLS.
 func (b *builder) listenerCert(g *gateway, ls gatewayListener) (*model.Certificate, problem) {
 	if len(ls.TLS.CertificateRefs) == 0 {
-		return nil, problem{"InvalidCertificateRef", "an HTTPS listener needs a certificateRef"}
+		return nil, problem{"InvalidCertificateRef", "a listener that terminates TLS needs a certificateRef"}
 	}
 	ref := ls.TLS.CertificateRefs[0]
 	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Secret") {
@@ -628,8 +636,9 @@ func (b *builder) grpcRuleSpec(m objectMeta, filters []httpFilter, refs []backen
 	return b.ruleSpec(m, "GRPCRoute", httpRouteRule{Filters: filters, BackendRefs: hrefs}, 0, source)
 }
 
-// l4Routes adds TLSRoutes (by SNI name on a passthrough stream), TCPRoutes
-// and UDPRoutes (the whole stream) as stream routes.
+// l4Routes adds TLSRoutes (by SNI name, with TLS passed through or
+// terminated as their listener's mode says), TCPRoutes and UDPRoutes (the
+// whole stream) as stream routes.
 func (b *builder) l4Routes(kind string, routes []l4Route, listeners []acceptedListener, results map[string][]routeResult) {
 	for _, r := range sortedRoutes(routes, func(r *l4Route) objectMeta { return r.Metadata }) {
 		source := kind + "/" + r.Metadata.key()
@@ -649,7 +658,7 @@ func (b *builder) l4Routes(kind string, routes []l4Route, listeners []acceptedLi
 			if err != "" {
 				return problem{"BackendNotFound", err}
 			}
-			if !b.streamRoute(a.stream, hosts, up, source) {
+			if !b.streamRoute(a.stream, hosts, up, a.cert, source) {
 				return problem{"Conflicted", "an older route already serves these names on this port"}
 			}
 			return problem{}

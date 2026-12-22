@@ -4964,6 +4964,11 @@
           "type": "string",
           "description": "A target chosen per session (nginx stream proxy_pass with variables): a template of host:port, matched against upstream hosts and resolved like ProxyAction.Target. Empty: Upstream's targets."
         },
+        "tls": {
+          "$ref": "#/$defs/ListenerTLS",
+          "description": "Terminate TLS for this route's sessions, on a stream with sslPreread: the upstream gets the decrypted bytes, while other routes pass TLS through. defaultCertificate is required.",
+          "x-nullable": true
+        },
         "upstream": {
           "type": "string",
           "description": "Upstream ID.",
@@ -4973,7 +4978,8 @@
       "x-order": [
         "serverNames",
         "upstream",
-        "target"
+        "target",
+        "tls"
       ],
       "required": [
         "upstream"

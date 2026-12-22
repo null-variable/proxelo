@@ -541,6 +541,7 @@ What it serves:
   | `HTTP` | HTTPRoute, GRPCRoute (h2c) | a listener |
   | `HTTPS` (`tls.mode: Terminate`) | HTTPRoute, GRPCRoute | a TLS listener with the Secret |
   | `TLS` (`tls.mode: Passthrough`) | TLSRoute | a TCP stream routing by SNI name (`sslPreread`), TLS untouched |
+  | `TLS` (`tls.mode: Terminate`) | TLSRoute | a route of such a stream with `tls`: the Secret's certificate here, decrypted bytes to the backend |
   | `TCP` | TCPRoute | a TCP stream |
   | `UDP` | UDPRoute | a UDP stream |
 
@@ -552,10 +553,11 @@ What it serves:
     translated.
   - A TLSRoute's hostnames are its SNI names. On one port the older route
     keeps a name; a TLSRoute without hostnames takes the rest.
+  - `TLS` listeners of both modes may share a port, told apart by SNI name.
   - `TLS` and `HTTPS` listeners may share a port. The HTTPS listener's
     `passthrough` then names the TLS stream, which has no address of its
     own: the listener peeks the ClientHello, hands the names TLSRoutes
-    serve to the stream with TLS untouched, and terminates the rest.
+    serve to the stream, and terminates the rest itself.
   - TCPRoute and UDPRoute take the first rule's backends; one route per
     listener.
   - `allowedRoutes`, listener hostnames and `sectionName` apply.
