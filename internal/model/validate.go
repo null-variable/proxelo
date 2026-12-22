@@ -3276,11 +3276,18 @@ func (d *ACMEDNS) Validate(es *FieldErrors) {
 		}
 	}
 	switch d.Provider {
-	case DNSCloudflare, DNSDigitalOcean, DNSDeSEC, DNSGandi, DNSDuckDNS:
+	case DNSCloudflare, DNSDigitalOcean, DNSDeSEC, DNSGandi, DNSDuckDNS, DNSLinode, DNSHetzner:
 		need("apiToken", d.APIToken)
 	case DNSPorkbun, DNSGoDaddy:
 		need("apiKey", d.APIKey)
 		need("apiSecret", d.APISecret)
+	case DNSNamecheap:
+		need("apiKey", d.APIKey)
+		need("apiUser", d.APIUser)
+		need("clientIp", d.ClientIP)
+		if ip, err := netip.ParseAddr(d.ClientIP); d.ClientIP != "" && (err != nil || !ip.Is4()) {
+			es.add("spec.dns.clientIp", "must be an IPv4 address")
+		}
 	case DNSRoute53:
 		need("accessKeyId", d.AccessKeyID)
 		need("secretAccessKey", d.SecretAccessKey)
@@ -3302,7 +3309,7 @@ func (d *ACMEDNS) Validate(es *FieldErrors) {
 			}
 		}
 	default:
-		es.add("spec.dns.provider", "must be one of cloudflare, route53, digitalocean, gandi, godaddy, porkbun, desec, duckdns, rfc2136")
+		es.add("spec.dns.provider", "must be one of cloudflare, route53, digitalocean, gandi, godaddy, porkbun, desec, duckdns, rfc2136, namecheap, linode, hetzner")
 	}
 	if d.Zone != "" && !IsHostname(d.Zone) {
 		es.add("spec.dns.zone", "must be a lowercase hostname")

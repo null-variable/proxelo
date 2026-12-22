@@ -11,14 +11,22 @@
         },
         "apiKey": {
           "type": "string",
-          "description": "API key and secret: porkbun, godaddy."
+          "description": "API key and secret: porkbun, godaddy. namecheap takes the key only."
         },
         "apiSecret": {
           "type": "string"
         },
         "apiToken": {
           "type": "string",
-          "description": "API token allowed to edit the zones' records: cloudflare (Zone.DNS edit), digitalocean, desec, gandi (personal access token), duckdns."
+          "description": "API token allowed to edit the zones' records: cloudflare (Zone.DNS edit), digitalocean, desec, gandi (personal access token), duckdns, linode (Domains read/write), hetzner (a Cloud API token of the project with the zone)."
+        },
+        "apiUser": {
+          "type": "string",
+          "description": "namecheap: the user the API key is of."
+        },
+        "clientIp": {
+          "type": "string",
+          "description": "namecheap: the IPv4 address the control plane's requests come from, which the account's API access settings must list."
         },
         "provider": {
           "type": "string",
@@ -31,7 +39,10 @@
             "porkbun",
             "desec",
             "duckdns",
-            "rfc2136"
+            "rfc2136",
+            "namecheap",
+            "linode",
+            "hetzner"
           ]
         },
         "region": {
@@ -65,6 +76,8 @@
         "apiToken",
         "apiKey",
         "apiSecret",
+        "apiUser",
+        "clientIp",
         "accessKeyId",
         "secretAccessKey",
         "region",

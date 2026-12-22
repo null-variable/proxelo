@@ -16,7 +16,9 @@ import (
 	"github.com/libdns/duckdns"
 	"github.com/libdns/gandi"
 	"github.com/libdns/godaddy"
+	"github.com/libdns/hetzner/v2"
 	"github.com/libdns/libdns"
+	"github.com/libdns/linode"
 	"github.com/libdns/porkbun"
 	"github.com/libdns/rfc2136"
 	"github.com/libdns/route53"
@@ -58,6 +60,12 @@ func newProvider(d *model.ACMEDNS, client *http.Client) (dnsProvider, error) {
 		return &desec.Provider{Token: d.APIToken}, nil
 	case model.DNSDuckDNS:
 		return &duckdns.Provider{APIToken: d.APIToken}, nil
+	case model.DNSNamecheap:
+		return &namecheap{user: d.APIUser, key: d.APIKey, clientIP: d.ClientIP, endpoint: namecheapEndpoint, client: client}, nil
+	case model.DNSLinode:
+		return &linode.Provider{APIToken: d.APIToken}, nil
+	case model.DNSHetzner:
+		return &hetzner.Provider{APIToken: d.APIToken}, nil
 	case model.DNSRFC2136:
 		alg := d.TSIGAlgorithm
 		if alg == "" {

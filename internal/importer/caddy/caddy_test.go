@@ -949,11 +949,35 @@ func TestDNSProviders(t *testing.T) {
 }
 *.e.example {
 	tls {
-		dns namecheap {
-			api_key x
+		dns ovh {
+			application_key x
 		}
 	}
 	respond e
+}
+*.f.example {
+	tls {
+		dns namecheap {
+			api_key nk
+			user me
+			client_ip 192.0.2.1
+		}
+	}
+	respond f
+}
+*.g.example {
+	tls {
+		dns linode {
+			api_token lt
+		}
+	}
+	respond g
+}
+*.h.example {
+	tls {
+		dns hetzner ht
+	}
+	respond h
 }
 `,
 		"/etc/caddy/.env": "PB_KEY=pk\nPB_SECRET=ps\nAWS_SECRET=sk\nGD=key:sec\n",
@@ -968,6 +992,9 @@ func TestDNSProviders(t *testing.T) {
 		"*.b.example": {Provider: model.DNSRoute53, AccessKeyID: "AKID", SecretAccessKey: "sk", Region: "eu-west-1"},
 		"*.c.example": {Provider: model.DNSRFC2136, Server: "ns1.c.example:53", TSIGKeyName: "acme", TSIGAlgorithm: "hmac-sha512", TSIGSecret: "c2VjcmV0"},
 		"*.d.example": {Provider: model.DNSGoDaddy, APIKey: "key", APISecret: "sec"},
+		"*.f.example": {Provider: model.DNSNamecheap, APIKey: "nk", APIUser: "me", ClientIP: "192.0.2.1"},
+		"*.g.example": {Provider: model.DNSLinode, APIToken: "lt"},
+		"*.h.example": {Provider: model.DNSHetzner, APIToken: "ht"},
 	}
 	for dom, w := range want {
 		if got := byDomain[dom]; got == nil || *got != w {
@@ -975,7 +1002,7 @@ func TestDNSProviders(t *testing.T) {
 		}
 	}
 	if _, ok := byDomain["*.e.example"]; ok {
-		t.Error("namecheap made a certificate")
+		t.Error("ovh made a certificate")
 	}
 	notes := map[string]importer.Class{}
 	for _, e := range rep.Entries {

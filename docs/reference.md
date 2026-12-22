@@ -33,8 +33,11 @@ plane over ACME (HTTP-01 and TLS-ALPN-01, Let's Encrypt by default, 30 days
 before expiry). With `dns` set the certificate is proven with DNS-01 TXT records
 instead, which wildcards such as `*.example.com` need and which works for
 names no proxy serves. `provider` is one of `cloudflare`, `digitalocean`,
-`desec`, `gandi` or `duckdns` (with `apiToken`), `porkbun` or
-`godaddy` (`apiKey` and `apiSecret`), `route53` (`accessKeyId`,
+`desec`, `gandi`, `duckdns`, `linode` or `hetzner` (with `apiToken`; for
+Hetzner a Cloud API token), `porkbun` or
+`godaddy` (`apiKey` and `apiSecret`), `namecheap` (`apiKey`, `apiUser` and
+`clientIp`, the control plane's public IPv4 address as listed in the
+account's API access settings), `route53` (`accessKeyId`,
 `secretAccessKey`, optional `region`) or `rfc2136`, a dynamic update to
 your own server (`server` host:port, `tsigKeyName`, `tsigSecret` in base64,
 `tsigAlgorithm`, default hmac-sha256). The secrets are never returned by

@@ -1796,11 +1796,18 @@ type CertificateSpec struct {
 type ACMEDNS struct {
 	Provider DNSProvider `json:"provider"`
 	// API token allowed to edit the zones' records: cloudflare (Zone.DNS
-	// edit), digitalocean, desec, gandi (personal access token), duckdns.
+	// edit), digitalocean, desec, gandi (personal access token), duckdns,
+	// linode (Domains read/write), hetzner (a Cloud API token of the project
+	// with the zone).
 	APIToken string `json:"apiToken,omitempty"`
-	// API key and secret: porkbun, godaddy.
+	// API key and secret: porkbun, godaddy. namecheap takes the key only.
 	APIKey    string `json:"apiKey,omitempty"`
 	APISecret string `json:"apiSecret,omitempty"`
+	// namecheap: the user the API key is of.
+	APIUser string `json:"apiUser,omitempty"`
+	// namecheap: the IPv4 address the control plane's requests come from,
+	// which the account's API access settings must list.
+	ClientIP string `json:"clientIp,omitempty"`
 	// route53: an access key allowed route53:ListHostedZonesByName,
 	// route53:ListResourceRecordSets and route53:ChangeResourceRecordSets.
 	AccessKeyID     string `json:"accessKeyId,omitempty"`
@@ -1831,6 +1838,9 @@ const (
 	DNSDeSEC        DNSProvider = "desec"
 	DNSDuckDNS      DNSProvider = "duckdns"
 	DNSRFC2136      DNSProvider = "rfc2136"
+	DNSNamecheap    DNSProvider = "namecheap"
+	DNSLinode       DNSProvider = "linode"
+	DNSHetzner      DNSProvider = "hetzner"
 )
 
 // TSIGAlgorithms are the rfc2136 TSIG algorithms.

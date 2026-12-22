@@ -270,6 +270,9 @@ func TestDNSProviders(t *testing.T) {
 		{Provider: model.DNSPorkbun, APIKey: "k", APISecret: "s"},
 		{Provider: model.DNSDeSEC, APIToken: "x"},
 		{Provider: model.DNSDuckDNS, APIToken: "x"},
+		{Provider: model.DNSNamecheap, APIUser: "u", APIKey: "k", ClientIP: "192.0.2.1"},
+		{Provider: model.DNSLinode, APIToken: "x"},
+		{Provider: model.DNSHetzner, APIToken: "x"},
 		{Provider: model.DNSRFC2136, Server: "ns1.example.com:53", TSIGKeyName: "k", TSIGSecret: "c2VjcmV0"},
 	} {
 		if es := (&model.Certificate{Meta: model.Meta{Name: "c"}, Spec: model.CertificateSpec{Source: model.CertACME, Domains: []string{"*.example.com"}, DNS: &d}}); len(model.Validate(es)) > 0 {

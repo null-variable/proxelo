@@ -3212,6 +3212,9 @@ var caddyDNS = map[string]struct {
 	"porkbun":      {model.DNSPorkbun, nil, map[string]string{"api_key": "apiKey", "api_secret_key": "apiSecret"}},
 	"desec":        {model.DNSDeSEC, []string{"apiToken"}, map[string]string{"token": "apiToken"}},
 	"duckdns":      {model.DNSDuckDNS, []string{"apiToken"}, map[string]string{"api_token": "apiToken"}},
+	"namecheap":    {model.DNSNamecheap, nil, map[string]string{"api_key": "apiKey", "user": "apiUser", "client_ip": "clientIp"}},
+	"linode":       {model.DNSLinode, []string{"apiToken"}, map[string]string{"api_token": "apiToken"}},
+	"hetzner":      {model.DNSHetzner, []string{"apiToken"}, map[string]string{"api_token": "apiToken"}},
 	"rfc2136":      {model.DNSRFC2136, nil, map[string]string{"server": "server", "key_name": "tsigKeyName", "key_alg": "tsigAlgorithm", "key": "tsigSecret"}},
 }
 
@@ -3253,6 +3256,7 @@ func (c *converter) dnsProvider(e *Directive) *model.ACMEDNS {
 		}
 	}
 	d := &model.ACMEDNS{Provider: m.provider, APIToken: vals["apiToken"], APIKey: vals["apiKey"], APISecret: vals["apiSecret"],
+		APIUser: vals["apiUser"], ClientIP: vals["clientIp"],
 		AccessKeyID: vals["accessKeyId"], SecretAccessKey: vals["secretAccessKey"], Region: vals["region"],
 		Server: vals["server"], TSIGKeyName: vals["tsigKeyName"], TSIGAlgorithm: strings.TrimSuffix(strings.ToLower(vals["tsigAlgorithm"]), "."), TSIGSecret: vals["tsigSecret"]}
 	if m.provider == model.DNSGoDaddy {
