@@ -1008,7 +1008,7 @@ func backendOps(filters []httpFilter) (model.HeadersPolicy, problem) {
 
 // proxyTo is the action sending requests to bs: gRPC for GRPCRoutes and
 // Service ports with appProtocol kubernetes.io/h2c, both HTTP/2 without
-// TLS, else HTTP/1.1.
+// TLS, else HTTP/1.1. GRPCRoutes take gRPC-Web too.
 func (b *builder) proxyTo(bs []backend, grpc bool, o proxyOpts, source string) (model.Action, problem) {
 	up, err := b.upstream(bs, source)
 	if err != "" {
@@ -1016,7 +1016,7 @@ func (b *builder) proxyTo(bs []backend, grpc bool, o proxyOpts, source string) (
 	}
 	pa := &model.ProxyAction{Upstream: up, Timeouts: o.timeouts, Retry: o.retry}
 	if grpc || bs[0].h2c {
-		return model.Action{Type: model.ActionGrpc, Grpc: pa}, problem{}
+		return model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: *pa, Web: grpc}}, problem{}
 	}
 	return model.Action{Type: model.ActionProxy, Proxy: pa}, problem{}
 }

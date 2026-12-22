@@ -102,6 +102,12 @@ Server or X-Accel-* (proxy_pass_header), limit the upstream read rate
 (proxy_limit_rate) and connect from a local address (proxy_bind), as far
 as nginx's module for each has the directive.
 
+Grpc actions with `web` also take gRPC-Web, binary and text
+(`application/grpc-web`, `application/grpc-web-text`), so browsers call a
+gRPC service without a proxy of its own: the request becomes gRPC, and the
+trailers come back as the last frame of the body. Pages on another origin
+need a `cors` policy that exposes `grpc-status` and `grpc-message`.
+
 Proxy routes pass WebSocket and other protocol switches through: an
 HTTP/1.1 request with `Connection: upgrade` goes upstream with its Upgrade
 header, and on a 101 the proxy relays bytes both ways until either side
@@ -521,7 +527,8 @@ What it serves:
     Gateways have proxies of their own (below).
   - GRPCRoute method matches become paths: service and method are an
     exact `/service/method`; a service alone is the prefix `/service/`.
-    The backends are spoken to with gRPC (h2c).
+    The backends are spoken to with gRPC (h2c), and gRPC-Web requests are
+    translated.
   - A TLSRoute's hostnames are its SNI names. On one port the older route
     keeps a name; a TLSRoute without hostnames takes the rest.
   - `TLS` and `HTTPS` listeners may share a port. The HTTPS listener's

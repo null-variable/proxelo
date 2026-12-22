@@ -572,6 +572,9 @@ func TestStreamsAndGRPC(t *testing.T) {
 	var grpc []string
 	for _, r := range head.Routes {
 		if r.Spec.Action.Type == model.ActionGrpc {
+			if !r.Spec.Action.Grpc.Web {
+				t.Errorf("%s does not take gRPC-Web", r.Spec.Match.Path.Value)
+			}
 			grpc = append(grpc, string(r.Spec.Match.Path.Type)+" "+r.Spec.Match.Path.Value+" -> "+ups[r.Spec.Action.Grpc.Upstream])
 		}
 	}
@@ -1055,7 +1058,7 @@ func TestGatewayBackendFeatures(t *testing.T) {
 		}
 	}
 	// h2c: HTTP/2 without TLS, which the grpc action speaks.
-	if r := listed["/h2"]; r.Spec.Action.Type != model.ActionGrpc || svc(r.Spec.Action) != "shop/h2" {
+	if r := listed["/h2"]; r.Spec.Action.Type != model.ActionGrpc || r.Spec.Action.Grpc.Web || svc(r.Spec.Action) != "shop/h2" {
 		t.Errorf("/h2 = %+v", r.Spec.Action)
 	}
 	// Filtered weighted backends: a split by $request_id picks a branch

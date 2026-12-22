@@ -2507,7 +2507,7 @@ func (c *converter) finishProxy(d *Directive, r *model.Route, sc *scope, hs scop
 		}
 		// HTTP/2 without TLS: the grpc action speaks it to any backend.
 		g := model.ProxyAction{Upstream: pa.Upstream, Timeouts: pa.Timeouts, Retry: pa.Retry, NextUpstreamTimeout: pa.NextUpstreamTimeout}
-		r.Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &g}
+		r.Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: g}}
 	} else {
 		r.Spec.Action = model.Action{Type: model.ActionProxy, Proxy: &pa}
 	}

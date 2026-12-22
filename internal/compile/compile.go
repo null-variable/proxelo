@@ -1099,11 +1099,11 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Proxy{Proxy: pa}}
 		out.Cache = st.cache(pols)
 	case a.Type == model.ActionGrpc && a.Grpc != nil:
-		pa := st.proxyAction(r.ID, "grpc", a.Grpc)
+		pa := st.proxyAction(r.ID, "grpc", &a.Grpc.ProxyAction)
 		if pa == nil {
 			return nil
 		}
-		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Grpc{Grpc: &snapshotv1.GrpcAction{Proxy: pa}}}
+		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Grpc{Grpc: &snapshotv1.GrpcAction{Proxy: pa, Web: a.Grpc.Web}}}
 	case a.Type == model.ActionTunnel && a.Tunnel != nil:
 		pa := st.proxyAction(r.ID, "tunnel", a.Tunnel)
 		if pa == nil {

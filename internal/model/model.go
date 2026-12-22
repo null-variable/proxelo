@@ -972,7 +972,7 @@ type Action struct {
 	// FastCGI, uwsgi or SCGI.
 	Gateway   *GatewayAction   `json:"gateway,omitempty"`
 	Memcached *MemcachedAction `json:"memcached,omitempty"`
-	Grpc      *ProxyAction     `json:"grpc,omitempty"`
+	Grpc      *GrpcAction      `json:"grpc,omitempty"`
 	// Upstream or target (host:port, such as "$host:$request_port"),
 	// timeouts, retry on error and timeout, bind and socket settings; a
 	// site with a tunnel accepts CONNECT, others answer it 405.
@@ -1051,6 +1051,15 @@ type MemcachedAction struct {
 	// A value whose memcached flags share a bit with this is sent with
 	// Content-Encoding: gzip (memcached_gzip_flag). 0: none.
 	GzipFlag uint32 `json:"gzipFlag,omitempty"`
+}
+
+// GrpcAction sends requests to a gRPC upstream over HTTP/2 (nginx
+// grpc_pass).
+type GrpcAction struct {
+	ProxyAction
+	// Translate gRPC-Web requests, which browsers send, to gRPC and their
+	// responses back. Browsers on another origin also need a cors policy.
+	Web bool `json:"web,omitempty"`
 }
 
 type StaticAction struct {

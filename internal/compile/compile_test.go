@@ -1275,7 +1275,7 @@ func TestValidateProxyEdits(t *testing.T) {
 		"spec.action.proxy.redirects.rules[0].match":   {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Redirects: &model.Redirects{Rules: []model.HeaderRewrite{{Match: "glob", Pattern: "x"}}}}},
 		"spec.action.proxy.cookies.flags[0].cookie":    {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Cookies: &model.CookieEdits{Flags: []model.CookieFlags{{Flags: []string{"secure"}}}}}},
 		"spec.action.proxy.cookies.flags[0].flags[0]":  {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Cookies: &model.CookieEdits{Flags: []model.CookieFlags{{Cookie: "a", Flags: []string{"sekure"}}}}}},
-		"spec.action.grpc.redirects":                   {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Redirects: &model.Redirects{Off: true}}},
+		"spec.action.grpc.redirects":                   {Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "u", Redirects: &model.Redirects{Off: true}}}},
 		"spec.action.memcached.interceptErrors":        {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", InterceptErrors: true}}},
 		"spec.action.gateway.cookies":                  {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Cookies: &model.CookieEdits{}}}},
 	} {
@@ -1322,13 +1322,13 @@ func TestValidateProxyRequestEdits(t *testing.T) {
 		"spec.action.proxy.limitRate":       proxy(model.ProxyAction{LimitRate: "0"}),
 		"spec.action.proxy.bind":            proxy(model.ProxyAction{Bind: "localhost"}),
 		"spec.action.proxy.request.method":  proxy(model.ProxyAction{Request: &model.UpstreamRequest{Method: "GET /"}}),
-		"spec.action.grpc.request":          {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Request: &model.UpstreamRequest{NoBody: true}}},
-		"spec.action.grpc.limitRate":        {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", LimitRate: "1k"}},
+		"spec.action.grpc.request":          {Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "u", Request: &model.UpstreamRequest{NoBody: true}}}},
+		"spec.action.grpc.limitRate":        {Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "u", LimitRate: "1k"}}},
 		"spec.action.memcached.passHeaders": {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", PassHeaders: []string{"Date"}}}},
 		"spec.action.memcached.limitRate":   {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", LimitRate: "1k"}}},
 		"spec.action.gateway.request":       {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", Request: &model.UpstreamRequest{}}}},
-		"spec.action.grpc.passTrailers":     {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", PassTrailers: true}},
-		"spec.action.grpc.store":            {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{Path: "/x"}}},
+		"spec.action.grpc.passTrailers":     {Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "u", PassTrailers: true}}},
+		"spec.action.grpc.store":            {Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{Path: "/x"}}}},
 		"spec.action.memcached.store":       {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{Path: "/x"}}}},
 		"spec.action.proxy.store.path":      {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{}}},
 		"spec.action.proxy.store.access":    {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", Store: &model.UpstreamStore{Path: "/x", Access: "0999"}}},
@@ -1343,7 +1343,7 @@ func TestValidateProxyRequestEdits(t *testing.T) {
 		proxy(model.ProxyAction{PassHeaders: []string{"date", "X-Accel-Redirect"}, LimitRate: "1m", Bind: "[::1]:0"}),
 		{Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u", PassHeaders: []string{"server"}, LimitRate: "1k", Bind: "10.0.0.1"}}},
 		{Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", Bind: "10.0.0.1:4000"}}},
-		{Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", PassHeaders: []string{"x-pad"}}},
+		{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "u", PassHeaders: []string{"x-pad"}}}},
 	} {
 		r := &model.Route{Meta: meta("rt_x", "x"), Spec: model.RouteSpec{Match: model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, Action: a}}
 		if es := model.Validate(r); es != nil {
@@ -1575,7 +1575,7 @@ func TestCompileProxyBuffering(t *testing.T) {
 		"spec.action.gateway.catchStderr":       {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayUwsgi, ProxyAction: model.ProxyAction{Upstream: "u"}, CatchStderr: []string{"x"}}},
 		"spec.action.gateway.catchStderr[0]":    {Type: model.ActionGateway, Gateway: &model.GatewayAction{Protocol: model.GatewayFastCGI, ProxyAction: model.ProxyAction{Upstream: "u"}, CatchStderr: []string{""}}},
 		"spec.action.memcached.hideHeaders":     {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", HideHeaders: []string{"x"}}}},
-		"spec.action.grpc.buffering":            {Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}},
+		"spec.action.grpc.buffering":            {Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}}},
 		"spec.action.memcached.buffering":       {Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: model.ProxyAction{Upstream: "u", Buffering: &model.ProxyBuffering{IgnoreClientAbort: true}}}},
 		"spec.action.proxy.nextUpstreamTimeout": {Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "u", NextUpstreamTimeout: "soon"}},
 	} {
@@ -2438,7 +2438,7 @@ func TestDynamicUpstreams(t *testing.T) {
 	if got := fmt.Sprint(model.Validate(r)); !strings.Contains(got, "redirects.default: cannot be used with a target") {
 		t.Errorf("redirect default: %s", got)
 	}
-	r.Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.ProxyAction{Upstream: u.ID, Target: "$host"}}
+	r.Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: u.ID, Target: "$host"}}}
 	if got := fmt.Sprint(model.Validate(r)); !strings.Contains(got, "target: only for proxy actions") {
 		t.Errorf("grpc target: %s", got)
 	}
@@ -3104,6 +3104,21 @@ func TestCORS(t *testing.T) {
 		es := model.Validate(cors("pol_x", p))
 		if !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == field }) {
 			t.Errorf("%s: errors %v", field, es)
+		}
+	}
+}
+
+// The grpc action's web setting reaches the snapshot.
+func TestGrpcWeb(t *testing.T) {
+	for _, web := range []bool{false, true} {
+		cfg := validConfig()
+		cfg.Routes[0].Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "up_api"}, Web: web}}
+		snap, err := Compile(cfg, 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := snap.GetSites()[0].GetRoutes()[0].GetAction().GetGrpc(); got == nil || got.GetWeb() != web {
+			t.Errorf("web %v: %v", web, got)
 		}
 	}
 }

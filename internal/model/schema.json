@@ -146,7 +146,7 @@
           "x-nullable": true
         },
         "grpc": {
-          "$ref": "#/$defs/ProxyAction",
+          "$ref": "#/$defs/GrpcAction",
           "x-nullable": true
         },
         "memcached": {
@@ -1796,6 +1796,129 @@
         "upstream",
         "domain",
         "descriptors"
+      ]
+    },
+    "GrpcAction": {
+      "type": "object",
+      "description": "GrpcAction sends requests to a gRPC upstream over HTTP/2 (nginx grpc_pass).",
+      "properties": {
+        "bind": {
+          "type": "string",
+          "description": "Local address of upstream connections, a template expanding to an IP address with an optional port; an empty expansion lets the system choose (nginx proxy_bind, grpc_bind). grpc keeps one connection per target, bound when it is made."
+        },
+        "bindTransparent": {
+          "type": "boolean",
+          "description": "Bind may be an address the host does not own, such as the client's (proxy_bind ... transparent). Linux only, with CAP_NET_ADMIN."
+        },
+        "buffering": {
+          "$ref": "#/$defs/ProxyBuffering",
+          "description": "Buffering of the request and response bodies. Proxy and gateway actions; a gateway streams the request body as FastCGI stdin, or for uwsgi and SCGI only a body of known length.",
+          "x-nullable": true
+        },
+        "cookies": {
+          "$ref": "#/$defs/CookieEdits",
+          "description": "Only for proxy actions.",
+          "x-nullable": true
+        },
+        "hideHeaders": {
+          "type": "array",
+          "description": "Upstream response headers not passed on, besides those hidden by default (nginx proxy_hide_header, fastcgi_hide_header and the like); also for responses from the cache. Not for memcached.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "interceptErrors": {
+          "type": "boolean",
+          "description": "Upstream responses of 300 or more that the route has an error page for get the page (nginx proxy_intercept_errors and the like). Not for memcached."
+        },
+        "limitRate": {
+          "type": "string",
+          "description": "Bytes per second read from the upstream for one request, such as \"100k\" (nginx proxy_limit_rate). Not for grpc and memcached."
+        },
+        "nextUpstreamTimeout": {
+          "type": "string",
+          "description": "No other target is tried once this long has passed since the first, such as \"10s\" (nginx proxy_next_upstream_timeout)."
+        },
+        "passHeaders": {
+          "type": "array",
+          "description": "Upstream response headers the proxy hides by default that are passed on: Date, Server, X-Pad and X-Accel-* (nginx proxy_pass_header). A passed Date or Server replaces the proxy's own. Not for memcached.",
+          "items": {
+            "type": "string"
+          }
+        },
+        "passTrailers": {
+          "type": "boolean",
+          "description": "The upstream's trailer fields go on to the client, less the hidden headers (nginx proxy_pass_trailers). Only for proxy actions; grpc always passes them."
+        },
+        "redirects": {
+          "$ref": "#/$defs/Redirects",
+          "description": "Rewrites of Location and the URL of Refresh in upstream responses, the first match wins (nginx proxy_redirect). Only for proxy actions.",
+          "x-nullable": true
+        },
+        "request": {
+          "$ref": "#/$defs/UpstreamRequest",
+          "description": "Only for proxy actions.",
+          "x-nullable": true
+        },
+        "retry": {
+          "$ref": "#/$defs/Retry",
+          "x-nullable": true
+        },
+        "socket": {
+          "$ref": "#/$defs/SocketBuffers",
+          "description": "SO_RCVBUF and SO_SNDBUF of upstream connections (proxy_socket_rcvbuf, proxy_socket_sndbuf). Nil: system defaults.",
+          "x-nullable": true
+        },
+        "socketKeepalive": {
+          "type": "boolean",
+          "description": "SO_KEEPALIVE on upstream connections (nginx proxy_socket_keepalive)."
+        },
+        "store": {
+          "$ref": "#/$defs/UpstreamStore",
+          "description": "Upstream 200 responses that arrive complete are saved to a file (nginx proxy_store, fastcgi_store and the like); the response is read to its end also after the client left. A cache policy of the route takes its place. Proxy and gateway actions.",
+          "x-nullable": true
+        },
+        "target": {
+          "type": "string",
+          "description": "A target chosen per request (nginx proxy_pass with variables): a template of host[:port], optionally followed by the URI to request instead of the client's. The expanded host picks the upstream whose host it is; otherwise it is resolved with the resolver of Upstream, which must be dynamic, and requested on port 80, or 443 with its TLS. Only for proxy actions. Empty: Upstream's targets."
+        },
+        "timeouts": {
+          "$ref": "#/$defs/ProxyTimeouts"
+        },
+        "upstream": {
+          "type": "string",
+          "description": "Upstream ID.",
+          "x-ref": "upstreams"
+        },
+        "web": {
+          "type": "boolean",
+          "description": "Translate gRPC-Web requests, which browsers send, to gRPC and their responses back. Browsers on another origin also need a cors policy."
+        }
+      },
+      "x-order": [
+        "upstream",
+        "target",
+        "timeouts",
+        "retry",
+        "interceptErrors",
+        "redirects",
+        "cookies",
+        "passHeaders",
+        "hideHeaders",
+        "limitRate",
+        "bind",
+        "bindTransparent",
+        "request",
+        "buffering",
+        "nextUpstreamTimeout",
+        "socketKeepalive",
+        "socket",
+        "passTrailers",
+        "store",
+        "web"
+      ],
+      "required": [
+        "upstream"
       ]
     },
     "HTTPSettings": {

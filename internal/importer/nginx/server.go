@@ -1069,7 +1069,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	case grpcPass != nil:
 		if up, ok := c.passUpstream(grpcPass, &sc.up[modGrpc].ssl, "grpc://", "grpcs://"); ok {
 			p := c.proxyBase(up, sc, modGrpc)
-			action = &model.Action{Type: model.ActionGrpc, Grpc: &p}
+			action = &model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: p}}
 		}
 	case tunnelPass != nil:
 		action = c.tunnelPass(tunnelPass, sc)
