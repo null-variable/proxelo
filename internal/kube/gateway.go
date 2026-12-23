@@ -50,6 +50,12 @@ func staticAddresses(g *gateway) ([]string, problem) {
 		if a.Type != nil && *a.Type != "IPAddress" {
 			return nil, problem{"UnsupportedAddress", fmt.Sprintf("address type %s is not supported; use IPAddress", *a.Type)}
 		}
+		if a.Routability != "" && a.Routability != routableCluster {
+			return nil, problem{"UnsupportedAddress", fmt.Sprintf("routability %s is not supported; use Cluster or none", a.Routability)}
+		}
+		if a.Routability != g.Spec.Addresses[0].Routability {
+			return nil, problem{"UnsupportedAddress", "addresses of different routability are not supported"}
+		}
 		if a.Value == "" {
 			continue
 		}
@@ -59,6 +65,14 @@ func staticAddresses(g *gateway) ([]string, problem) {
 		ips = append(ips, a.Value)
 	}
 	return ips, problem{}
+}
+
+// routableCluster is the routability of a cluster IP.
+const routableCluster = "Cluster"
+
+// clusterOnly reports whether g asks to be reached only in the cluster.
+func clusterOnly(g *gateway) bool {
+	return len(g.Spec.Addresses) > 0 && g.Spec.Addresses[0].Routability == routableCluster
 }
 
 // unbound is the first of a Gateway's static addresses it was not given,
@@ -160,7 +174,11 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 	for _, g := range gws {
 		res := &gatewayResult{}
 		gwResults[g.Metadata.key()] = res
-		if _, p := staticAddresses(g); !p.ok() {
+		_, p := staticAddresses(g)
+		if p.ok() && clusterOnly(g) && b.gatewayPool(g) == "" {
+			p = problem{"UnsupportedAddress", "routability Cluster needs proxies of the Gateway's own; this one runs on shared ones"}
+		}
+		if !p.ok() {
 			res.invalid = p
 			b.listenerSets(g, res, nil)
 			continue

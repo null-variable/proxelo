@@ -132,8 +132,9 @@ type gateway struct {
 		GatewayClassName string            `json:"gatewayClassName"`
 		Listeners        []gatewayListener `json:"listeners"`
 		Addresses        []struct {
-			Type  *string `json:"type,omitempty"`
-			Value string  `json:"value,omitempty"`
+			Type        *string `json:"type,omitempty"`
+			Value       string  `json:"value,omitempty"`
+			Routability string  `json:"routability,omitempty"`
 		} `json:"addresses,omitempty"`
 		// Labels and annotations for what runs the Gateway.
 		Infrastructure *struct {
@@ -235,6 +236,9 @@ type gatewayStatus struct {
 type gatewayAddress struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
+	// Routability is written only where the Gateway asks for one, as CRDs
+	// of the standard channel do not have the field.
+	Routability string `json:"routability,omitempty"`
 }
 
 type listenerStatus struct {

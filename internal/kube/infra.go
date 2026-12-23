@@ -120,7 +120,12 @@ func (k *Controller) infra(ctx context.Context, w *world, gws map[string]*gatewa
 			out[g.Metadata.key()] = res
 			continue
 		}
-		res.addresses, res.problem = infraState(w, g.Metadata.Namespace, name, gp.ServiceType)
+		res.addresses, res.problem = infraState(w, g.Metadata.Namespace, name, gp.serviceType(g))
+		if clusterOnly(g) {
+			for i := range res.addresses {
+				res.addresses[i].Routability = routableCluster
+			}
+		}
 		out[g.Metadata.key()] = res
 	}
 	// What was made for Gateways no longer here; owner references remove
@@ -191,6 +196,14 @@ type applied struct {
 	at  time.Time
 }
 
+// serviceType is the type of g's Service.
+func (gp *GatewayProxies) serviceType(g *gateway) string {
+	if clusterOnly(g) {
+		return "ClusterIP"
+	}
+	return gp.ServiceType
+}
+
 // ensureInfra applies the objects of a Gateway's proxies where they
 // changed, are missing or were last applied long ago.
 func (k *Controller) ensureInfra(ctx context.Context, w *world, g *gateway, extra []gatewayListener, name, pool string) error {
@@ -207,7 +220,7 @@ func (k *Controller) ensureInfra(ctx context.Context, w *world, g *gateway, extr
 	cur, hasSvc := w.services[key]
 	// A Service's cluster IP never changes: one fixed elsewhere is made
 	// anew.
-	if gp.ServiceType != "LoadBalancer" && len(static) > 0 && hasSvc && cur.Spec.ClusterIP != static[0] {
+	if gp.serviceType(g) != "LoadBalancer" && len(static) > 0 && hasSvc && cur.Spec.ClusterIP != static[0] {
 		if err := k.c.remove(ctx, infraService.path(ns, name)); err != nil {
 			return err
 		}
@@ -324,11 +337,11 @@ func infraObjects(g *gateway, extra []gatewayListener, gp GatewayProxies, name, 
 	sec["data"] = map[string][]byte{"token": []byte(token), "fingerprint": []byte(gp.Fingerprint)}
 
 	svc := meta(infraService)
-	svcSpec := map[string]any{"type": gp.ServiceType, "selector": sel, "ports": svcPorts}
+	svcSpec := map[string]any{"type": gp.serviceType(g), "selector": sel, "ports": svcPorts}
 	// A static address is the load balancer's, or else the cluster IP the
 	// Gateway's status reports.
 	if len(static) > 0 {
-		if gp.ServiceType == "LoadBalancer" {
+		if gp.serviceType(g) == "LoadBalancer" {
 			svcSpec["loadBalancerIP"] = static[0]
 		} else {
 			svcSpec["clusterIP"] = static[0]

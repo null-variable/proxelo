@@ -1436,6 +1436,69 @@ func TestGatewayStaticAddresses(t *testing.T) {
 	}
 }
 
+// TestGatewayRoutability: Cluster makes the Gateway's Service a cluster IP
+// one, whatever the type for the others, and is refused on shared proxies.
+func TestGatewayRoutability(t *testing.T) {
+	ctx := context.Background()
+	const statusPath = "/apis/gateway.networking.k8s.io/v1/namespaces/infra/gateways/gw/status"
+	const svcPath = "/api/v1/namespaces/infra/services/proxelo-gw"
+	for _, own := range []bool{true, false} {
+		api, k, _, _ := setup(t)
+		if own {
+			k.cfg.GatewayProxies = &GatewayProxies{
+				Image: "proxy:test", Control: "node.svc:9444", Fingerprint: "fp", ServiceType: "LoadBalancer", Replicas: 1,
+				Token: func(_ context.Context, pool string) (string, error) { return "tok", nil },
+				Valid: func(context.Context, string, string) bool { return true },
+				Pools: func(context.Context) ([]string, error) { return nil, nil },
+				Drop:  func(context.Context, string) error { return nil },
+			}
+		}
+		sync := func(addrs string) string {
+			t.Helper()
+			api.mu.Lock()
+			api.objects["/apis/gateway.networking.k8s.io/v1/gateways"][0].(map[string]any)["spec"].(map[string]any)["addresses"] = obj(t, addrs)
+			api.mu.Unlock()
+			if err := k.Sync(ctx); err != nil {
+				t.Fatal(err)
+			}
+			api.mu.Lock()
+			defer api.mu.Unlock()
+			return mustJSON(api.patches[statusPath])
+		}
+		const refused = `"reason":"UnsupportedAddress","status":"False","type":"Accepted"`
+		if !own {
+			if st := sync(`[{"routability":"Cluster"}]`); !strings.Contains(st, refused) {
+				t.Errorf("shared proxies: %s", st)
+			}
+			continue
+		}
+		for _, addrs := range []string{`[{"routability":"example.com/vpc"}]`, `[{"routability":"Cluster"},{"value":"10.0.0.9"}]`} {
+			if st := sync(addrs); !strings.Contains(st, refused) {
+				t.Errorf("%s: %s", addrs, st)
+			}
+		}
+		if len(api.applies) != 0 {
+			t.Errorf("applied %v", keys(api.applies))
+		}
+		api.objects["/api/v1/services"] = append(api.objects["/api/v1/services"], obj(t, `{"metadata":{"namespace":"infra","name":"proxelo-gw"},
+			"spec":{"type":"LoadBalancer","clusterIP":"10.0.0.50"},"status":{"loadBalancer":{"ingress":[{"ip":"198.51.100.9"}]}}}`))
+		api.objects["/apis/apps/v1/deployments"] = []any{obj(t, `{"metadata":{"namespace":"infra","name":"proxelo-gw","labels":{"proxelo.io/managed-by":"kubernetes"}},"status":{"availableReplicas":1}}`)}
+		st := sync(`[{"routability":"Cluster","value":"10.0.0.50"}]`)
+		if !strings.Contains(st, `"addresses":[{"routability":"Cluster","type":"IPAddress","value":"10.0.0.50"}]`) {
+			t.Errorf("status %s", st)
+		}
+		if spec := api.applies[svcPath]["spec"].(map[string]any); spec["type"] != "ClusterIP" || spec["clusterIP"] != "10.0.0.50" || spec["loadBalancerIP"] != nil {
+			t.Errorf("service %v", spec)
+		}
+		if st := sync(`[]`); !strings.Contains(st, `"addresses":[{"type":"IPAddress","value":"198.51.100.9"}]`) {
+			t.Errorf("status without addresses %s", st)
+		}
+		if spec := api.applies[svcPath]["spec"].(map[string]any); spec["type"] != "LoadBalancer" {
+			t.Errorf("service %v", spec)
+		}
+	}
+}
+
 func TestServiceUpstream(t *testing.T) {
 	w := &world{
 		services: map[string]service{},

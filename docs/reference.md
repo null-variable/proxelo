@@ -751,6 +751,10 @@ changed.
     changes). An address the cluster refuses leaves the Gateway not
     `Programmed` (`AddressNotUsable`); another address type, not
     `Accepted` (`UnsupportedAddress`).
+  - `routability: Cluster` on `spec.addresses` (experimental channel) makes
+    that Gateway's Service a `ClusterIP` one, so it is reached only from the
+    cluster. All of its addresses must ask for it, and a Gateway on shared
+    proxies is not `Accepted` with it.
   - `spec.infrastructure` labels and annotations go on all four objects and
     the pods, with `gateway.networking.k8s.io/gateway-name`.
   - The Gateway is `Programmed` once its Service has an address and a proxy
