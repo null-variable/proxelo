@@ -144,7 +144,7 @@ func TestLoadSingleFile(t *testing.T) {
 func TestHTTPLevelEdgeSettings(t *testing.T) {
 	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
 http {
-    more_clear_headers Server X-Powered-By;
+    more_clear_headers Server X-Powered-By Date;
     resolver kube-dns.kube-system.svc.cluster.local valid=30s;
     http2 on;
     http3 on;
@@ -191,19 +191,18 @@ http {
 		comp.BrotliLevel == nil || *comp.BrotliLevel != 6 || comp.ZstdLevel != 3 || comp.MinLength != "1" {
 		t.Errorf("compression = %+v", comp)
 	}
-	if len(more) != 2 || !slices.Equal(more[0].Response.Remove, []string{"X-Powered-By"}) ||
+	if len(more) != 2 || !slices.Equal(more[0].Response.Remove, []string{"Server", "X-Powered-By"}) ||
 		more[1].Response.Set["Cache-Control"] != "no-store" || !more[1].Response.Always {
 		t.Errorf("more headers = %+v", more)
 	}
-	// Server is the proxy's; the report says so instead of dropping it
-	// silently. zstd_types differing from gzip_types is noted.
+	// Date is always sent, and the report says so. zstd_types differing from gzip_types is noted.
 	notes := map[string]string{}
 	for _, e := range rep.Entries {
 		if e.Class == importer.ConvertedWithNote {
 			notes[e.Directive] = e.Note
 		}
 	}
-	if !strings.Contains(notes["more_clear_headers"], "Server") || !strings.Contains(notes["zstd_types"], "gzip_types") {
+	if !strings.Contains(notes["more_clear_headers"], "Date") || !strings.Contains(notes["zstd_types"], "gzip_types") {
 		t.Errorf("notes = %v", notes)
 	}
 	if u := cfg.Upstreams[0].Spec.Resolver; u == nil || u.Servers[0] != "kube-dns.kube-system.svc.cluster.local" {

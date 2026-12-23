@@ -287,8 +287,8 @@ allow/deny, limits, auth, logging, gzip, real IP) policies, with nginx's
 inheritance of array directives kept. Common third-party modules convert
 too: ngx_brotli and zstd-nginx-module become encodings of the compression
 policy, and headers-more's `more_set_headers` and `more_clear_headers` a
-headers policy (Server and Date stay the proxy's; `server_tokens off` hides
-the version). `http2` and `http3` at the `http` level apply to every server,
+headers policy (Date is always sent; `server_tokens off` hides only the
+version in Server). `http2` and `http3` at the `http` level apply to every server,
 and `set` may overwrite a `map` variable, as nginx allows. Diagnostic and log
 variables work as in nginx, among them `$sent_http_*`, `$request_completion`,
 `$pipe`, `$hostname`, `$tcpinfo_*`, `$ssl_curve`, `$ssl_curves`,

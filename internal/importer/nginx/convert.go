@@ -1318,10 +1318,8 @@ func (c *converter) moreHeaders(d *Directive, s *scope) bool {
 		case name == "" || strings.ContainsAny(name, " \t*"):
 			c.note(d, importer.Unsupported, "wildcard and malformed header names are not converted")
 			return true
-		case strings.EqualFold(name, "server") || strings.EqualFold(name, "date"):
-			// The proxy always sends its own; server_tokens off leaves
-			// the version out of Server.
-			c.note(d, importer.ConvertedWithNote, name+" is always sent by the proxy; server_tokens off hides the version")
+		case strings.EqualFold(name, "date"):
+			c.note(d, importer.ConvertedWithNote, name+" is always sent by the proxy")
 			continue
 		case d.Name == "more_clear_headers" || value == "":
 			clear = append(clear, name)
