@@ -123,7 +123,7 @@ test("a Caddyfile import previews its report", async ({ page }) => {
   await dialog.getByRole("button", { name: "Preview report" }).click();
   await expect(dialog.getByRole("button", { name: /Converted/ }).first()).toBeVisible();
   // templates is not supported and is listed.
-  await expect(dialog.getByRole("cell", { name: "templates" })).toBeVisible();
+  await expect(dialog.getByRole("cell", { name: "templates", exact: true })).toBeVisible();
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toHaveCount(0);
 });
