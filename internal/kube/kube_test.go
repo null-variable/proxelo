@@ -58,7 +58,7 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Write([]byte("{}"))
 		return
 	}
-	if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/configmaps/") {
+	if r.Method == http.MethodGet && (strings.Contains(r.URL.Path, "/configmaps/") || strings.HasPrefix(r.URL.Path, trustBundlesPath+"/")) {
 		items := f.objects[r.URL.Path]
 		if len(items) == 0 {
 			http.NotFound(w, r)

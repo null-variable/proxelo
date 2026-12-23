@@ -32,11 +32,14 @@ func TestBackendTLSPolicy(t *testing.T) {
 	cm := func(name, rest string) string {
 		return `{"caCertificateRefs":[{"group":"","kind":"ConfigMap","name":"` + name + `"}],"hostname":"abc.example.com"` + rest + `}`
 	}
+	bundle := func(name string) string {
+		return `{"caCertificateRefs":[{"group":"certificates.k8s.io","kind":"ClusterTrustBundle","name":"` + name + `"}],"hostname":"abc.example.com"}`
+	}
 	foreign := policy("ok", "00", "ok", "", cm("ca", `,"subjectAltNames":[{"type":"Hostname","hostname":"def.example.com"},{"type":"URI","uri":"spiffe://a/b"}]`)).(map[string]any)
 	foreign["status"] = obj(t, `{"ancestors":[{"ancestorRef":{"name":"other"},"controllerName":"example.com/other","conditions":[]}]}`)
 
 	api.mu.Lock()
-	services := []string{"ok", "system", "port", "missing", "empty", "kind", "none", "plain"}
+	services := []string{"ok", "system", "port", "missing", "empty", "kind", "none", "plain", "bundle", "nobundle", "badbundle"}
 	rules := ""
 	for i, s := range services {
 		api.objects["/api/v1/services"] = append(api.objects["/api/v1/services"],
@@ -53,7 +56,12 @@ func TestBackendTLSPolicy(t *testing.T) {
 	}
 	api.objects["/api/v1/namespaces/shop/configmaps/ca"] = []any{map[string]any{"metadata": map[string]any{"namespace": "shop", "name": "ca"}, "data": map[string]any{"ca.crt": ca}}}
 	api.objects["/api/v1/namespaces/shop/configmaps/empty"] = []any{obj(t, `{"metadata":{"namespace":"shop","name":"empty"}}`)}
+	api.objects[trustBundlesPath+"/roots"] = []any{map[string]any{"metadata": map[string]any{"name": "roots"}, "spec": map[string]any{"trustBundle": ca}}}
+	api.objects[trustBundlesPath+"/bad"] = []any{obj(t, `{"metadata":{"name":"bad"},"spec":{"trustBundle":"not PEM"}}`)}
 	api.objects[backendTLSPoliciesPath] = []any{
+		policy("bundle", "00", "bundle", "", bundle("roots")),
+		policy("nobundle", "00", "nobundle", "", bundle("nope")),
+		policy("badbundle", "00", "badbundle", "", bundle("bad")),
 		foreign,
 		policy("late", "01", "ok", "", cm("ca", "")),
 		policy("system", "00", "system", "", `{"wellKnownCACertificates":"System","hostname":"sys.example.com"}`),
@@ -99,13 +107,16 @@ func TestBackendTLSPolicy(t *testing.T) {
 	if got := tlsOf("/system"); got == nil || !got.Verify || got.CA != "" || got.ServerName != "sys.example.com" {
 		t.Errorf("system: %+v", got)
 	}
+	if got := tlsOf("/bundle"); got == nil || !got.Verify || got.CA != ca {
+		t.Errorf("bundle: %+v", got)
+	}
 	if got := tlsOf("/port"); got == nil || got.ServerName != "named.example.com" {
 		t.Errorf("port: %+v", got)
 	}
 	if got := tlsOf("/plain"); got != nil {
 		t.Errorf("plain: %+v", got)
 	}
-	for _, p := range []string{"/missing", "/empty", "/kind", "/none"} {
+	for _, p := range []string{"/missing", "/empty", "/kind", "/none", "/nobundle", "/badbundle"} {
 		if r := routes[p]; r == nil || r.Spec.Action.Return == nil || r.Spec.Action.Return.Status != 500 {
 			t.Errorf("%s with an unusable policy: %+v", p, r)
 		}
@@ -125,6 +136,8 @@ func TestBackendTLSPolicy(t *testing.T) {
 		"whole": {"Accepted", "ResolvedRefs"}, "named": {"Accepted", "ResolvedRefs"},
 		"missing": {"NoValidCACertificate", "InvalidCACertificateRef"}, "empty": {"NoValidCACertificate", "InvalidCACertificateRef"},
 		"kind": {"NoValidCACertificate", "InvalidKind"}, "none": {"NoValidCACertificate", "ResolvedRefs"},
+		"bundle": {"Accepted", "ResolvedRefs"}, "nobundle": {"NoValidCACertificate", "InvalidCACertificateRef"},
+		"badbundle": {"NoValidCACertificate", "InvalidCACertificateRef"},
 	} {
 		p := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/backendtlspolicies/"+name+"/status"])
 		for i, typ := range []string{"Accepted", "ResolvedRefs"} {

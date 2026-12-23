@@ -89,6 +89,7 @@ var collections = []string{
 	"/api/v1/secrets?fieldSelector=type%3Dkubernetes.io%2Ftls",
 	backendTLSPoliciesPath,
 	configMapsPath,
+	trustBundlesPath,
 	listenerSetsPath,
 }
 

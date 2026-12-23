@@ -122,8 +122,11 @@ func (b *builder) clientAuth(g *gateway, port int32) (auth *model.ClientAuth, re
 
 func (b *builder) frontendCA(g *gateway, r objectRef) (string, problem) {
 	ns, l := r.in(g.Metadata.Namespace)
+	if l.trustBundle() {
+		return b.caCertificates("", l)
+	}
 	if l.Group != "" || l.Kind != "ConfigMap" {
-		return "", problem{"InvalidCACertificateKind", fmt.Sprintf("caCertificateRefs take ConfigMaps, not %s", cmp.Or(l.Kind, "an empty kind"))}
+		return "", problem{"InvalidCACertificateKind", fmt.Sprintf("caCertificateRefs take ConfigMaps and ClusterTrustBundles, not %s", cmp.Or(l.Kind, "an empty kind"))}
 	}
 	if ns != g.Metadata.Namespace && !b.granted(gatewayGroup, "Gateway", g.Metadata.Namespace, "", "ConfigMap", ns, l.Name) {
 		return "", problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows ConfigMap %s", ns, l.Name)}

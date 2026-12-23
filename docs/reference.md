@@ -576,8 +576,10 @@ What it serves:
   - A `BackendTLSPolicy` (v1) has its Services reached over TLS: the
     `hostname` is sent as SNI and checked in the certificate, or one of the
     `subjectAltNames` (DNS names and URIs such as SPIFFE IDs) when there are
-    any. The CA is `ca.crt` of the ConfigMaps in `caCertificateRefs`, or the
-    system's with `wellKnownCACertificates: System`. Of two policies for a
+    any. The CA is `ca.crt` of the ConfigMaps in `caCertificateRefs`, the
+    ClusterTrustBundles there (`certificates.k8s.io/v1beta1`, which the
+    cluster must have turned on), or the system's with
+    `wellKnownCACertificates: System`. Of two policies for a
     target the older one counts, and one naming the port comes before one for
     the whole Service. While a policy cannot be used, its Services' rules
     answer 500 rather than send unchecked. It applies to HTTPRoutes,
@@ -586,7 +588,8 @@ What it serves:
   - A Gateway's `tls.backend.clientCertificateRef` is the client certificate
     shown to the backends a `BackendTLSPolicy` has reached over TLS.
   - A Gateway's `tls.frontend` checks client certificates on its `HTTPS`
-    listeners, by `default` or `perPort`, against `ca.crt` of ConfigMaps.
+    listeners, by `default` or `perPort`, against `ca.crt` of ConfigMaps
+    or ClusterTrustBundles.
     `AllowValidOnly` fails the handshake without a valid one (on any listener
     `tls.clientAuth` with `mode: require` and `reject: true`);
     `AllowInsecureFallback` asks for one and lets every client in. A port has

@@ -40,9 +40,11 @@ type world struct {
 	backendTLS     []backendTLSPolicy
 	// configMaps are those the policies and our Gateways name.
 	configMaps map[string]configMap
-	namespaces map[string]namespace
-	services   map[string]service
-	secrets    map[string]secret
+	// trustBundles are the ClusterTrustBundles they name.
+	trustBundles map[string]clusterTrustBundle
+	namespaces   map[string]namespace
+	services     map[string]service
+	secrets      map[string]secret
 	// publish is the proxies' Service, whose load balancer addresses go
 	// into Ingress and Gateway status; nil when not set.
 	publish *service

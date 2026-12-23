@@ -45,6 +45,7 @@ func TestGatewayTLS(t *testing.T) {
 	api.objects["/api/v1/services"] = append(api.objects["/api/v1/services"],
 		obj(t, `{"metadata":{"namespace":"shop","name":"tls"},"spec":{"clusterIP":"10.0.1.1","ports":[{"port":443}]}}`))
 	api.objects["/api/v1/namespaces/shop/configmaps/ca"] = []any{map[string]any{"metadata": map[string]any{"namespace": "shop", "name": "ca"}, "data": map[string]any{"ca.crt": ca}}}
+	api.objects[trustBundlesPath+"/roots"] = []any{map[string]any{"metadata": map[string]any{"name": "roots"}, "spec": map[string]any{"trustBundle": ca}}}
 	api.objects[backendTLSPoliciesPath] = []any{obj(t, `{"metadata":{"namespace":"shop","name":"p"},"spec":{"targetRefs":[{"group":"","kind":"Service","name":"tls"}],
 		"validation":{"wellKnownCACertificates":"System","hostname":"abc.example.com"}}}`)}
 	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{
@@ -52,13 +53,14 @@ func TestGatewayTLS(t *testing.T) {
 		gw("silent", "01", plain, `{}`),
 		gw("nosecret", "02", plain, `{"backend":{"clientCertificateRef":{"name":"nope"}}}`),
 		gw("nogrant", "03", plain, `{"backend":{"clientCertificateRef":{"name":"pair","namespace":"infra"}}}`),
-		gw("front", "04", https(9443)+","+https(9444)+","+https(9445)+","+https(9446)+","+https(9447)+","+https(9448),
+		gw("front", "04", https(9443)+","+https(9444)+","+https(9445)+","+https(9446)+","+https(9447)+","+https(9448)+","+https(9449),
 			`{"frontend":{"default":`+check("ConfigMap", "ca", "")+`,"perPort":[
 				{"port":9444,"tls":{"validation":{"mode":"AllowInsecureFallback","caCertificateRefs":[{"group":"","kind":"ConfigMap","name":"ca"}]}}},
 				{"port":9445,"tls":`+check("ConfigMap", "nope", "")+`},
 				{"port":9446,"tls":`+check("Secret", "ca", "")+`},
 				{"port":9447,"tls":`+check("ConfigMap", "ca", `,"namespace":"infra"`)+`},
-				{"port":9448,"tls":{}}]}}`),
+				{"port":9448,"tls":{}},
+				{"port":9449,"tls":{"validation":{"caCertificateRefs":[{"group":"certificates.k8s.io","kind":"ClusterTrustBundle","name":"roots"}]}}}]}}`),
 		gw("later", "05", https(9443), `{}`),
 	}
 	api.objects["/apis/gateway.networking.k8s.io/v1/httproutes"] = []any{route("shows"), route("silent"), route("nosecret"), route("front")}
@@ -104,6 +106,9 @@ func TestGatewayTLS(t *testing.T) {
 	}
 	if a := auth["9443"]; a == nil || a.Mode != model.ClientAuthRequire || !a.Reject || a.CA != ca {
 		t.Errorf("default: %+v", a)
+	}
+	if a := auth["9449"]; a == nil || a.Mode != model.ClientAuthRequire || a.CA != ca {
+		t.Errorf("trust bundle: %+v", a)
 	}
 	if a := auth["9444"]; a == nil || a.Mode != model.ClientAuthOptionalNoCA || a.Reject || a.CA != ca {
 		t.Errorf("insecure fallback: %+v", a)

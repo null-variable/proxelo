@@ -25,6 +25,21 @@ type configMap struct {
 	Data     map[string]string `json:"data"`
 }
 
+// clusterTrustBundle is CA certificates for the whole cluster. The API is
+// beta, and off unless the cluster turns it on.
+type clusterTrustBundle struct {
+	Spec struct {
+		TrustBundle string `json:"trustBundle"`
+	} `json:"spec"`
+}
+
+const trustBundlesPath = "/apis/certificates.k8s.io/v1beta1/clustertrustbundles"
+
+// trustBundle reports whether r names a ClusterTrustBundle.
+func (r localRef) trustBundle() bool {
+	return r.Group == "certificates.k8s.io" && r.Kind == "ClusterTrustBundle"
+}
+
 type policyTarget struct {
 	Group       string  `json:"group"`
 	Kind        string  `json:"kind"`
@@ -186,17 +201,28 @@ func (b *builder) policyUse(p *backendTLSPolicy) *policyUse {
 	return u
 }
 
-// caCertificates are the PEM certificates in ca.crt of a ConfigMap.
+// caCertificates are the PEM certificates in ca.crt of a ConfigMap in ns, or
+// of a ClusterTrustBundle.
 func (b *builder) caCertificates(ns string, r localRef) (string, problem) {
-	if r.Group != "" || r.Kind != "ConfigMap" {
-		return "", problem{"InvalidKind", fmt.Sprintf("caCertificateRefs take ConfigMaps, not %s", cmp.Or(r.Kind, "an empty kind"))}
-	}
-	cm, ok := b.w.configMaps[ns+"/"+r.Name]
-	if !ok {
-		return "", problem{"InvalidCACertificateRef", fmt.Sprintf("ConfigMap %s/%s not found", ns, r.Name)}
+	var data, from string
+	switch {
+	case r.trustBundle():
+		tb, ok := b.w.trustBundles[r.Name]
+		if !ok {
+			return "", problem{"InvalidCACertificateRef", fmt.Sprintf("ClusterTrustBundle %s not found", r.Name)}
+		}
+		data, from = tb.Spec.TrustBundle, "ClusterTrustBundle "+r.Name
+	case r.Group == "" && r.Kind == "ConfigMap":
+		cm, ok := b.w.configMaps[ns+"/"+r.Name]
+		if !ok {
+			return "", problem{"InvalidCACertificateRef", fmt.Sprintf("ConfigMap %s/%s not found", ns, r.Name)}
+		}
+		data, from = cm.Data["ca.crt"], fmt.Sprintf("ca.crt of ConfigMap %s/%s", ns, r.Name)
+	default:
+		return "", problem{"InvalidKind", fmt.Sprintf("caCertificateRefs take ConfigMaps and ClusterTrustBundles, not %s", cmp.Or(r.Kind, "an empty kind"))}
 	}
 	var out bytes.Buffer
-	for rest := []byte(cm.Data["ca.crt"]); ; {
+	for rest := []byte(data); ; {
 		var block *pem.Block
 		if block, rest = pem.Decode(rest); block == nil {
 			break
@@ -205,25 +231,41 @@ func (b *builder) caCertificates(ns string, r localRef) (string, problem) {
 			continue
 		}
 		if _, err := x509.ParseCertificate(block.Bytes); err != nil {
-			return "", problem{"InvalidCACertificateRef", fmt.Sprintf("ConfigMap %s/%s: ca.crt: %v", ns, r.Name, err)}
+			return "", problem{"InvalidCACertificateRef", fmt.Sprintf("%s: %v", from, err)}
 		}
 		pem.Encode(&out, &pem.Block{Type: block.Type, Bytes: block.Bytes})
 	}
 	if out.Len() == 0 {
-		return "", problem{"InvalidCACertificateRef", fmt.Sprintf("ConfigMap %s/%s has no certificate in ca.crt", ns, r.Name)}
+		return "", problem{"InvalidCACertificateRef", fmt.Sprintf("%s has no certificate", from)}
 	}
 	return out.String(), problem{}
 }
 
-// readBackendTLS reads the policies, and the ConfigMaps they and our
-// Gateways name.
+// readBackendTLS reads the policies, and the ConfigMaps and
+// ClusterTrustBundles they and our Gateways name.
 func (k *Controller) readBackendTLS(ctx context.Context, w *world) error {
 	var err error
 	if w.backendTLS, err = list[backendTLSPolicy](ctx, k.c, backendTLSPoliciesPath); err != nil {
 		return err
 	}
 	w.configMaps = map[string]configMap{}
+	w.trustBundles = map[string]clusterTrustBundle{}
 	read := func(ns string, r localRef) error {
+		if r.trustBundle() {
+			if _, ok := w.trustBundles[r.Name]; ok {
+				return nil
+			}
+			var tb clusterTrustBundle
+			err := k.c.get(ctx, trustBundlesPath+"/"+r.Name, &tb)
+			if errors.Is(err, errNotFound) {
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			w.trustBundles[r.Name] = tb
+			return nil
+		}
 		key := ns + "/" + r.Name
 		if _, ok := w.configMaps[key]; ok || r.Group != "" || r.Kind != "ConfigMap" {
 			return nil
