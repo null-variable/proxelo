@@ -346,8 +346,18 @@ targets of `reverse_proxy`, `php_fastcgi` and `forward_auth` become
 `unix:/path` targets. `tls internal` gets a self-signed certificate for the
 site's names in place of Caddy's local CA. `push` and `tracing` are dropped
 with a note;
-`templates`, `intercept`, `acme_server`, `fs` and Caddy plugins other than
-`rate_limit` are reported unsupported.
+`templates`, `acme_server`, `fs` and Caddy plugins other than `rate_limit`
+are reported unsupported.
+
+Policy directives (`basic_auth`, `header`, `forward_auth` and so on) take any
+matcher but `file`: one that is not a plain path becomes a CEL condition on a
+copy of each route. `intercept` and the `handle_response` blocks of
+`reverse_proxy` become error pages for statuses from 300 to 599; the proxy's
+own errors with those statuses get them too. `method` changes the method sent
+upstream. `on_demand` certificates are issued when the site is applied, for
+the names it lists. Two answers differ from Caddy's: a directory found by a
+`file` matcher is served without the redirect to its slash form, and an error
+whose `handle_errors` file is missing is a 404.
 
 ## Admin access
 

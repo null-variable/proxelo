@@ -557,7 +557,9 @@ func TestMatchersAsConditions(t *testing.T) {
 	respond @internal "inside" 200
 	reverse_proxy @v2 h2c://grpc:50051
 	respond @re "user" 200
-	respond "rest" 200
+	handle {
+		respond "rest" 200
+	}
 }
 `)
 	if n := rep.Counts[importer.Unsupported]; n != 0 {

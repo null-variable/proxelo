@@ -37,6 +37,7 @@ import (
 // such as a DNS provider token.
 func Convert(tree []*Directive, files Files, env map[string]string) (model.Config, importer.Report) {
 	c := &converter{
+		pages:       map[*Directive][]model.ErrorPage{},
 		env:         env,
 		files:       files,
 		names:       importer.Names{},
@@ -90,6 +91,8 @@ func Convert(tree []*Directive, files Files, env map[string]string) (model.Confi
 }
 
 type converter struct {
+	// Error pages made from a directive's handle_response blocks.
+	pages map[*Directive][]model.ErrorPage
 	env   map[string]string
 	files Files
 	// Path of the main Caddyfile.
@@ -508,7 +511,7 @@ func (c *converter) site(d *Directive) {
 	c.named = map[string]*Directive{}
 	body := c.inline(d.Block)
 	s.scope = scope{headers: defaultProxyHeaders()}
-	c.block(s, body, &s.scope, &s.routes, sitePath)
+	c.block(s, body, &s.scope, &s.routes, sitePath, false)
 	if len(s.routes) == 0 && site.Spec.Return == nil {
 		// Caddy answers 200 with an empty body when nothing handles a
 		// request.
@@ -576,6 +579,10 @@ type scope struct {
 	log      *model.AccessLogPolicy
 	logOff   bool
 	root     string
+	// method: what upstreams get in place of the request's own.
+	method string
+	// intercept: pages for upstream answers.
+	intercept []model.ErrorPage
 	// request_body max_size.
 	maxBody string
 	// Set by this block, so a route attaches its own policies.
@@ -703,6 +710,9 @@ var directiveOrder = []string{
 	"reverse_proxy", "php_fastcgi", "invoke", "file_server",
 }
 
+// answers are the directives that answer every request they get.
+var answers = map[string]bool{"redir": true, "abort": true, "error": true, "respond": true, "static_response": true, "reverse_proxy": true}
+
 // matcher is a request matcher a route can express.
 type matcher struct {
 	path    model.PathMatch
@@ -716,14 +726,16 @@ type matcher struct {
 	// Strip this prefix before the handler (handle_path).
 	strip string
 	none  bool
-	// file matcher: a file under the root, a template, must exist (or,
-	// with fileNot, must not).
-	file    string
+	// file matcher: one of the files under the root, templates, must exist
+	// (or, with fileNot, none may).
+	files   []string
 	fileNot bool
+	// The matcher's own root; empty is the block's.
+	fileRoot string
 }
 
 // hasFile reports a file condition, which only some directives take.
-func (m matcher) hasFile() bool { return m.file != "" }
+func (m matcher) hasFile() bool { return len(m.files) > 0 }
 
 // handling are the directives that take a matcher: each becomes a route.
 var handling = map[string]bool{
@@ -736,16 +748,37 @@ var handling = map[string]bool{
 
 // block converts the directives of a site block or a handle block into
 // routes appended to routes. prefix limits them to a site address path.
-func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]string, prefix string) {
+func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]string, prefix string, nested bool) {
 	var handlers []handler
 	var rewrites []model.Rewrite
-	var fileRewrites []condRewrite
+	var condRewrites []condRewrite
+	var rewriteAt *Directive
 	var scoped []scopedDirective
 	// Named matchers first: Caddy defines them anywhere in the block.
 	for _, d := range body {
 		if strings.HasPrefix(d.Name, "@") {
 			c.named[d.Name] = d
 			c.note(d, importer.Converted, "")
+		}
+	}
+	// Handlers take the scope as it is when they are read; Caddy runs root
+	// and method before them wherever they are written.
+	for _, d := range body {
+		if len(d.Args) == 1 || len(d.Args) == 2 && d.Args[0] == "*" {
+			switch v := d.Args[len(d.Args)-1]; d.Name {
+			case "root":
+				sc.root = v
+			case "method":
+				sc.method = strings.ToUpper(v)
+			}
+		}
+		if d.Name == "intercept" && (len(d.Args) == 0 || d.Args[0] == "*") {
+			sc.intercept = c.responses(s, d)
+			if len(sc.intercept) > 0 {
+				c.note(d, importer.ConvertedWithNote, responsesNote)
+			} else {
+				c.note(d, importer.Unsupported, "nothing in it converts")
+			}
 		}
 	}
 	for _, d := range body {
@@ -762,9 +795,17 @@ func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]
 				c.skipAll(d.Block, importer.Unsupported, "")
 				continue
 			}
+			sd := scopedDirective{d: d}
 			m, note := c.matcher(args[0])
-			if note == "" && (len(m.methods) > 0 || len(m.headers) > 0 || len(m.query) > 0 || len(m.expr) > 0 || m.path.Value == "") {
-				note = "only a path matcher limits " + d.Name
+			if note == "" && !m.none {
+				plain := len(m.methods) == 0 && len(m.headers) == 0 && len(m.query) == 0 && len(m.expr) == 0 && !m.hasFile() && m.path.Value != ""
+				for _, p := range append([]model.PathMatch{m.path}, m.more...) {
+					plain = plain && p.Type != model.PathRegex
+				}
+				if plain {
+					sd.paths = append([]model.PathMatch{m.path}, m.more...)
+				}
+				sd.expr, note = c.matcherExpr(args[0])
 			}
 			if m.none || note != "" {
 				c.note(d, importer.Unsupported, note)
@@ -772,10 +813,10 @@ func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]
 				continue
 			}
 			// The directive sets a scope of its own whose policies go on
-			// the routes for the matcher's paths.
-			own := sc.clone()
-			c.policyDirective(d, args[1:], &own)
-			scoped = append(scoped, scopedDirective{d: d, paths: append([]model.PathMatch{m.path}, m.more...), sc: own})
+			// the routes for the matcher's requests.
+			sd.sc = sc.clone()
+			c.policyDirective(d, args[1:], &sd.sc)
+			scoped = append(scoped, sd)
 			continue
 		}
 		if len(args) > 0 && (strings.HasPrefix(args[0], "/") || strings.HasPrefix(args[0], "@") || args[0] == "*") {
@@ -814,13 +855,15 @@ func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]
 			c.redir(d, args, m, &handlers, sc)
 		case "rewrite", "uri":
 			if rw, ok := c.rewrite(d, args); ok {
-				if cond, note := c.rewriteCond(m); note != "" {
+				rewriteAt = d
+				conds, note := rewriteCond(m)
+				if note != "" {
 					c.report.Entries[len(c.report.Entries)-1].Class = importer.Unsupported
 					c.report.Entries[len(c.report.Entries)-1].Note = note
 					c.report.Counts[importer.Converted]--
 					c.report.Counts[importer.Unsupported]++
-				} else if cond != nil {
-					fileRewrites = append(fileRewrites, condRewrite{cond: cond, m: m, steps: rw})
+				} else if len(conds) > 0 || m.hasFile() {
+					condRewrites = append(condRewrites, condRewrite{d: d, conds: conds, m: m, steps: rw})
 				} else {
 					rewrites = append(rewrites, rw...)
 				}
@@ -867,8 +910,25 @@ func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]
 		case "tracing":
 			c.note(d, importer.Replaced, "the proxy passes traceparent through; metrics are on its --metrics address")
 			c.skipAll(d.Block, importer.Replaced, "")
-		case "templates", "method", "intercept", "acme_server", "fs":
-			c.note(d, importer.Unsupported, "")
+		case "method":
+			if len(args) == 1 {
+				c.note(d, importer.ConvertedWithNote, "changes the method sent by reverse_proxy; other handlers and matchers see the client's")
+			} else {
+				c.note(d, importer.Unsupported, "needs a method")
+			}
+		case "intercept":
+			if len(args) > 0 {
+				c.note(d, importer.Unsupported, "a matcher on intercept is not supported")
+				c.skipAll(d.Block, importer.Unsupported, "")
+			}
+		case "templates":
+			c.note(d, importer.Unsupported, "Go templates do not run in the proxy; a filters policy with ssi includes files and variables, a wasm policy runs code")
+			c.skipAll(d.Block, importer.Unsupported, "")
+		case "acme_server":
+			c.note(d, importer.Unsupported, "Proxelo is not a certificate authority; run one such as step-ca and proxy to it")
+			c.skipAll(d.Block, importer.Unsupported, "")
+		case "fs":
+			c.note(d, importer.Unsupported, "files are served from the proxy's disk; mount the file system there")
 			c.skipAll(d.Block, importer.Unsupported, "")
 		default:
 			c.note(d, importer.Unsupported, "")
@@ -877,35 +937,104 @@ func (c *converter) block(s *siteState, body []*Directive, sc *scope, routes *[]
 	}
 	// Rewrites under a matcher run when it holds; a file test needs the
 	// block's root, known only now.
-	for _, fr := range fileRewrites {
-		if fr.m.hasFile() {
-			if sc.root == "" {
-				continue
-			}
-			fr.cond = fileTest(fr.m, sc.root)
+	for _, fr := range condRewrites {
+		if fr.m.hasFile() && fr.m.fileRoot == "" && sc.root == "" {
+			c.note(fr.d, importer.Unsupported, "a file matcher needs a root")
+			continue
 		}
-		fr.cond.Then = fr.steps
-		rewrites = append(rewrites, model.Rewrite{If: fr.cond})
+		rewrites = append(rewrites, fr.rewrites(sc.root)...)
 	}
-	if len(rewrites) > 0 {
+	if len(rewrites) > 0 && !nested {
 		s.site.Spec.Rewrite = append(s.site.Spec.Rewrite, rewrites...)
 	}
 	start := len(*routes)
 	c.handlers(s, handlers, routes, prefix)
+	if len(rewrites) > 0 && nested {
+		// They change only this block's requests, once a route took them.
+		for _, id := range (*routes)[start:] {
+			r := c.byID(id)
+			r.Spec.Rewrite = stay(slices.Concat(rewrites, r.Spec.Rewrite))
+			if p := r.Spec.Match.Path; p.Value != "/" {
+				c.note(rewriteAt, importer.ConvertedWithNote, "path matchers after it in the block see the path before the rewrite")
+			}
+		}
+	}
 	for _, sd := range scoped {
 		c.scope(sd, routes, start)
 	}
+}
+
+// stay makes rewrite steps all run and keep the request in its route.
+func stay(steps []model.Rewrite) []model.Rewrite {
+	var plain func([]model.Rewrite) []model.Rewrite
+	plain = func(in []model.Rewrite) []model.Rewrite {
+		var out []model.Rewrite
+		for _, r := range in {
+			if r.Break {
+				continue
+			}
+			if r.Flag == model.RewriteLast || r.Flag == model.RewriteBreak {
+				r.Flag = model.RewriteNext
+			}
+			if r.If != nil {
+				cond := *r.If
+				cond.Then = plain(cond.Then)
+				r.If = &cond
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+	return append(plain(steps), model.Rewrite{Break: true})
 }
 
 // scopable are the directives that take a path matcher by limiting their
 // policies to the routes for it.
 var scopable = map[string]bool{"header": true, "basic_auth": true, "basicauth": true, "forward_auth": true, "request_header": true, "encode": true, "skip_log": true, "log_skip": true}
 
-// scopedDirective is a policy directive limited to some paths.
+// scopedDirective is a policy directive limited to some requests: those on
+// paths or, without paths, those the CEL condition expr holds for. expr is
+// set for both.
 type scopedDirective struct {
 	d     *Directive
 	paths []model.PathMatch
+	expr  string
 	sc    scope
+}
+
+// matcherExpr is a matcher as one CEL condition; note says why it cannot be.
+func (c *converter) matcherExpr(tok string) (expr, note string) {
+	lines := []*Directive{{Name: "path", Args: []string{tok}}}
+	if d := c.named[tok]; d != nil {
+		lines = matcherLines(d)
+	}
+	var parts []string
+	for _, e := range lines {
+		inner, neg := []*Directive{e}, e.Name == "not"
+		if neg {
+			inner = e.Block
+			if len(e.Args) > 0 {
+				inner = []*Directive{{Name: e.Args[0], Args: e.Args[1:], File: e.File, Line: e.Line, Block: e.Block}}
+			}
+		}
+		var all []string
+		for _, x := range inner {
+			p, note := condition(x)
+			if note != "" {
+				return "", "the " + x.Name + " matcher does not limit a policy: " + note
+			}
+			all = append(all, "("+p+")")
+		}
+		if len(all) == 0 {
+			return "", "an empty matcher"
+		}
+		p := strings.Join(all, " && ")
+		if neg {
+			p = "!(" + p + ")"
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, " && "), ""
 }
 
 // policyDirective applies a directive that sets policies to sc.
@@ -949,6 +1078,32 @@ func (c *converter) scope(sd scopedDirective, routes *[]string, start int) {
 	covers := func(p, scope model.PathMatch) bool {
 		return (p.Type == model.PathPrefix || p.Type == model.PathPrefixPriority) && strings.HasPrefix(scope.Value, p.Value) && p.Value != scope.Value
 	}
+	// limited puts before each route a copy with the policies for the
+	// requests the condition holds for: of the routes on one path the
+	// first whose conditions hold is taken.
+	limited := func(want func(*model.Route) bool) {
+		for i := start; i < len(*routes); i++ {
+			r := c.byID((*routes)[i])
+			if !want(r) {
+				continue
+			}
+			cp := c.copyRoute(r, r.Spec.Match.Path)
+			if e := cp.Spec.Match.Expr; e != "" {
+				cp.Spec.Match.Expr = "(" + e + ") && " + sd.expr
+			} else {
+				cp.Spec.Match.Expr = sd.expr
+			}
+			cp.Spec.Policies = append(cp.Spec.Policies, pols...)
+			*routes = slices.Insert(*routes, i, cp.ID)
+			i++
+		}
+	}
+	if len(sd.paths) == 0 {
+		limited(func(*model.Route) bool { return true })
+		return
+	}
+	// A regex route takes requests on the paths from the prefix routes.
+	limited(func(r *model.Route) bool { return r.Spec.Match.Path.Type == model.PathRegex })
 	ids := slices.Clone((*routes)[start:])
 	for _, path := range sd.paths {
 		exact := false
@@ -1184,15 +1339,27 @@ func (c *converter) handleErrors(s *siteState, d *Directive, args []string) {
 			codes = append(codes, n)
 		}
 	}
+	id := c.errorRoute(s, d)
+	if id == "" {
+		c.note(d, importer.Unsupported, "nothing in the block handles the errors")
+		return
+	}
+	s.site.Spec.ErrorPages = append(s.site.Spec.ErrorPages, model.ErrorPage{Codes: codes, Route: id, Status: c.pageStatus(id)})
+	c.note(d, importer.Converted, "")
+}
+
+// errorRoute makes the named route that d's block answers errors with; ""
+// when nothing in it handles them.
+func (c *converter) errorRoute(s *siteState, d *Directive) string {
 	var inner []string
 	saved := c.named
 	c.named = maps.Clone(c.named)
 	sc := s.scope.clone()
-	c.block(s, c.inline(d.Block), &sc, &inner, "")
+	sc.intercept = nil
+	c.block(s, c.inline(d.Block), &sc, &inner, "", true)
 	c.named = saved
 	if len(inner) == 0 {
-		c.note(d, importer.Unsupported, "nothing in the block handles the errors")
-		return
+		return ""
 	}
 	// The block's routes become a named route: the first is the handler,
 	// the others are reached as its children.
@@ -1206,9 +1373,93 @@ func (c *converter) handleErrors(s *siteState, d *Directive, args []string) {
 			c.cfg.Routes = slices.DeleteFunc(c.cfg.Routes, func(x *model.Route) bool { return x == in })
 		}
 	}
-	status := uint32(0)
-	s.site.Spec.ErrorPages = append(s.site.Spec.ErrorPages, model.ErrorPage{Codes: codes, Route: h.ID, Status: &status})
-	c.note(d, importer.ConvertedWithNote, "the answer keeps the handler's status unless it sets {err.status_code}")
+	return h.ID
+}
+
+// pageStatus is the status of handle_errors' answers: files keep the
+// error's (nil), as Caddy's file_server does there; a respond or an
+// upstream decides its own (0).
+func (c *converter) pageStatus(id string) *uint32 {
+	r := c.byID(id)
+	files := r.Spec.Action.Type == model.ActionStatic
+	for _, ch := range r.Spec.Children {
+		files = files || c.pageStatus(ch) == nil
+	}
+	if files {
+		return nil
+	}
+	return new(uint32)
+}
+
+const responsesNote = "the proxy's own errors with these statuses are answered the same way; handle_errors does not apply on these routes"
+
+// responses converts the handle_response blocks of an intercept or
+// reverse_proxy: error pages for the statuses their matchers name.
+func (c *converter) responses(s *siteState, d *Directive) []model.ErrorPage {
+	if pages, ok := c.pages[d]; ok {
+		return pages
+	}
+	codes := map[string][]uint32{}
+	for _, e := range d.Block {
+		if !strings.HasPrefix(e.Name, "@") {
+			continue
+		}
+		lines := matcherLines(e)
+		if len(lines) == 1 && lines[0].Name == "status" {
+			codes[e.Name] = statuses(lines[0].Args)
+		}
+		if len(codes[e.Name]) > 0 {
+			c.note(e, importer.Converted, "")
+		} else {
+			c.note(e, importer.Unsupported, "only statuses from 300 to 599 pick a response")
+		}
+	}
+	var pages []model.ErrorPage
+	for _, e := range d.Block {
+		if e.Name != "handle_response" {
+			if d.Name == "intercept" && !strings.HasPrefix(e.Name, "@") {
+				c.note(e, importer.Unsupported, "")
+				c.skipAll(e.Block, importer.Unsupported, "")
+			}
+			continue
+		}
+		cs := codes[first(e.Args)]
+		if len(cs) == 0 {
+			c.note(e, importer.Unsupported, "needs a matcher of statuses from 300 to 599")
+			c.skipAll(e.Block, importer.Unsupported, "")
+			continue
+		}
+		id := c.errorRoute(s, e)
+		if id == "" {
+			c.note(e, importer.Unsupported, "nothing in the block answers")
+			continue
+		}
+		// The handler's own status, 200 for a file.
+		pages = append(pages, model.ErrorPage{Codes: cs, Route: id, Status: new(uint32)})
+		c.note(e, importer.Converted, "")
+	}
+	c.pages[d] = pages
+	return pages
+}
+
+// statuses reads "404" and "5xx"; nil when one is not from 300 to 599.
+func statuses(args []string) []uint32 {
+	var out []uint32
+	for _, a := range args {
+		lo, hi := a, a
+		if x, ok := strings.CutSuffix(a, "xx"); ok {
+			lo, hi = x+"00", x+"99"
+		}
+		n, err := strconv.Atoi(lo)
+		m, err2 := strconv.Atoi(hi)
+		if err != nil || err2 != nil || n < 300 || m > 599 {
+			return nil
+		}
+		for ; n <= m; n++ {
+			out = append(out, uint32(n))
+		}
+	}
+	return out
 }
 
 // bind converts bind: the site's listeners bind the address instead of
@@ -1292,6 +1543,16 @@ func (c *converter) handlers(s *siteState, hs []handler, routes *[]string, prefi
 	// The first route per match key and the index of its handler, for the
 	// file-matched handlers before it.
 	firstRoute, firstAt := map[string]string{}, map[string]int{}
+	// The prefixes earlier directives answer every request on. Routes go
+	// by the longest path, but in Caddy a later directive gets none of
+	// them, however long its path; one directive's own go longest first.
+	type answered struct{ name, prefix string }
+	var all []answered
+	shadowed := func(h handler, p model.PathMatch) bool {
+		return p.Type != model.PathRegex && slices.ContainsFunc(all, func(a answered) bool {
+			return a.name != h.d.Name && strings.HasPrefix(p.Value, a.prefix)
+		})
+	}
 	var fileHs []int
 	for hi, h := range hs {
 		if h.match.hasFile() {
@@ -1311,7 +1572,7 @@ func (c *converter) handlers(s *siteState, hs []handler, routes *[]string, prefi
 			c.skipAll(h.d.Block, importer.Replaced, "php_fastcgi's route serves the files")
 			continue
 		}
-		if seen[key] {
+		if seen[key] || slices.ContainsFunc(append([]model.PathMatch{m.path}, m.more...), func(p model.PathMatch) bool { return shadowed(h, p) }) {
 			c.note(h.d, importer.Unsupported, "another handler takes the same requests first")
 			c.skipAll(h.d.Block, importer.Unsupported, "")
 			continue
@@ -1349,6 +1610,13 @@ func (c *converter) handlers(s *siteState, hs []handler, routes *[]string, prefi
 		}
 		// A handler that did not convert leaves its requests to the next.
 		seen[key] = taken
+		if taken && answers[h.d.Name] && len(m.methods)+len(m.headers)+len(m.query)+len(m.expr) == 0 {
+			for _, p := range append([]model.PathMatch{m.path}, m.more...) {
+				if p.Type == model.PathPrefix || p.Type == model.PathPrefixPriority {
+					all = append(all, answered{h.d.Name, p.Value})
+				}
+			}
+		}
 		php[key] = taken && h.d.Name == "php_fastcgi"
 	}
 	for _, hi := range fileHs {
@@ -1407,6 +1675,15 @@ func pathMatch(p string) model.PathMatch {
 	return model.PathMatch{Type: model.PathRegex, Value: "^" + strings.Join(parts, ".*") + "$"}
 }
 
+// matcherLines are the matchers of a named one: "@x { ... }" has one per
+// line, "@x file { ... }" is one with its options.
+func matcherLines(d *Directive) []*Directive {
+	if len(d.Args) == 0 {
+		return d.Block
+	}
+	return []*Directive{{Name: d.Args[0], Args: d.Args[1:], Block: d.Block, IsBlock: d.IsBlock, File: d.File, Line: d.Line}}
+}
+
 // matcher reads an inline path matcher or a named one. Paths, methods
 // and header conditions are supported.
 func (c *converter) matcher(tok string) (matcher, string) {
@@ -1418,13 +1695,7 @@ func (c *converter) matcher(tok string) (matcher, string) {
 		return matcher{none: true}, "matcher " + tok + " is not defined"
 	}
 	var m matcher
-	var lines []*Directive
-	if d.IsBlock {
-		lines = d.Block
-	} else if len(d.Args) > 0 {
-		lines = []*Directive{{Name: d.Args[0], Args: d.Args[1:], File: d.File, Line: d.Line}}
-	}
-	for _, e := range lines {
+	for _, e := range matcherLines(d) {
 		switch e.Name {
 		case "path":
 			for i, p := range e.Args {
@@ -1499,11 +1770,11 @@ func (c *converter) matcher(tok string) (matcher, string) {
 			}
 			m.headers = append(m.headers, model.ValueMatch{Name: a[0], Op: model.OpRegex, Value: a[1]})
 		case "file":
-			f, note := fileMatch(e)
-			if note != "" || m.file != "" {
+			files, root, note := fileMatch(e)
+			if note != "" || m.hasFile() {
 				return matcher{none: true}, cmp.Or(note, "one file matcher")
 			}
-			m.file = f
+			m.files, m.fileRoot = files, root
 		case "not":
 			inner := e.Block
 			if len(e.Args) > 0 {
@@ -1513,11 +1784,11 @@ func (c *converter) matcher(tok string) (matcher, string) {
 				}
 			}
 			if len(inner) == 1 && inner[0].Name == "file" {
-				f, note := fileMatch(inner[0])
-				if note != "" || m.file != "" {
+				files, root, note := fileMatch(inner[0])
+				if note != "" || m.hasFile() {
 					return matcher{none: true}, cmp.Or(note, "one file matcher")
 				}
-				m.file, m.fileNot = f, true
+				m.files, m.fileRoot, m.fileNot = files, root, true
 				continue
 			}
 			var parts []string
@@ -1749,7 +2020,7 @@ func (c *converter) action(s *siteState, d *Directive, r *model.Route, sc *scope
 		var inner []string
 		saved := c.named
 		c.named = maps.Clone(c.named)
-		c.block(s, c.inline(d.Block), sc, &inner, "")
+		c.block(s, c.inline(d.Block), sc, &inner, "", true)
 		c.named = saved
 		note(importer.Converted, "")
 		if len(inner) == 0 {
@@ -1760,9 +2031,12 @@ func (c *converter) action(s *siteState, d *Directive, r *model.Route, sc *scope
 			// One route: take it over, keeping r's match.
 			idx := slices.IndexFunc(c.cfg.Routes, func(x *model.Route) bool { return x.ID == inner[0] })
 			in := c.cfg.Routes[idx]
-			if in.Spec.Match.Path == (model.PathMatch{Type: model.PathPrefix, Value: "/"}) && len(in.Spec.Match.Methods) == 0 && len(in.Spec.Match.Headers) == 0 {
+			if in.Spec.Match.Path == (model.PathMatch{Type: model.PathPrefix, Value: "/"}) && !in.Spec.Match.HasConditions() && len(in.Spec.Children) == 0 {
 				r.Spec.Action = in.Spec.Action
-				r.Spec.Rewrite = append(r.Spec.Rewrite, in.Spec.Rewrite...)
+				if len(in.Spec.Rewrite) > 0 {
+					r.Spec.Rewrite = stay(append(r.Spec.Rewrite, in.Spec.Rewrite...))
+				}
+				r.Spec.ErrorPages = in.Spec.ErrorPages
 				r.Spec.Policies = append(r.Spec.Policies, in.Spec.Policies...)
 				c.cfg.Routes = slices.Delete(c.cfg.Routes, idx, idx+1)
 				return true
@@ -1773,19 +2047,34 @@ func (c *converter) action(s *siteState, d *Directive, r *model.Route, sc *scope
 			return false
 		}
 		base := r.Spec.Match.Path.Value
-		for _, id := range inner {
-			in := c.cfg.Routes[slices.IndexFunc(c.cfg.Routes, func(x *model.Route) bool { return x.ID == id })]
-			p := in.Spec.Match.Path
-			if p.Type == model.PathPrefix || p.Type == model.PathExact {
-				if !strings.HasPrefix(p.Value, base) {
-					// Caddy matches the full path inside handle; one outside the
-					// prefix never matches.
-					if p.Value == "/" {
-						in.Spec.Match.Path.Value = base
-					}
-				}
-			}
+		strip := ""
+		if d.Name == "handle_path" {
+			strip = strings.TrimSuffix(base, "/")
 		}
+		inner = slices.DeleteFunc(inner, func(id string) bool {
+			in := c.byID(id)
+			p := &in.Spec.Match.Path
+			if strip != "" {
+				// Matchers inside see the path without the prefix.
+				if p.Type == model.PathRegex {
+					in.Spec.Match.Path = model.PathMatch{}
+					note(importer.Unsupported, "a pattern inside handle_path is not supported")
+				} else {
+					p.Value = strip + p.Value
+				}
+				in.Spec.Rewrite = stay(append(slices.Clone(r.Spec.Rewrite), in.Spec.Rewrite...))
+			}
+			switch {
+			case p.Type == model.PathRegex || strings.HasPrefix(p.Value, base):
+				return false
+			case p.Type != model.PathExact && p.Value != "" && strings.HasPrefix(base, p.Value):
+				p.Value = base
+				return false
+			}
+			// It never matches: Caddy tests the full path inside handle.
+			c.cfg.Routes = slices.DeleteFunc(c.cfg.Routes, func(x *model.Route) bool { return x == in })
+			return true
+		})
 		r.Spec.Children = inner
 		r.Spec.Action = model.Action{Type: model.ActionReturn, Return: &model.ReturnAction{Status: 200}}
 	default:
@@ -2234,8 +2523,15 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 		statuses []string
 		count    uint32
 	}
+	if pages := c.responses(s, d); len(pages) > 0 {
+		sc.intercept = pages
+		notes = append(notes, responsesNote)
+	}
 	for _, e := range d.Block {
 		ok, n := true, ""
+		if strings.HasPrefix(e.Name, "@") {
+			continue
+		}
 		switch e.Name {
 		case "to":
 			for _, t := range e.Args {
@@ -2406,7 +2702,10 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 			} else {
 				ok = false
 			}
-		case "dynamic", "lb_retry_match", "handle_response", "replace_status", "copy_response", "copy_response_headers", "unhealthy_latency", "max_conns_per_host", "stream_timeout", "stream_close_delay":
+		case "handle_response":
+			// Reported by responses.
+			continue
+		case "dynamic", "lb_retry_match", "replace_status", "copy_response", "copy_response_headers", "unhealthy_latency", "max_conns_per_host", "stream_timeout", "stream_close_delay":
 			ok = false
 		default:
 			ok = false
@@ -2500,6 +2799,9 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 func (c *converter) finishProxy(d *Directive, r *model.Route, sc *scope, hs scope, pa model.ProxyAction, h2c bool, notes []string, own bool) bool {
 	// Caddy passes upstream redirects through as they are.
 	pa.Redirects = &model.Redirects{Off: true}
+	if sc.method != "" && pa.Request == nil {
+		pa.Request = &model.UpstreamRequest{Method: sc.method}
+	}
 	if h2c {
 		if pa.Target != "" || pa.Request != nil {
 			c.note(d, importer.Unsupported, "an h2c target with placeholders or a method is not supported")
@@ -2510,6 +2812,14 @@ func (c *converter) finishProxy(d *Directive, r *model.Route, sc *scope, hs scop
 		r.Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: g}}
 	} else {
 		r.Spec.Action = model.Action{Type: model.ActionProxy, Proxy: &pa}
+	}
+	if len(sc.intercept) > 0 {
+		r.Spec.ErrorPages = sc.intercept
+		if h2c {
+			r.Spec.Action.Grpc.InterceptErrors = true
+		} else {
+			pa.InterceptErrors = true
+		}
 	}
 	// The headers the proxy sends are the block's, with header_up applied.
 	sc.headers, sc.removed = hs.headers, hs.removed
@@ -3187,7 +3497,13 @@ func (c *converter) tls(s *siteState, d *Directive) {
 		case "issuer", "ca", "ca_root", "key_type", "eab", "propagation_delay", "propagation_timeout", "resolvers", "dns_ttl", "dns_challenge_override_domain":
 			c.note(e, importer.Replaced, "the control plane issues from its --acme-directory")
 			c.skipAll(e.Block, importer.Replaced, "")
-		case "get_certificate", "on_demand", "load", "insecure_secrets_log":
+		case "on_demand":
+			c.note(e, importer.ConvertedWithNote, "certificates are issued when the site is applied, for the names it lists; names it does not list get none")
+			c.skipAll(e.Block, importer.Replaced, "")
+		case "get_certificate", "load":
+			c.note(e, importer.Unsupported, "upload the certificate, or let the control plane issue it")
+			c.skipAll(e.Block, importer.Unsupported, "")
+		case "insecure_secrets_log":
 			c.note(e, importer.Unsupported, "")
 			c.skipAll(e.Block, importer.Unsupported, "")
 		default:
@@ -3602,84 +3918,194 @@ func (c *converter) invoke(s *siteState, d *Directive, args []string, r *model.R
 	return c.action(s, &Directive{Name: "route", Block: nr.Block, IsBlock: true, File: nr.File, Line: nr.Line}, r, sc, false)
 }
 
-// fileMatch reads a file matcher: the file it tests, relative to the root,
-// is {path} or its one try_files entry. Caddy's other options pick among
-// several files, which a single test cannot.
-func fileMatch(e *Directive) (string, string) {
-	files := e.Args
+// fileMatch reads a file matcher: the files it looks for, relative to the
+// root, are {path} or its try_files entries, and the root its own if it
+// names one. The first that exists matches; Caddy's other policies compare
+// sizes and times, which the proxy does not.
+func fileMatch(e *Directive) (files []string, root, note string) {
+	files = e.Args
 	for _, x := range e.Block {
 		switch x.Name {
 		case "try_files":
-			files = x.Args
+			files = append(slices.Clone(files), x.Args...)
 		case "root":
-			return "", "a file matcher with its own root is not supported"
+			root = first(x.Args)
+			if !path.IsAbs(root) {
+				return nil, "", "a file matcher's root must be an absolute path"
+			}
 		case "try_policy":
 			if first(x.Args) != "first_exist" {
-				return "", "only try_policy first_exist"
+				return nil, "", "only try_policy first_exist"
 			}
 		default:
-			return "", "file matcher option " + x.Name + " is not supported"
+			return nil, "", "file matcher option " + x.Name + " is not supported"
 		}
 	}
-	switch len(files) {
-	case 0:
-		return "$uri", ""
-	case 1:
-		f := placeholders(files[0])
+	if len(files) == 0 {
+		return []string{"$uri"}, root, ""
+	}
+	out := make([]string, len(files))
+	for i, f := range files {
+		if strings.HasPrefix(f, "=") || strings.ContainsAny(f, "*?[") {
+			return nil, "", "a file matcher takes plain file names, not " + f
+		}
+		f = placeholders(f)
 		if !strings.HasPrefix(f, "/") && !strings.HasPrefix(f, "$") {
 			f = "/" + f
 		}
-		return f, ""
+		out[i] = f
 	}
-	return "", "a file matcher tests one file here"
+	return out, root, ""
 }
 
-// fileTest is the rewrite condition of a file matcher under root.
-func fileTest(m matcher, root string) *model.RewriteIf {
-	op := model.IfFile
-	if m.fileNot {
-		op = model.IfNoFile
+// fileMatchVar is the variable holding the file a file matcher found.
+const fileMatchVar = "file_match"
+
+// fileTest is the rewrite condition of a file matcher, whose own root goes
+// before root, and the steps that must run before it: with several files
+// they look for each.
+func fileTest(m matcher, root string) ([]model.Rewrite, *model.RewriteIf) {
+	root = strings.TrimSuffix(placeholders(cmp.Or(m.fileRoot, root)), "/")
+	// A name ending in "/" is a directory.
+	test := func(f string) *model.RewriteIf {
+		if d, ok := strings.CutSuffix(f, "/"); ok {
+			return &model.RewriteIf{Value: root + d, Op: model.IfDir}
+		}
+		return &model.RewriteIf{Value: root + f, Op: model.IfFile}
 	}
-	return &model.RewriteIf{Value: strings.TrimSuffix(placeholders(root), "/") + m.file, Op: op}
+	if len(m.files) == 1 {
+		cond := test(m.files[0])
+		if m.fileNot {
+			cond.Op = "!" + cond.Op
+		}
+		return nil, cond
+	}
+	set := func(v string) model.Rewrite {
+		return model.Rewrite{Set: &model.RewriteSet{Variable: fileMatchVar, Value: v}}
+	}
+	// Last to first, so the first that exists stays.
+	steps := []model.Rewrite{set("")}
+	for _, f := range slices.Backward(m.files) {
+		cond := test(f)
+		cond.Then = []model.Rewrite{set(f)}
+		steps = append(steps, model.Rewrite{If: cond})
+	}
+	op := model.IfNotEqual
+	if m.fileNot {
+		op = model.IfEqual
+	}
+	return steps, &model.RewriteIf{Value: "$" + fileMatchVar, Op: op}
 }
 
 // condRewrite is a rewrite under a matcher.
 type condRewrite struct {
-	cond  *model.RewriteIf
+	d     *Directive
+	conds []*model.RewriteIf
 	m     matcher
 	steps []model.Rewrite
 }
 
-// rewriteCond is the condition a rewrite's matcher puts it under: nil for
-// none; a placeholder for a file test, filled in with the root. note says
-// why the matcher cannot be one.
-func (c *converter) rewriteCond(m matcher) (*model.RewriteIf, string) {
-	if len(m.methods) > 0 || len(m.headers) > 0 || len(m.query) > 0 || len(m.expr) > 0 || len(m.more) > 0 {
-		return nil, "a rewrite takes only a path or file matcher here"
-	}
-	if m.hasFile() && m.path.Value != "" && m.path != (model.PathMatch{Type: model.PathPrefix, Value: "/"}) {
-		return nil, "a rewrite takes a path or a file matcher here, not both"
-	}
-	if m.hasFile() {
-		return &model.RewriteIf{}, ""
-	}
-	var re string
-	switch m.path.Type {
-	case "":
-		return nil, ""
-	case model.PathExact:
-		re = "^" + regexp.QuoteMeta(m.path.Value) + "$"
-	case model.PathPrefix, model.PathPrefixPriority:
-		if m.path.Value == "/" {
-			return nil, ""
+// rewrites are the steps of fr: its conditions inside each other, a file
+// test under root last.
+func (fr condRewrite) rewrites(root string) []model.Rewrite {
+	steps := fr.steps
+	if fr.m.hasFile() {
+		before, cond := fileTest(fr.m, root)
+		// Caddy names the file found; with one file it is that one.
+		name := "$" + fileMatchVar
+		if len(fr.m.files) == 1 {
+			name = fr.m.files[0]
 		}
-		re = "^" + regexp.QuoteMeta(m.path.Value)
-	case model.PathRegex:
-		re = m.path.Value
-	default:
-		return nil, "this path matcher is not supported on a rewrite"
+		cond.Then = slices.Clone(steps)
+		for i := range cond.Then {
+			cond.Then[i].Replacement = fileMatchRE.ReplaceAllLiteralString(cond.Then[i].Replacement, name)
+		}
+		steps = append(before, model.Rewrite{If: cond})
 	}
-	return &model.RewriteIf{Value: "$uri", Op: model.IfRegex, Operand: re}, ""
+	for _, cond := range slices.Backward(fr.conds) {
+		cond.Then = steps
+		steps = []model.Rewrite{{If: cond}}
+	}
+	return steps
+}
+
+// fileMatchRE matches the placeholders for the file a file matcher found.
+var fileMatchRE = regexp.MustCompile(`\{(http\.matchers\.file|file_match)\.relative\}`)
+
+// rewriteCond is the conditions a rewrite's matcher puts it under, all of
+// which must hold; a file test is not among them. note says why the
+// matcher cannot be some.
+func rewriteCond(m matcher) (conds []*model.RewriteIf, note string) {
+	if len(m.expr) > 0 {
+		return nil, "a rewrite takes path, method, header, query and file matchers here"
+	}
+	var paths []string
+	if m.path.Value != "" {
+		for _, p := range append([]model.PathMatch{m.path}, m.more...) {
+			switch p.Type {
+			case model.PathExact:
+				paths = append(paths, "^"+regexp.QuoteMeta(p.Value)+"$")
+			case model.PathPrefix, model.PathPrefixPriority:
+				paths = append(paths, "^"+regexp.QuoteMeta(p.Value))
+			case model.PathRegex:
+				paths = append(paths, p.Value)
+			default:
+				return nil, "this path matcher is not supported on a rewrite"
+			}
+		}
+	}
+	// "^/" takes every path.
+	if len(paths) > 0 && !slices.Contains(paths, "^/") {
+		re := paths[0]
+		if len(paths) > 1 {
+			re = "(?:" + strings.Join(paths, ")|(?:") + ")"
+		}
+		conds = append(conds, &model.RewriteIf{Value: "$uri", Op: model.IfRegex, Operand: re})
+	}
+	if len(m.methods) > 0 {
+		conds = append(conds, &model.RewriteIf{Value: "$request_method", Op: model.IfRegex, Operand: "^(?:" + strings.Join(m.methods, "|") + ")$"})
+	}
+	value := func(v model.ValueMatch, name string) bool {
+		if !varName.MatchString(name) {
+			return false
+		}
+		cond := &model.RewriteIf{Value: "${" + name + "}", Op: model.IfRegex}
+		switch quoted := regexp.QuoteMeta(v.Value); v.Op {
+		case model.OpEquals:
+			// The operand is a template.
+			if strings.Contains(v.Value, "$") {
+				return false
+			}
+			cond.Op, cond.Operand = model.IfEqual, v.Value
+		case model.OpPresent:
+			cond.Op = model.IfNotEqual
+		case model.OpAbsent:
+			cond.Op = model.IfEqual
+		case model.OpContains:
+			cond.Operand = quoted
+		case model.OpPrefix:
+			cond.Operand = "^" + quoted
+		case model.OpSuffix:
+			cond.Operand = quoted + "$"
+		case model.OpRegex:
+			cond.Operand = v.Value
+		default:
+			return false
+		}
+		conds = append(conds, cond)
+		return true
+	}
+	for _, h := range m.headers {
+		if !value(h, "http_"+strings.ReplaceAll(strings.ToLower(h.Name), "-", "_")) {
+			return nil, "the header matcher on " + h.Name + " is not supported on a rewrite"
+		}
+	}
+	for _, q := range m.query {
+		if !value(q, "arg_"+q.Name) {
+			return nil, "the query matcher on " + q.Name + " is not supported on a rewrite"
+		}
+	}
+	return conds, ""
 }
 
 // fileHandler converts a handler whose matcher tests a file. Caddy falls
@@ -3693,7 +4119,7 @@ func (c *converter) fileHandler(s *siteState, h handler, hi int, routes *[]strin
 		c.skipAll(h.d.Block, importer.Unsupported, "")
 		return
 	}
-	if h.sc.root == "" {
+	if h.sc.root == "" && m.fileRoot == "" {
 		c.note(h.d, importer.Unsupported, "a file matcher needs a root")
 		c.skipAll(h.d.Block, importer.Unsupported, "")
 		return
@@ -3734,9 +4160,9 @@ func (c *converter) fileHandler(s *siteState, h handler, hi int, routes *[]strin
 		*routes = append(*routes, base.ID)
 		firstRoute[key], firstAt[key], seen[key] = base.ID, hi, true
 	}
-	cond := fileTest(m, h.sc.root)
+	steps, cond := fileTest(m, h.sc.root)
 	cond.Route = in.ID
-	base.Spec.Rewrite = append([]model.Rewrite{{If: cond}}, base.Spec.Rewrite...)
+	base.Spec.Rewrite = slices.Concat(steps, []model.Rewrite{{If: cond}}, base.Spec.Rewrite)
 }
 
 // selfSigned gives a tls internal site an ECDSA P-256 certificate for its
