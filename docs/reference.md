@@ -600,9 +600,12 @@ What it serves:
   - A TLSRoute's hostnames are its SNI names. On one port the route
     whose own hostname is more specific gets a name, the older one on a tie;
     a TLSRoute without hostnames takes the rest.
-  - An HTTP or HTTPS listener with `filters` (experimental channel) is not
-    `Accepted`: they are not supported, and serving without them could let
-    in what they are to refuse. `ExternalAuth` works on HTTPRoute rules.
+  - `ExternalAuth` in an HTTP or HTTPS listener's `filters.requests`
+    (experimental channel) is asked before a route is chosen, in the order
+    listed, so routes can match headers the service sets. Gateways sharing
+    proxies share a port's hostnames: all their filters for one run. A
+    listener whose service cannot be resolved serves nothing, and one with
+    an `ExtensionRef` filter is not `Accepted`.
   - `TLS` listeners of both modes may share a port, told apart by SNI name.
   - `TLS` and `HTTPS` listeners may share a port. The HTTPS listener's
     `passthrough` then names the TLS stream, which has no address of its

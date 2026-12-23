@@ -484,6 +484,21 @@ func TestCompileAccessPolicies(t *testing.T) {
 		t.Fatalf("root access = %v", ra)
 	}
 
+	// Before routing: in order, a service twice if asked for, and only
+	// forwardAuth.
+	cfg.Sites[0].Spec.PreRouting = []string{"pol_fwd", "pol_fwd"}
+	snap, err = Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f := snap.Sites[0].GetForwardAuths(); len(f) != 2 || f[0].GetUri() != "/check" {
+		t.Fatalf("site forward auths = %v", f)
+	}
+	cfg.Sites[0].Spec.PreRouting = []string{"pol_fwd", "pol_real"}
+	_, err = Compile(cfg, 1)
+	wantPaths(t, err, "sites["+cfg.Sites[0].ID+"].spec.preRouting[1]")
+	cfg.Sites[0].Spec.PreRouting = nil
+
 	cfg.Routes[1].Spec.Policies = []string{"pol_real"}
 	_, err = Compile(cfg, 1)
 	wantPaths(t, err, "routes[rt_root].spec.policies[0]")

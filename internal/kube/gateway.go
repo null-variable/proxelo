@@ -120,6 +120,8 @@ type acceptedListener struct {
 	stream *streamBuild    // TLS, TCP and UDP
 	res    *listenerResult
 	cert   *model.Certificate
+	// auth are the policies of its filters, asked before routing.
+	auth []string
 	// inert listeners have unresolved references: routes attach to them
 	// and are counted, as the Gateway API asks, but nothing serves.
 	inert bool
@@ -294,9 +296,25 @@ func (b *builder) gatewayListener(g *gateway, set *listenerSet, ls gatewayListen
 	switch ls.Protocol {
 	case "HTTP", "HTTPS":
 		// Serving without them could let in what they are to refuse.
-		if ls.Filters != nil && len(ls.Filters.Requests) > 0 {
-			lr.accepted = problem{"UnsupportedValue", fmt.Sprintf("listener filter %s is not supported", ls.Filters.Requests[0].Type)}
-			return lr, a, false
+		if ls.Filters != nil {
+			b.gateway = g
+			o := a.owner()
+			for _, f := range ls.Filters.Requests {
+				if f.Type != "ExternalAuth" || f.ExternalAuth == nil {
+					lr.accepted = problem{"UnsupportedValue", fmt.Sprintf("listener filter %s is not supported", f.Type)}
+					return lr, a, false
+				}
+				id, p := b.externalAuth(o.meta, o.kind, f.ExternalAuth, o.kind+"/"+o.meta.key())
+				if p.reason == "UnsupportedValue" {
+					lr.accepted = p
+					return lr, a, false
+				}
+				if !p.ok() {
+					lr.refs = p
+					return lr, a, false
+				}
+				a.auth = append(a.auth, id)
+			}
 		}
 		tls := ls.Protocol == "HTTPS"
 		if tls {
@@ -351,6 +369,20 @@ func (b *builder) gatewayListener(g *gateway, set *listenerSet, ls gatewayListen
 		a.stream = st
 	}
 	return lr, a, true
+}
+
+// guard has auth asked before the site's routes are chosen. Gateways sharing
+// proxies can share a site: every listener's filters then run.
+func (s *siteBuild) guard(auth []string) {
+	key := strings.Join(auth, ",")
+	if key == "" || s.guards[key] {
+		return
+	}
+	if s.guards == nil {
+		s.guards = map[string]bool{}
+	}
+	s.guards[key] = true
+	s.site.Spec.PreRouting = append(s.site.Spec.PreRouting, auth...)
 }
 
 // listenerCert is the certificate of the first certificateRef of a
@@ -643,6 +675,7 @@ func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]
 			var first problem
 			for _, h := range hosts {
 				s := b.site(a.l, h)
+				s.guard(a.auth)
 				if a.cert != nil {
 					b.addCert(a.l, s, a.cert)
 				}
@@ -667,6 +700,7 @@ func (b *builder) grpcRoutes(listeners []acceptedListener, results map[string][]
 			var first problem
 			for _, h := range hosts {
 				s := b.site(a.l, h)
+				s.guard(a.auth)
 				if a.cert != nil {
 					b.addCert(a.l, s, a.cert)
 				}

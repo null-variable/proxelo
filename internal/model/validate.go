@@ -1930,6 +1930,12 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	checkErrorPages(es, "spec.errorPages", s.ErrorPages)
 	checkIDs(es, "spec.certificates", s.Certificates)
 	checkIDs(es, "spec.policies", s.Policies)
+	// A service may be asked twice, around another one.
+	for i, id := range s.PreRouting {
+		if id == "" {
+			es.add(fmt.Sprintf("spec.preRouting[%d]", i), "must not be empty")
+		}
+	}
 	s.HTTP.validate(es, "spec.http")
 	for i, t := range s.BodyEarlyRead {
 		if t == "" {

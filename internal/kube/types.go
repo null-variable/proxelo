@@ -173,9 +173,7 @@ type gatewayListener struct {
 	} `json:"allowedRoutes,omitempty"`
 	// Filters run before a route is chosen.
 	Filters *struct {
-		Requests []struct {
-			Type string `json:"type"`
-		} `json:"requests,omitempty"`
+		Requests []httpFilter `json:"requests,omitempty"`
 	} `json:"filters,omitempty"`
 }
 

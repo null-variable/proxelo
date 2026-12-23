@@ -1499,14 +1499,14 @@ func TestGatewayRoutability(t *testing.T) {
 	}
 }
 
-// TestListenerFilters: a listener with filters is refused, not served
-// without them; the Gateway's others serve.
+// TestListenerFilters: a listener with a filter that is not supported is
+// refused, not served without it; the Gateway's others serve.
 func TestListenerFilters(t *testing.T) {
 	ctx := context.Background()
 	api, k, st, _ := setup(t)
 	api.mu.Lock()
 	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{obj(t, `{"metadata":{"namespace":"shop","name":"lf"},"spec":{"gatewayClassName":"proxelo","listeners":[
-		{"name":"auth","port":9601,"protocol":"HTTP","filters":{"requests":[{"type":"ExternalAuth","externalAuth":{"protocol":"GRPC","backendRef":{"name":"web","port":80}}}]}},
+		{"name":"auth","port":9601,"protocol":"HTTP","filters":{"requests":[{"type":"ExtensionRef"}]}},
 		{"name":"plain","port":9602,"protocol":"HTTP","filters":{}}]}}`)}
 	api.mu.Unlock()
 	if err := k.Sync(ctx); err != nil {
@@ -1524,8 +1524,56 @@ func TestListenerFilters(t *testing.T) {
 		t.Errorf("listeners on %v", ports)
 	}
 	s := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/gateways/lf/status"])
-	if !strings.Contains(s, `"message":"listener filter ExternalAuth is not supported"`) {
+	if !strings.Contains(s, `"message":"listener filter ExtensionRef is not supported"`) {
 		t.Errorf("status %s", s)
+	}
+}
+
+// TestListenerExternalAuth: a listener's ExternalAuth filters guard its sites
+// in order; one that cannot be resolved leaves the listener serving nothing,
+// and losing a service later closes the site.
+func TestListenerExternalAuth(t *testing.T) {
+	var svc service
+	if err := json.Unmarshal([]byte(`{"metadata":{"namespace":"shop","name":"auth"},"spec":{"clusterIP":"10.0.0.9","ports":[{"port":9000}]}}`), &svc); err != nil {
+		t.Fatal(err)
+	}
+	add := func(filters string) (*builder, *listenerResult, *acceptedListener) {
+		b := newBuilder(&world{services: map[string]service{"shop/auth": svc}}, "0.0.0.0")
+		b.gatewayPool = func(*gateway) string { return "" }
+		var ls gatewayListener
+		if err := json.Unmarshal([]byte(`{"name":"http","port":80,"protocol":"HTTP","filters":{"requests":[`+filters+`]}}`), &ls); err != nil {
+			t.Fatal(err)
+		}
+		lr, a := b.addListener(&gateway{Metadata: objectMeta{Namespace: "shop", Name: "gw"}}, nil, ls, &claims{})
+		return b, lr, a
+	}
+	auth := func(protocol, name string) string {
+		return `{"type":"ExternalAuth","externalAuth":{"protocol":"` + protocol + `","backendRef":{"name":"` + name + `","port":9000}}}`
+	}
+	b, lr, a := add(auth("GRPC", "auth") + "," + auth("HTTP", "auth"))
+	if !lr.accepted.ok() || !lr.refs.ok() || a == nil || a.inert || len(a.auth) != 2 {
+		t.Fatalf("result %+v, listener %+v", lr, a)
+	}
+	s := b.site(a.l, "a.example.com")
+	s.guard(a.auth)
+	s.guard(a.auth) // another route on the site
+	if !slices.Equal(s.site.Spec.PreRouting, a.auth) || !b.policies[a.auth[0]].Spec.ForwardAuth.GRPC || b.policies[a.auth[1]].Spec.ForwardAuth.GRPC {
+		t.Errorf("preRouting = %v, want %v", s.site.Spec.PreRouting, a.auth)
+	}
+	b.route(s, model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, b.unavailable(model.RouteSpec{}), 0, "k", "test")
+	if len(s.site.Spec.Routes) != 1 {
+		t.Fatalf("routes = %v", s.site.Spec.Routes)
+	}
+	b.drop(map[string]bool{b.policies[a.auth[0]].Spec.ForwardAuth.Upstream: true})
+	if sp := s.site.Spec; len(sp.Routes) != 0 || sp.PreRouting != nil || sp.Return == nil || sp.Return.Status != 500 || len(b.routes) != 0 {
+		t.Errorf("site without its service = %+v", sp)
+	}
+
+	if _, lr, a := add(auth("GRPC", "gone")); lr.refs.reason != "BackendNotFound" || lr.programmed.ok() || a == nil || !a.inert || a.l != nil {
+		t.Errorf("missing service: %+v, %+v", lr, a)
+	}
+	if _, lr, a := add(auth("OTHER", "auth")); lr.accepted.reason != "UnsupportedValue" || a != nil {
+		t.Errorf("unknown protocol: %+v, %+v", lr, a)
 	}
 }
 

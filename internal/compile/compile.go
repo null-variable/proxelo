@@ -204,6 +204,15 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			named: map[string]uint32{}, placed: map[string]string{},
 		}
 		st.sitePolicies = st.resolvePolicies(base+".policies", s.Spec.Policies)
+		for i, p := range st.resolvePolicies(base+".preRouting", s.Spec.PreRouting) {
+			if p.Spec.Type != model.PolicyForwardAuth {
+				c.add(fmt.Sprintf("%s.preRouting[%d]", base, i), "%s policy %q does not apply before routing; use forwardAuth", p.Spec.Type, p.ID)
+				continue
+			}
+			if f := st.forwardAuth(p); f != nil {
+				out.ForwardAuths = append(out.ForwardAuths, f)
+			}
+		}
 		eff := st.effective(st.sitePolicies)
 		out.ResponseHeaders, out.ResponseTrailers = eff.response, eff.trailers
 		out.AccessLog, out.Tracer = eff.log, eff.tracer

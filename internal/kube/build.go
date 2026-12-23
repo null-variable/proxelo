@@ -106,6 +106,8 @@ type streamBuild struct {
 type siteBuild struct {
 	site   *model.Site
 	routes map[string]bool // match signatures already routed
+	// guards are the listener filters PreRouting has.
+	guards map[string]bool
 }
 
 func newBuilder(w *world, listenHost string) *builder {
@@ -697,6 +699,17 @@ func (b *builder) drop(bad map[string]bool) {
 	for id, p := range b.policies {
 		if f := p.Spec.ForwardAuth; f != nil && bad[f.Upstream] {
 			bad[id] = true
+		}
+	}
+	// Nor may a site: it answers 500, as a wider site could let its
+	// requests in.
+	for _, s := range b.sites {
+		if sp := &s.site.Spec; slices.ContainsFunc(sp.PreRouting, func(p string) bool { return bad[p] }) {
+			for _, id := range sp.Routes {
+				bad[id] = true
+			}
+			sp.PreRouting = nil
+			sp.Return = &model.ReturnAction{Status: 500}
 		}
 	}
 	b.routes = slices.DeleteFunc(b.routes, func(r *model.Route) bool {

@@ -369,6 +369,10 @@ type SiteSpec struct {
 	BodyEarlyRead []string `json:"bodyEarlyRead,omitempty"`
 	// Policy IDs applied to every route of the site.
 	Policies []string `json:"policies,omitempty"`
+	// IDs of forwardAuth policies asked in order, once per request, before
+	// the site's rewrites and before a route is chosen: routes match the
+	// request as the services changed it. Routes do not inherit them.
+	PreRouting []string `json:"preRouting,omitempty"`
 	// Core HTTP settings of the site's requests; routes override them
 	// field by field. Nil: nginx's defaults.
 	HTTP *HTTPSettings `json:"http,omitempty"`
@@ -3168,6 +3172,7 @@ func Refs(r Resource) []Ref {
 		add(RouteKind, "spec.routes", r.Spec.Routes...)
 		add(CertificateKind, "spec.certificates", r.Spec.Certificates...)
 		add(PolicyKind, "spec.policies", r.Spec.Policies...)
+		add(PolicyKind, "spec.preRouting", r.Spec.PreRouting...)
 		pages("spec.errorPages", r.Spec.ErrorPages)
 		post(r.Spec.HTTP)
 	case *Route:
