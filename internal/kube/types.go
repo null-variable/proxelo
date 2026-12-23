@@ -171,6 +171,12 @@ type gatewayListener struct {
 			Kind  string  `json:"kind"`
 		} `json:"kinds,omitempty"`
 	} `json:"allowedRoutes,omitempty"`
+	// Filters run before a route is chosen.
+	Filters *struct {
+		Requests []struct {
+			Type string `json:"type"`
+		} `json:"requests,omitempty"`
+	} `json:"filters,omitempty"`
 }
 
 // fromNamespaces are the namespaces a listener takes routes from.

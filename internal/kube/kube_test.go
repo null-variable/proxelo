@@ -1499,6 +1499,36 @@ func TestGatewayRoutability(t *testing.T) {
 	}
 }
 
+// TestListenerFilters: a listener with filters is refused, not served
+// without them; the Gateway's others serve.
+func TestListenerFilters(t *testing.T) {
+	ctx := context.Background()
+	api, k, st, _ := setup(t)
+	api.mu.Lock()
+	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{obj(t, `{"metadata":{"namespace":"shop","name":"lf"},"spec":{"gatewayClassName":"proxelo","listeners":[
+		{"name":"auth","port":9601,"protocol":"HTTP","filters":{"requests":[{"type":"ExternalAuth","externalAuth":{"protocol":"GRPC","backendRef":{"name":"web","port":80}}}]}},
+		{"name":"plain","port":9602,"protocol":"HTTP","filters":{}}]}}`)}
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	head, err := st.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ports := map[string]bool{}
+	for _, l := range head.Listeners {
+		ports[l.Spec.Address[strings.LastIndex(l.Spec.Address, ":")+1:]] = true
+	}
+	if ports["9601"] || !ports["9602"] {
+		t.Errorf("listeners on %v", ports)
+	}
+	s := mustJSON(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/shop/gateways/lf/status"])
+	if !strings.Contains(s, `"message":"listener filter ExternalAuth is not supported"`) {
+		t.Errorf("status %s", s)
+	}
+}
+
 func TestServiceUpstream(t *testing.T) {
 	w := &world{
 		services: map[string]service{},

@@ -293,6 +293,11 @@ func (b *builder) gatewayListener(g *gateway, set *listenerSet, ls gatewayListen
 	}
 	switch ls.Protocol {
 	case "HTTP", "HTTPS":
+		// Serving without them could let in what they are to refuse.
+		if ls.Filters != nil && len(ls.Filters.Requests) > 0 {
+			lr.accepted = problem{"UnsupportedValue", fmt.Sprintf("listener filter %s is not supported", ls.Filters.Requests[0].Type)}
+			return lr, a, false
+		}
 		tls := ls.Protocol == "HTTPS"
 		if tls {
 			if ls.TLS == nil || (ls.TLS.Mode != "" && ls.TLS.Mode != "Terminate") {
