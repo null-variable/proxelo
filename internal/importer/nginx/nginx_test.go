@@ -313,6 +313,39 @@ http {
 	}
 }
 
+// TestQuicSettingsAfterTCP: the quic listen need not come first, nor its
+// server be the default of the TCP socket.
+func TestQuicSettingsAfterTCP(t *testing.T) {
+	const quic = "http3_hq on; quic_retry on; quic_gso on;"
+	all := model.QUIC{HQ: true, Retry: true, GSO: true}
+	for name, tc := range map[string]struct {
+		conf string
+		want *model.QUIC
+	}{
+		"ssl listen first": {`server { listen 443 ssl; listen 443 quic reuseport; server_name a.test; ` + quic + ` }`, &all},
+		"another default server": {`server { listen 443 ssl default_server; server_name _; ssl_reject_handshake on; }
+			server { listen 443 ssl; listen 443 quic reuseport; server_name a.test; ` + quic + ` }`, &all},
+		"http level": {quic + ` server { listen 443 ssl; server_name z.test; }
+			server { listen 443 quic reuseport; server_name a.test; }`, &all},
+		"first quic server wins": {`server { listen 443 quic reuseport; server_name a.test; }
+			server { listen 443 quic; server_name b.test; ` + quic + ` }`, nil},
+		"default quic server wins": {`server { listen 443 quic reuseport; server_name a.test; quic_retry on; }
+			server { listen 443 quic default_server; server_name b.test; ` + quic + ` }`, &all},
+	} {
+		cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": "events {}\nhttp { " + tc.conf + " }"})
+		if len(cfg.Listeners) != 1 {
+			t.Fatalf("%s: %d listeners", name, len(cfg.Listeners))
+		}
+		l := cfg.Listeners[0].Spec
+		if !l.HTTP3 || !l.ReusePort {
+			t.Errorf("%s: http3 %v reusePort %v", name, l.HTTP3, l.ReusePort)
+		}
+		if (l.QUIC == nil) != (tc.want == nil) || l.QUIC != nil && *l.QUIC != *tc.want {
+			t.Errorf("%s: quic = %+v", name, l.QUIC)
+		}
+	}
+}
+
 func TestQuicSettings(t *testing.T) {
 	cfg, rep := convert(t, Files{"/etc/nginx/nginx.conf": `events {}
 http {

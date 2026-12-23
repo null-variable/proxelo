@@ -31,6 +31,8 @@ type converter struct {
 	upstreams map[string]string
 	// Listener address to ID.
 	listeners map[string]*model.Listener
+	// Addresses whose QUIC socket has its default server already.
+	quicSeen map[string]bool
 	// Unfinished ssl_stapling and ssl_ocsp settings of the TLS being read.
 	tlsDrafts map[*model.ListenerTLS]*tlsDraft
 	// Certificate (cert, key path) to ID.
@@ -75,6 +77,7 @@ func Convert(tree []*Directive, files Files) (model.Config, importer.Report) {
 		files:      files,
 		upstreams:  map[string]string{},
 		listeners:  map[string]*model.Listener{},
+		quicSeen:   map[string]bool{},
 		tlsDrafts:  map[*model.ListenerTLS]*tlsDraft{},
 		certs:      map[[2]string]string{},
 		upTLS:      map[string][]tlsVariant{},

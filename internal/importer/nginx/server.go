@@ -145,6 +145,9 @@ func (c *converter) listener(l listen) *model.Listener {
 		}
 		x.Spec.HTTP2 = x.Spec.HTTP2 || l.http2 && x.Spec.TLS != nil
 		x.Spec.HTTP3 = x.Spec.HTTP3 || l.quic
+		// The TCP and QUIC sockets are one listener here, and either
+		// listen may carry reuseport.
+		x.Spec.ReusePort = x.Spec.ReusePort || l.reusePort
 		return x
 	}
 	x := &model.Listener{Meta: meta(model.ListenerKind, c.name("listeners", l.addr))}
@@ -384,10 +387,15 @@ func (c *converter) server(d *Directive, sc scope) {
 		if sc.h2Streams != 0 && lst.Spec.HTTP2 && lst.Spec.HTTP2MaxStreams == 0 && (l.defaultServer || lst.Spec.DefaultSite == "") {
 			lst.Spec.HTTP2MaxStreams = sc.h2Streams
 		}
-		// QUIC runs with the default server's settings, as nginx's socket.
-		if sc.quic != (model.QUIC{}) && l.quic && lst.Spec.QUIC == nil && (l.defaultServer || lst.Spec.DefaultSite == "") {
-			q := sc.quic
-			lst.Spec.QUIC = &q
+		// QUIC runs with the settings of its own socket's default server:
+		// the first with a quic listen, whatever TCP's default is.
+		if l.quic && (l.defaultServer || !c.quicSeen[l.addr]) {
+			c.quicSeen[l.addr] = true
+			lst.Spec.QUIC = nil
+			if sc.quic != (model.QUIC{}) {
+				q := sc.quic
+				lst.Spec.QUIC = &q
+			}
 		}
 		if l.defaultServer || lst.Spec.DefaultSite == "" {
 			lst.Spec.DefaultSite = site.ID
