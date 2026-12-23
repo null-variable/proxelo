@@ -2384,24 +2384,12 @@ func TestListenerQuic(t *testing.T) {
 	if es := model.Validate(l); es != nil {
 		t.Errorf("valid quic: %v", es)
 	}
-	// HTTP/3 takes only the groups its QUIC provider has.
-	l.Spec.TLS.Groups = "X25519MLKEM768:x25519:P-256"
-	if es := model.Validate(l); es != nil {
-		t.Errorf("quic groups: %v", es)
-	}
-	// Groups only TCP has are left out of HTTP/3, as in nginx's
-	// ssl_ecdh_curve shared by both; a list with none HTTP/3 has is refused.
-	l.Spec.TLS.Groups = "X25519:ffdhe2048:secp521r1"
-	if es := model.Validate(l); es != nil {
-		t.Errorf("tcp-only groups beside x25519: %v", es)
-	}
-	l.Spec.TLS.Groups = "ffdhe2048:secp521r1"
-	if got := fmt.Sprint(model.Validate(l)); !strings.Contains(got, "spec.tls.groups: none is available for HTTP/3") {
-		t.Errorf("tcp-only groups over quic: %q", got)
-	}
-	l.Spec.HTTP3, l.Spec.QUIC = false, nil
-	if es := model.Validate(l); es != nil {
-		t.Errorf("ffdhe2048 over tcp: %v", es)
+	// HTTP/3 takes the groups TCP does.
+	for _, g := range []string{"X25519MLKEM768:x25519:P-256", "ffdhe2048:secp521r1"} {
+		l.Spec.TLS.Groups = g
+		if es := model.Validate(l); es != nil {
+			t.Errorf("groups %s over quic: %v", g, es)
+		}
 	}
 }
 

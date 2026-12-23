@@ -26,7 +26,9 @@ requests to other paths, as nginx `internal` and `mirror`.
 ### TLS, certificates and upstreams
 
 Listeners can terminate TLS and offer HTTP/2 and HTTP/3 (QUIC on the same UDP
-address, advertised with Alt-Svc); sites pick certificates by SNI
+address, advertised with Alt-Svc). HTTP/3 takes the listener's TLS settings,
+`earlyData` (0-RTT) and `echKeys` (ECH) among them, but asks for no client
+certificate: a listener that requires one answers 400 over HTTP/3. Sites pick certificates by SNI
 and can redirect plain requests to https. Certificates are uploaded as PEM
 (the key is never returned by the API) or issued and renewed by the control
 plane over ACME (HTTP-01 and TLS-ALPN-01, Let's Encrypt by default, 30 days
