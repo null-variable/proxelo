@@ -8,7 +8,7 @@ name: proxelo
 
 services:
   control:
-    image: ghcr.io/null-variable/proxelo:${PROXELO_VERSION:-0.1}
+    image: ghcr.io/null-variable/proxelo:${PROXELO_VERSION:-0.1.15}
     environment:
       # Published on the host's loopback only (ports below); inside the
       # container the admin API listens on every address and accepts the
@@ -27,7 +27,7 @@ services:
     restart: unless-stopped
 
   proxy:
-    image: ghcr.io/null-variable/proxelo-proxy:${PROXELO_VERSION:-0.1}
+    image: ghcr.io/null-variable/proxelo-proxy:${PROXELO_VERSION:-0.1.15}
     hostname: proxy-1
     command:
       - run
