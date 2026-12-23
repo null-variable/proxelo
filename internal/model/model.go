@@ -285,7 +285,7 @@ const (
 
 // ClientAuth asks for a client certificate. A missing (require) or invalid one
 // answers 400, or fails the handshake with reject; the result is in
-// $ssl_client_verify. HTTP/3 asks for none, so require answers 400 there.
+// $ssl_client_verify. HTTP/3 checks them too.
 type ClientAuth struct {
 	Mode ClientAuthMode `json:"mode"`
 	// PEM CA certificates that sign client certificates (nginx
