@@ -170,7 +170,7 @@ func (s *Store) SetRole(ctx context.Context, id, role string) error {
 }
 
 // SetPassword replaces the password hash, clears lockout and ends every
-// session of the account. With resetTOTP the second factor is removed too.
+// session and API token of the account. With resetTOTP the second factor is removed too.
 func (s *Store) SetPassword(ctx context.Context, id, hash string, resetTOTP bool) error {
 	return s.tx(ctx, func(tx *sql.Tx) error {
 		q := `UPDATE users SET password = ?, failures = 0, locked_until = '' WHERE id = ?`
@@ -184,7 +184,10 @@ func (s *Store) SetPassword(ctx context.Context, id, hash string, resetTOTP bool
 		if n, _ := res.RowsAffected(); n == 0 {
 			return ErrNotFound
 		}
-		_, err = tx.ExecContext(ctx, `DELETE FROM sessions WHERE user = ?`, id)
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user = ?`, id); err != nil {
+			return err
+		}
+		_, err = tx.ExecContext(ctx, `DELETE FROM tokens WHERE user = ?`, id)
 		return err
 	})
 }
