@@ -1556,7 +1556,7 @@ directives:
     contexts: [location, location if, limit_except]
     status: partial
     field: Route.spec.action.proxy.upstream, target
-    note: to a named upstream without a URI part; with variables the target is resolved per request through a dynamic upstream
+    note: a URI part becomes a rewrite of the location prefix; with variables the target is resolved per request through a dynamic upstream; not converted in limit_except, nor with a URI part in if
   - name: proxy_redirect
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -2013,9 +2013,9 @@ directives:
   - name: scgi_request_buffering
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Route.spec.action.gateway.buffering.request
-    note: a chunked body is still read in full first, as uwsgi and SCGI carry the length in the head
+    note: a chunked body is read in full first, as in nginx
   - name: scgi_ignore_client_abort
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2707,9 +2707,9 @@ directives:
   - name: uwsgi_request_buffering
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Route.spec.action.gateway.buffering.request
-    note: a chunked body is still read in full first, as uwsgi and SCGI carry the length in the head
+    note: a chunked body is read in full first, as in nginx
   - name: uwsgi_ignore_client_abort
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
