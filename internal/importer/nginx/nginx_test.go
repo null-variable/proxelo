@@ -3687,3 +3687,17 @@ func TestEncodingOrder(t *testing.T) {
 		t.Errorf("encodings = %q", got)
 	}
 }
+
+// Without default_type nginx sends text/plain, not Proxelo's
+// application/octet-stream; a configured one wins.
+func TestDefaultTypeIsNginxs(t *testing.T) {
+	for conf, want := range map[string]string{
+		"":                                       "text/plain",
+		"default_type application/octet-stream;": "application/octet-stream",
+	} {
+		cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": "http { " + conf + ` server { listen 80; location / { return 200 a; } } }`})
+		if h := cfg.Sites[0].Spec.HTTP; h == nil || h.DefaultType != want {
+			t.Errorf("%q: http = %+v, want %s", conf, h, want)
+		}
+	}
+}

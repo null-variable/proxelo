@@ -396,6 +396,8 @@ func cloneCache(c model.CachePolicy) model.CachePolicy {
 func (c *converter) http(h *Directive) {
 	c.note(h, importer.Converted, "")
 	top := scope{set: map[string]bool{}}
+	// nginx's default_type, where Proxelo's is application/octet-stream.
+	top.http.DefaultType = "text/plain"
 	var servers []*Directive
 	var geoip geoipBlock
 	// Zones, formats and upstreams first: servers refer to them.
