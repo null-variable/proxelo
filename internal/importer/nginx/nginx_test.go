@@ -3637,3 +3637,33 @@ http {
 		}
 	}
 }
+
+// add_header goes beside the upstream's header, so a value that expands to
+// nothing leaves that one alone; only Last-Modified and ETag replace.
+func TestAddHeaderKeepsUpstreamHeaders(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `http {
+    map $upstream_http_cross_origin_opener_policy $coop { default ""; "" same-origin; }
+    server {
+        listen 80;
+        location / {
+            add_header Cross-Origin-Opener-Policy $coop always;
+            add_header X-A 1;
+            add_header ETag "";
+            proxy_pass http://127.0.0.1:8080;
+        }
+    }
+}`})
+	var got *model.HeaderOps
+	for _, p := range cfg.Policies {
+		if p.Spec.Headers != nil {
+			got = &p.Spec.Headers.Response
+		}
+	}
+	if got == nil || len(got.Add) != 2 || got.Add[0].Name != "Cross-Origin-Opener-Policy" || !got.Add[0].Always ||
+		got.Add[1].Name != "X-A" || got.Add[1].Always {
+		t.Fatalf("response = %+v", got)
+	}
+	if v, ok := got.Set["ETag"]; !ok || v != "" || len(got.Set) != 1 {
+		t.Errorf("set = %+v", got.Set)
+	}
+}

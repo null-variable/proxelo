@@ -1,0 +1,36 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"],
+      "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_fill", "rt_add", "rt_validators", "rt_root"]}}
+  ],
+  "routes": [
+    {"id": "rt_fill", "name": "fill", "spec": {"match": {"path": {"type": "prefix", "value": "/fill/"}},
+      "policies": ["pol_fill"], "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_add", "name": "add", "spec": {"match": {"path": {"type": "prefix", "value": "/add/"}},
+      "policies": ["pol_add"], "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_validators", "name": "validators", "spec": {"match": {"path": {"type": "prefix", "value": "/validators/"}},
+      "policies": ["pol_validators"], "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_root", "name": "root", "spec": {"match": {"path": {"type": "prefix", "value": "/"}},
+      "action": {"type": "static", "static": {"root": "/srv/www"}}}}
+  ],
+  "lookups": [
+    {"id": "lk_coop", "name": "coop", "spec": {"type": "map", "source": "$upstream_http_cross_origin_opener_policy",
+      "map": {"default": "", "entries": [{"key": "", "value": "same-origin"}]}}}
+  ],
+  "policies": [
+    {"id": "pol_fill", "name": "fill", "spec": {"type": "headers", "headers": {"response": {"add": [
+      {"name": "Cross-Origin-Opener-Policy", "value": "$coop", "always": true}]}}}},
+    {"id": "pol_add", "name": "add", "spec": {"type": "headers", "headers": {"response": {"add": [
+      {"name": "X-Frame-Options", "value": "DENY"}, {"name": "X-Frame-Options", "value": "SAMEORIGIN", "always": true},
+      {"name": "Cache-Control", "value": "no-store"}]}}}},
+    {"id": "pol_validators", "name": "validators", "spec": {"type": "headers", "headers": {"response": {"set": {
+      "ETag": "", "Last-Modified": "Thu, 01 Jan 2026 00:00:00 GMT"}}}}}
+  ],
+  "upstreams": [
+    {"id": "up_backend", "name": "backend", "spec": {"targets": [{"address": "127.0.0.1:18481"}]}}
+  ]
+}

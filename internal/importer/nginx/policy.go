@@ -478,19 +478,21 @@ func inherit(own, parent []header, set bool, mode string) ([]header, bool) {
 }
 
 // headerOps is a headers policy's response operations for the add_header
-// list hs, dropping the outer ones when replace. Repeated names are added
-// after the first.
+// list hs, dropping the outer ones when replace. As in nginx they go beside
+// the upstream's headers of the same name, also when the value is empty and
+// nothing is added; only Last-Modified and ETag replace.
 func headerOps(hs []header, replace bool) model.HeaderOps {
 	o := model.HeaderOps{Replace: replace}
 	for _, x := range hs {
-		if _, dup := o.Set[x.name]; dup {
-			o.Add = append(o.Add, model.HeaderValue{Name: x.name, Value: x.value, Always: x.always})
-		} else {
+		name := map[string]string{"last-modified": "Last-Modified", "etag": "ETag"}[strings.ToLower(x.name)]
+		if name != "" {
 			if o.Set == nil {
 				o.Set = map[string]string{}
 			}
-			o.Set[x.name] = x.value
+			o.Set[name] = x.value
 			o.Always = o.Always || x.always
+		} else {
+			o.Add = append(o.Add, model.HeaderValue{Name: x.name, Value: x.value, Always: x.always})
 		}
 	}
 	return o

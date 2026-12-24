@@ -1,0 +1,13 @@
+directives: [add_header]
+# add_header goes beside the upstream's header of the same name, and a value
+# that expands to nothing leaves the upstream's alone. Last-Modified and
+# ETag replace.
+requests:
+  - {target: /fill/a, headers: {Host: example.com, X-Echo-Header: "Cross-Origin-Opener-Policy: same-origin-allow-popups"}}
+  - {target: /fill/b, headers: {Host: example.com}}
+  - {target: /fill/c, headers: {Host: example.com, X-Echo-Status: "404", X-Echo-Header: "Cross-Origin-Opener-Policy: unsafe-none"}}
+  - {target: /add/a, headers: {Host: example.com, X-Echo-Header: "X-Frame-Options: ALLOWALL|Cache-Control: max-age=60"}}
+  - {target: /add/b, headers: {Host: example.com, X-Echo-Status: "404", X-Echo-Header: "X-Frame-Options: ALLOWALL|Cache-Control: max-age=60"}}
+  - {target: /validators/a, headers: {Host: example.com, X-Echo-Header: "ETag: \"x\"|Last-Modified: Wed, 01 Jan 2025 00:00:00 GMT"}}
+  - {target: /validators/b, headers: {Host: example.com, X-Echo-Status: "404", X-Echo-Header: "ETag: \"x\"|Last-Modified: Wed, 01 Jan 2025 00:00:00 GMT"}}
+  - {target: /validators/c, headers: {Host: example.com}}
