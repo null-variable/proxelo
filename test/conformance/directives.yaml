@@ -2514,9 +2514,8 @@ directives:
   - name: tunnel_send_timeout
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
-    status: partial
+    status: implemented
     field: Route.spec.action.tunnel.timeouts.send
-    note: for what the client sent with the head; once the tunnel is open writes are bounded by tunnel_read_timeout
   - name: tunnel_send_lowat
     module: ngx_http_tunnel_module
     contexts: [http, server, location]
