@@ -187,7 +187,7 @@ http {
 			more = append(more, p.Spec.Headers)
 		}
 	}
-	if comp == nil || !slices.Equal(comp.Encodings, []string{"gzip", "br", "zstd"}) ||
+	if comp == nil || !slices.Equal(comp.Encodings, []string{"zstd", "br", "gzip"}) ||
 		comp.BrotliLevel == nil || *comp.BrotliLevel != 6 || comp.ZstdLevel != 3 || comp.MinLength != "1" {
 		t.Errorf("compression = %+v", comp)
 	}
@@ -3665,5 +3665,25 @@ func TestAddHeaderKeepsUpstreamHeaders(t *testing.T) {
 	}
 	if v, ok := got.Set["ETag"]; !ok || v != "" || len(got.Set) != 1 {
 		t.Errorf("set = %+v", got.Set)
+	}
+}
+
+// The preferred encoding is nginx's, not the order of the directives.
+func TestEncodingOrder(t *testing.T) {
+	cfg, _ := convert(t, Files{"/etc/nginx/nginx.conf": `http {
+    gzip on;
+    brotli on;
+    zstd on;
+    server { listen 80; location / { return 200 a; } location /b/ { zstd off; return 200 b; } }
+}`})
+	var got []string
+	for _, p := range cfg.Policies {
+		if p.Spec.Compression != nil {
+			got = append(got, strings.Join(p.Spec.Compression.Encodings, " "))
+		}
+	}
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"br gzip", "zstd br gzip"}) {
+		t.Errorf("encodings = %q", got)
 	}
 }

@@ -825,7 +825,7 @@ func (c *converter) common(d *Directive, s *scope) bool {
 				s.gzip = &model.CompressionPolicy{}
 			}
 			if !slices.Contains(s.gzip.Encodings, "gzip") {
-				s.gzip.Encodings = append(s.gzip.Encodings, "gzip")
+				s.gzip.Encodings = nginxEncodings(append(slices.Clone(s.gzip.Encodings), "gzip"))
 			}
 		} else if s.gzip != nil {
 			s.gzip.Encodings = slices.DeleteFunc(slices.Clone(s.gzip.Encodings), func(e string) bool { return e == "gzip" })
@@ -866,15 +866,14 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		}
 	case "brotli", "zstd":
 		// ngx_brotli and zstd-nginx-module: more dynamic encodings of the
-		// one compression policy, after gzip in the order they are turned
-		// on.
+		// one compression policy.
 		enc := map[string]string{"brotli": "br", "zstd": "zstd"}[d.Name]
 		if arg(0) == "on" {
 			if s.gzip == nil {
 				s.gzip = &model.CompressionPolicy{}
 			}
 			if !slices.Contains(s.gzip.Encodings, enc) {
-				s.gzip.Encodings = append(s.gzip.Encodings, enc)
+				s.gzip.Encodings = nginxEncodings(append(slices.Clone(s.gzip.Encodings), enc))
 			}
 		} else if s.gzip != nil {
 			s.gzip.Encodings = slices.DeleteFunc(slices.Clone(s.gzip.Encodings), func(e string) bool { return e == enc })
@@ -1335,6 +1334,13 @@ func (c *converter) moreHeaders(d *Directive, s *scope) bool {
 	s.set["more_headers"] = true
 	c.note(d, importer.Converted, "")
 	return true
+}
+
+// nginxEncodings puts encodings in the order nginx prefers them in, whatever
+// the order of the directives: the zstd filter runs first, then brotli's,
+// and gzip leaves an encoded response alone.
+func nginxEncodings(on []string) []string {
+	return slices.DeleteFunc([]string{"zstd", "br", "gzip"}, func(e string) bool { return !slices.Contains(on, e) })
 }
 
 // fresh returns cur, or nil on the level's first directive of family: a
