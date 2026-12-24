@@ -835,7 +835,7 @@ func ifDirective(name string) bool {
 	switch name {
 	case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass", "tunnel_pass",
 		"add_header", "add_trailer", "add_header_inherit", "add_trailer_inherit", "expires", "root", "error_page", "access_log", "gzip", "limit_rate", "limit_rate_after",
-		"charset", "source_charset", "override_charset", "ssi", "sendfile", "rewrite_log", "uninitialized_variable_warn":
+		"charset", "source_charset", "override_charset", "ssi", "sendfile", "post_action", "rewrite_log", "uninitialized_variable_warn":
 		return true
 	}
 	return false

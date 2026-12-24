@@ -1202,6 +1202,7 @@ http {
             if ($arg_old) {
                 root /srv/old;
                 expires 1d;
+                post_action /track;
             }
             if ($arg_x) {
                 deny all;
@@ -1241,7 +1242,8 @@ http {
 		t.Errorf("api if = %+v", api.Spec)
 	}
 	old := ifRoute(1)
-	if st := old.Spec.Action.Static; st == nil || st.Root != "/srv/old" || old.Spec.HTTP == nil || old.Spec.HTTP.Expires != "1d" {
+	if st := old.Spec.Action.Static; st == nil || st.Root != "/srv/old" || old.Spec.HTTP == nil || old.Spec.HTTP.Expires != "1d" ||
+		old.Spec.HTTP.PostAction == nil || old.Spec.HTTP.PostAction.URI != "/track" {
 		t.Errorf("old if = %+v", old.Spec)
 	}
 	if r := loc.Spec.Rewrite[2].If.Route; r != "" {
@@ -1258,7 +1260,7 @@ http {
 	}
 	for k, want := range map[string]importer.Class{
 		"if:8": importer.Converted, "add_header:9": importer.Converted, "proxy_pass:10": importer.Converted,
-		"root:13": importer.Converted, "expires:14": importer.Converted, "deny:17": importer.Unsupported,
+		"root:13": importer.Converted, "expires:14": importer.Converted, "post_action:15": importer.Converted, "deny:18": importer.Unsupported,
 	} {
 		if class[k] != want {
 			t.Errorf("%s = %s, want %s", k, class[k], want)

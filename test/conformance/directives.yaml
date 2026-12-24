@@ -1972,9 +1972,9 @@ directives:
   - name: if
     module: ngx_http_rewrite_module
     contexts: [server, location]
-    status: partial
+    status: implemented
     field: Site/Route.spec.rewrite[].if
-    note: in a location the block's settings take over (if.route); the bundled modules' directives without a converter and a *_pass with a URI part are not converted
+    note: in a location the block's settings take over (if.route)
   - name: set
     module: ngx_http_rewrite_module
     contexts: [server, server if, location, location if]
