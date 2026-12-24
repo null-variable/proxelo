@@ -57,7 +57,7 @@ func Prepare(r Resource) {
 }
 
 // SecretFields are the JSON names of fields the API never returns.
-var SecretFields = []string{"keyPem", "keyPasswords", "clientSecret", "sessionTicketKeys", "echKeys", "apiToken", "apiKey", "apiSecret", "secretAccessKey", "tsigSecret"}
+var SecretFields = []string{"keyPem", "keyPasswords", "clientSecret", "sessionTicketKeys", "echKeys", "apiToken", "apiKey", "apiSecret", "secretAccessKey", "tsigSecret", "token", "secret", "hostKey"}
 
 // Redacted returns r as the API shows it: private keys and client secrets
 // are never returned.
@@ -85,9 +85,37 @@ func Redacted(r Resource) Resource {
 			return &out
 		}
 	case *Listener:
-		if t := redactedTLS(v.Spec.TLS); t != nil {
+		t, q := redactedTLS(v.Spec.TLS), v.Spec.QUIC
+		if t != nil || q != nil && q.HostKey != "" {
 			out := *v
-			out.Spec.TLS = t
+			if t != nil {
+				out.Spec.TLS = t
+			}
+			if q != nil {
+				qc := *q
+				qc.HostKey = ""
+				out.Spec.QUIC = &qc
+			}
+			return &out
+		}
+	case *Upstream:
+		if d := v.Spec.Discovery; d != nil && d.Token != "" {
+			out := *v
+			dc := *d
+			dc.Token = ""
+			out.Spec.Discovery = &dc
+			return &out
+		}
+	case *Site:
+		if h := redactedHTTP(v.Spec.HTTP); h != nil {
+			out := *v
+			out.Spec.HTTP = h
+			return &out
+		}
+	case *Route:
+		if h := redactedHTTP(v.Spec.HTTP); h != nil {
+			out := *v
+			out.Spec.HTTP = h
 			return &out
 		}
 	case *Stream:
@@ -133,6 +161,25 @@ func KeepSecrets(r, cur Resource) {
 	case *Listener:
 		if c, ok := cur.(*Listener); ok {
 			keepTicketKeys(v.Spec.TLS, c.Spec.TLS)
+			if v.Spec.QUIC != nil && v.Spec.QUIC.HostKey == "" && c.Spec.QUIC != nil {
+				v.Spec.QUIC.HostKey = c.Spec.QUIC.HostKey
+			}
+		}
+	case *Upstream:
+		// The token stays with the registry it was given for.
+		if c, ok := cur.(*Upstream); ok {
+			d, o := v.Spec.Discovery, c.Spec.Discovery
+			if d != nil && o != nil && d.Token == "" && d.Provider == o.Provider && d.Endpoint == o.Endpoint {
+				d.Token = o.Token
+			}
+		}
+	case *Site:
+		if c, ok := cur.(*Site); ok {
+			keepLinkSecret(v.Spec.HTTP, c.Spec.HTTP)
+		}
+	case *Route:
+		if c, ok := cur.(*Route); ok {
+			keepLinkSecret(v.Spec.HTTP, c.Spec.HTTP)
 		}
 	case *Stream:
 		if c, ok := cur.(*Stream); ok {
@@ -154,6 +201,26 @@ func redactedTLS(t *ListenerTLS) *ListenerTLS {
 	tc := *t
 	tc.SessionTicketKeys, tc.ECHKeys = nil, nil
 	return &tc
+}
+
+// redactedHTTP is h without its secure_link secret, or nil when it has none.
+func redactedHTTP(h *HTTPSettings) *HTTPSettings {
+	if h == nil || h.SecureLink == nil || h.SecureLink.Secret == "" {
+		return nil
+	}
+	hc, l := *h, *h.SecureLink
+	l.Secret = ""
+	hc.SecureLink = &l
+	return &hc
+}
+
+func keepLinkSecret(h, cur *HTTPSettings) {
+	if h == nil || h.SecureLink == nil || cur == nil || cur.SecureLink == nil {
+		return
+	}
+	if l := h.SecureLink; l.Secret == "" && l.Link == "" && l.MD5 == "" {
+		l.Secret = cur.SecureLink.Secret
+	}
 }
 
 func keepTicketKeys(t, cur *ListenerTLS) {

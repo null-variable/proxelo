@@ -1,6 +1,7 @@
 package model
 
 import (
+	"encoding/json"
 	"os"
 	"strings"
 	"testing"
@@ -45,6 +46,38 @@ func TestSecretsRedactedAndKept(t *testing.T) {
 		if got := tls(shown); len(got.SessionTicketKeys) != tickets || len(got.ECHKeys) != 1 || got.ECHKeys[0] != "e" {
 			t.Errorf("%T kept %+v", r, got)
 		}
+	}
+}
+
+func TestInlineSecretsRedactedAndKept(t *testing.T) {
+	link := func() *HTTPSettings { return &HTTPSettings{SecureLink: &SecureLink{Secret: "s3cr3t"}} }
+	for _, r := range []Resource{
+		&Listener{Spec: ListenerSpec{QUIC: &QUIC{HostKey: "s3cr3t"}}},
+		&Upstream{Spec: UpstreamSpec{Discovery: &Discovery{Provider: "consul", Endpoint: "http://a", Token: "s3cr3t"}}},
+		&Site{Spec: SiteSpec{HTTP: link()}},
+		&Route{Spec: RouteSpec{HTTP: link()}},
+	} {
+		has := func(r Resource) bool {
+			b, err := json.Marshal(r)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return strings.Contains(string(b), "s3cr3t")
+		}
+		shown := Redacted(r)
+		if has(shown) || !has(r) {
+			t.Errorf("%T: shown %v, stored %v", r, has(shown), has(r))
+		}
+		KeepSecrets(shown, r)
+		if !has(shown) {
+			t.Errorf("%T: secret not kept", r)
+		}
+	}
+	// A new endpoint must not be sent the old one's token.
+	moved := &Upstream{Spec: UpstreamSpec{Discovery: &Discovery{Provider: "consul", Endpoint: "http://b"}}}
+	KeepSecrets(moved, &Upstream{Spec: UpstreamSpec{Discovery: &Discovery{Provider: "consul", Endpoint: "http://a", Token: "s3cr3t"}}})
+	if moved.Spec.Discovery.Token != "" {
+		t.Error("token kept for another endpoint")
 	}
 }
 
