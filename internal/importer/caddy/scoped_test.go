@@ -286,3 +286,30 @@ func TestCanonicalURIs(t *testing.T) {
 		t.Errorf("error pages: %+v", spec.ErrorPages)
 	}
 }
+
+func TestHide(t *testing.T) {
+	cfg, _ := convert(t, `http://a.test {
+	root * /srv
+	file_server {
+		hide index.html .env /srv/private
+	}
+}
+`)
+	if len(cfg.Routes) != 1 {
+		t.Fatalf("routes %+v", cfg.Routes)
+	}
+	spec := cfg.Routes[0].Spec
+	if got := spec.Action.Static.Index; !slices.Equal(got, []string{"index.txt"}) {
+		t.Errorf("a hidden index is served: %v", got)
+	}
+	var got []string
+	for _, rw := range spec.Rewrite {
+		if rw.If != nil {
+			got = append(got, rw.If.Value+" "+rw.If.Operand)
+		}
+	}
+	want := []string{`$uri (^|/)(index\.html|\.env)(/|$)`, `$request_filename ^(/srv/private)(/|$)`}
+	if !slices.Equal(got, want) {
+		t.Errorf("conditions %q", got)
+	}
+}

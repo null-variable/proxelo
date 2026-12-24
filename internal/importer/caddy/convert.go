@@ -2415,13 +2415,40 @@ func (c *converter) fileServer(d *Directive, r *model.Route, sc *scope, own bool
 	}
 	r.Spec.Action = a
 	if len(hidden) > 0 {
-		// A request naming a hidden file or directory gets 404.
-		var alts []string
+		// A request naming a hidden file or directory gets 404. As in
+		// Caddy, an absolute path is one of the file system.
+		var names, files []string
 		for _, h := range hidden {
-			alts = append(alts, regexp.QuoteMeta(strings.Trim(h, "/")))
+			if path.IsAbs(h) {
+				h = path.Clean(h)
+				files = append(files, regexp.QuoteMeta(h))
+			} else {
+				names = append(names, regexp.QuoteMeta(strings.Trim(h, "/")))
+			}
+			// An index file is served without its name in the request.
+			a.Static.Index = slices.DeleteFunc(a.Static.Index, func(x string) bool {
+				if x != path.Base(h) {
+					return false
+				}
+				if path.IsAbs(h) {
+					notes = append(notes, x+" is no index file in any directory, not only where it is hidden")
+				}
+				return true
+			})
 		}
-		r.Spec.Rewrite = append(r.Spec.Rewrite, model.Rewrite{If: &model.RewriteIf{Value: "$uri", Op: model.IfRegex, Operand: "(^|/)(" + strings.Join(alts, "|") + ")(/|$)",
-			Then: []model.Rewrite{{Return: &model.ReturnAction{Status: 404}}}}})
+		hide := func(value, operand string) {
+			r.Spec.Rewrite = append(r.Spec.Rewrite, model.Rewrite{If: &model.RewriteIf{Value: value, Op: model.IfRegex, Operand: operand,
+				Then: []model.Rewrite{{Return: &model.ReturnAction{Status: 404}}}}})
+		}
+		if len(names) > 0 {
+			hide("$uri", "(^|/)("+strings.Join(names, "|")+")(/|$)")
+		}
+		if len(files) > 0 {
+			hide("$request_filename", "^("+strings.Join(files, "|")+")(/|$)")
+		}
+		if a.Static.Autoindex != nil {
+			notes = append(notes, "listings still show the names of hidden files")
+		}
 	}
 	if status != 0 {
 		notes = append(notes, "status is not carried over: files are served with 200")
