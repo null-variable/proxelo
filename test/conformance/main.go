@@ -603,9 +603,18 @@ func (p proxyServer) stop() {
 
 // runProxy compiles the case's resources with the control plane compiler and
 // serves them. "/srv/www" in roots is replaced with the case's www/ tree, the
-// directory nginx sees at that path.
+// directory nginx sees at that path, and "/tmp" with a directory of this
+// run: nginx's is its container's, and a cache kept from an earlier run
+// would answer in this one.
 func runProxy(ctx context.Context, bin string, k *Case, work, www string, imported bool) (server, error) {
-	cfg, err := caseConfig(k, www, imported)
+	tmp, err := filepath.Abs(filepath.Join(work, "tmp"))
+	if err != nil {
+		return nil, err
+	}
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		return nil, err
+	}
+	cfg, err := caseConfig(k, www, tmp, imported)
 	if err != nil {
 		return nil, err
 	}
@@ -1099,8 +1108,8 @@ func cmpOr(a, b string) string {
 
 // caseConfig reads the case's proxelo.json, or with imported converts its
 // nginx.conf inside the harness's http block. Paths under /srv/www point at
-// www.
-func caseConfig(k *Case, www string, imported bool) (model.Config, error) {
+// www, and those under /tmp at tmp.
+func caseConfig(k *Case, www, tmp string, imported bool) (model.Config, error) {
 	abs := ""
 	if www != "" {
 		var err error
@@ -1150,6 +1159,7 @@ func caseConfig(k *Case, www string, imported bool) (model.Config, error) {
 		if abs != "" {
 			raw = bytes.ReplaceAll(raw, []byte(`"/srv/www`), []byte(`"`+abs))
 		}
+		raw = bytes.ReplaceAll(raw, []byte(`"/tmp/`), []byte(`"`+tmp+"/"))
 		var out model.Config
 		err = json.Unmarshal(raw, &out)
 		return out, err
@@ -1161,6 +1171,7 @@ func caseConfig(k *Case, www string, imported bool) (model.Config, error) {
 	if abs != "" {
 		raw = bytes.ReplaceAll(raw, []byte(`"/srv/www`), []byte(`"`+abs))
 	}
+	raw = bytes.ReplaceAll(raw, []byte(`"/tmp/`), []byte(`"`+tmp+"/"))
 	var cfg model.Config
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()

@@ -2175,8 +2175,10 @@ type IPRule struct {
 // BasicAuthPolicy is nginx auth_basic with the users inline. The closest
 // policy applies.
 type BasicAuthPolicy struct {
-	Realm string      `json:"realm"`
-	Users []BasicUser `json:"users"`
+	// False removes the one inherited; the other fields are then unused.
+	Enabled *bool       `json:"enabled,omitempty"`
+	Realm   string      `json:"realm"`
+	Users   []BasicUser `json:"users"`
 }
 
 type BasicUser struct {
@@ -2194,6 +2196,8 @@ type BasicUser struct {
 // sent to the client, anything else is a 500. With GRPC the upstream is an
 // Envoy ext_authz service instead. The closest policy applies.
 type ForwardAuthPolicy struct {
+	// False removes the one inherited; the other fields are then unused.
+	Enabled  *bool  `json:"enabled,omitempty"`
 	Upstream string `json:"upstream"`
 	// Path and query of the check, a template. Default "/".
 	URI string `json:"uri,omitempty"`
@@ -2222,6 +2226,11 @@ type ForwardAuthPolicy struct {
 	// Send any answer but 2xx to the client as it is, with its headers and
 	// body, such as a redirect to a login page.
 	PassDenial bool `json:"passDenial,omitempty"`
+	// Variables set in order once the service has answered, whatever its
+	// answer (nginx auth_request_set). In the values $upstream_http_*,
+	// $upstream_cookie_* and $upstream_status are those of the service's
+	// answer. Not with grpc or in a site's preRouting.
+	Sets []RewriteSet `json:"sets,omitempty"`
 }
 
 // JWTPolicy is nginx auth_jwt: requests need a JSON Web Token signed by
@@ -2230,6 +2239,8 @@ type ForwardAuthPolicy struct {
 // variables $jwt_claim_<name> and the token header $jwt_header_<name>.
 // The closest policy applies.
 type JWTPolicy struct {
+	// False removes the one inherited; the other fields are then unused.
+	Enabled *bool `json:"enabled,omitempty"`
 	// Realm of the challenge. Default "proxelo".
 	Realm string `json:"realm,omitempty"`
 	// A template giving the token, for example "$cookie_token". Default:
@@ -2253,6 +2264,8 @@ type JWTPolicy struct {
 // signed session cookie. The user's sub and email are variables $oidc_sub
 // and $oidc_email. The closest policy applies.
 type OIDCPolicy struct {
+	// False removes the one inherited; the other fields are then unused.
+	Enabled *bool `json:"enabled,omitempty"`
 	// The provider, found through <issuer>/.well-known/openid-configuration.
 	Issuer   string `json:"issuer"`
 	ClientID string `json:"clientId"`
@@ -2562,6 +2575,12 @@ type CachePolicy struct {
 	// store (proxy_no_cache).
 	Bypass  string `json:"bypass,omitempty"`
 	NoStore string `json:"noStore,omitempty"`
+	// Templates with the same effects, each true when it expands to
+	// something other than "" and "0", as nginx tests the arguments of
+	// proxy_cache_bypass and proxy_no_cache. noStoreWhen is expanded once
+	// the upstream has answered, so it can use $upstream_http_*.
+	BypassWhen  []string `json:"bypassWhen,omitempty"`
+	NoStoreWhen []string `json:"noStoreWhen,omitempty"`
 	// One request per key goes upstream; the others wait up to lockTimeout
 	// (default "5s") for its response.
 	Lock        bool   `json:"lock,omitempty"`
@@ -3206,7 +3225,7 @@ func Refs(r Resource) []Ref {
 			add(CertificateKind, "spec.tls.defaultCertificate", t.DefaultCertificate)
 		}
 	case *Policy:
-		if f := r.Spec.ForwardAuth; f != nil {
+		if f := r.Spec.ForwardAuth; f != nil && f.Upstream != "" {
 			add(UpstreamKind, "spec.forwardAuth.upstream", f.Upstream)
 		}
 		if g := r.Spec.GlobalRateLimit; g != nil {

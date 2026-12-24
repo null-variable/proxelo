@@ -1,9 +1,10 @@
 package nginx
 
 import (
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -39,6 +40,22 @@ func (c *converter) realIPPolicy(r *model.RealIPPolicy) string {
 		return ""
 	}
 	return c.policy("real-ip", model.PolicySpec{Type: model.PolicyRealIP, RealIP: r})
+}
+
+// off is the enabled field of policies that remove an inherited one.
+var off = false
+
+// lockedUsers stands in for the users of a missing or empty
+// auth_basic_user_file, with which nginx refuses everyone: no password has
+// this hash.
+var lockedUsers = []model.BasicUser{{Name: "nobody", Hash: "{SHA}AAAAAAAAAAAAAAAAAAAAAAAAAAA="}}
+
+// lockedKeys is a key set no token is signed with, for auth_jwt whose keys
+// are not known: its one key is random.
+func lockedKeys() string {
+	k := make([]byte, 32)
+	_, _ = rand.Read(k)
+	return `{"keys":[{"kty":"oct","k":"` + base64.RawURLEncoding.EncodeToString(k) + `"}]}`
 }
 
 // scopePolicies returns the policies a level adds over its parent. A route
@@ -117,21 +134,29 @@ func (c *converter) scopePolicies(s *scope, parent scope) []string {
 	}
 	if s.basicRealm != "" && len(s.basicUsers) > 0 && (s.basicRealm != parent.basicRealm || !slices.Equal(s.basicUsers, parent.basicUsers)) {
 		out = append(out, c.policy("basic-auth", model.PolicySpec{Type: model.PolicyBasicAuth, BasicAuth: &model.BasicAuthPolicy{Realm: s.basicRealm, Users: s.basicUsers}}))
+	} else if s.basicRealm == "" && parent.basicRealm != "" && len(parent.basicUsers) > 0 {
+		out = append(out, c.policy("basic-auth-off", model.PolicySpec{Type: model.PolicyBasicAuth, BasicAuth: &model.BasicAuthPolicy{Enabled: &off, Users: []model.BasicUser{}}}))
 	}
-	if s.jwtRealm != "" && (s.jwt.JWKS != "" || s.jwt.JWKSURL != "") && (s.jwtRealm != parent.jwtRealm || fmt.Sprintf("%+v", s.jwt) != fmt.Sprintf("%+v", parent.jwt)) {
+	if s.jwtRealm != "" && (s.jwtRealm != parent.jwtRealm || fmt.Sprintf("%+v", s.jwt) != fmt.Sprintf("%+v", parent.jwt)) {
 		j := s.jwt
 		j.Realm = s.jwtRealm
+		if j.JWKS == "" && j.JWKSURL == "" {
+			j.JWKS = lockedKeys()
+		}
 		out = append(out, c.policy("jwt", model.PolicySpec{Type: model.PolicyJWT, JWT: &j}))
+	} else if s.jwtRealm == "" && parent.jwtRealm != "" {
+		out = append(out, c.policy("jwt-off", model.PolicySpec{Type: model.PolicyJWT, JWT: &model.JWTPolicy{Enabled: &off}}))
 	}
 	if s.oidc != "" && s.oidc != parent.oidc {
 		o := *c.oidcProviders[s.oidc]
 		out = append(out, c.policy("oidc-"+s.oidc, model.PolicySpec{Type: model.PolicyOIDC, OIDC: &o}))
+	} else if s.oidc == "" && parent.oidc != "" {
+		out = append(out, c.policy("oidc-off", model.PolicySpec{Type: model.PolicyOIDC, OIDC: &model.OIDCPolicy{Enabled: &off}}))
 	}
 	if s.accessLog != nil && (parent.accessLog == nil || *s.accessLog != *parent.accessLog) {
 		l := *s.accessLog
 		out = append(out, c.policy("log-"+strings.Trim(l.Path, "/"), model.PolicySpec{Type: model.PolicyAccessLog, AccessLog: &l}))
 	} else if s.logOff && !parent.logOff {
-		off := false
 		out = append(out, c.policy("log-off", model.PolicySpec{Type: model.PolicyAccessLog, AccessLog: &model.AccessLogPolicy{Path: "stdout", Enabled: &off}}))
 	}
 	if s.gzip != nil && (parent.gzip == nil || fmt.Sprintf("%+v", *s.gzip) != fmt.Sprintf("%+v", *parent.gzip)) {
@@ -165,7 +190,6 @@ func (c *converter) filtersPolicy(s, parent scope) (*model.FiltersPolicy, bool) 
 	if s.ssiOn != parent.ssiOn || s.ssiOn && !same(s.ssi, parent.ssi) {
 		ssi := s.ssi
 		if !s.ssiOn {
-			off := false
 			ssi = model.SSIFilter{Enabled: &off}
 		}
 		f.SSI = &ssi
@@ -339,17 +363,11 @@ func (c *converter) cacheDirective(d *Directive, u *upstreamSettings, rest strin
 	case "cache_min_uses":
 		k.MinUses = atou(firstArg(a))
 	case "cache_bypass", "no_cache":
-		expr := varsExpr(a)
-		if expr == "" {
-			c.note(d, importer.Unsupported, "only $arg_, $http_, $cookie_ and request variables such as $request_method become conditions")
-			return
-		}
 		if rest == "cache_bypass" {
-			k.Bypass = expr
+			k.BypassWhen = slices.Clone(a)
 		} else {
-			k.NoStore = expr
+			k.NoStoreWhen = slices.Clone(a)
 		}
-		note = "becomes a CEL condition: set when the variables are non-empty"
 	case "cache_lock":
 		k.Lock = firstArg(a) == "on"
 	case "cache_lock_timeout":
@@ -396,7 +414,6 @@ func (c *converter) cacheDirective(d *Directive, u *upstreamSettings, rest strin
 func (c *converter) cachePolicy(s *scope, m upstreamModule) string {
 	id := c.moduleCache(s.up[m])
 	if id == "" && s.cacheIn != "" {
-		off := false
 		id = c.policy("cache-off", model.PolicySpec{Type: model.PolicyCache, Cache: &model.CachePolicy{Enabled: &off}})
 	}
 	if id == s.cacheIn {
@@ -412,55 +429,13 @@ func (c *converter) moduleCache(u upstreamSettings) string {
 	}
 	p := cloneCache(*c.cacheZones[u.cacheZone])
 	k := u.cache
-	p.Key, p.Valid, p.Methods, p.MinUses, p.Bypass, p.NoStore = k.Key, k.Valid, k.Methods, k.MinUses, k.Bypass, k.NoStore
+	p.Key, p.Valid, p.Methods, p.MinUses, p.BypassWhen, p.NoStoreWhen = k.Key, k.Valid, k.Methods, k.MinUses, k.BypassWhen, k.NoStoreWhen
 	p.Lock, p.LockTimeout, p.UseStale, p.BackgroundUpdate = k.Lock, k.LockTimeout, k.UseStale, k.BackgroundUpdate
 	p.Revalidate, p.KeepHead, p.Ignore, p.Slice = k.Revalidate, k.KeepHead, k.Ignore, k.Slice
 	if p.BackgroundUpdate && !slices.Contains(p.UseStale, "updating") {
 		p.BackgroundUpdate = false
 	}
 	return c.policy("cache-"+u.cacheZone, model.PolicySpec{Type: model.PolicyCache, Cache: &p})
-}
-
-var cookieName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-
-// requestFields are the variables a CEL condition reads from request.
-var requestFields = map[string]string{
-	"request_method": "method", "uri": "path", "document_uri": "path", "request_uri": "uri", "args": "args",
-	"query_string": "args", "host": "host", "scheme": "scheme", "remote_addr": "remote_addr",
-}
-
-// varsExpr turns proxy_cache_bypass variables into a CEL condition that
-// holds when any is non-empty and not "0", as nginx tests them.
-func varsExpr(vars []string) string {
-	var parts []string
-	for _, v := range vars {
-		name, ok := strings.CutPrefix(v, "$")
-		if !ok {
-			return ""
-		}
-		var m, k string
-		switch {
-		case strings.HasPrefix(name, "arg_"):
-			m, k = "request.query", name[4:]
-		case strings.HasPrefix(name, "http_"):
-			m, k = "request.headers", strings.ReplaceAll(name[5:], "_", "-")
-		case strings.HasPrefix(name, "cookie_") && cookieName.MatchString(name[7:]):
-			// The cookie's value from the Cookie header: present, not
-			// empty and not "0".
-			parts = append(parts, fmt.Sprintf(`("cookie" in request.headers && request.headers["cookie"].matches(%q))`,
-				`(^|;\s*)`+regexp.QuoteMeta(name[7:])+`=([^0;]|0[^;])`))
-			continue
-		default:
-			field, ok := requestFields[name]
-			if !ok {
-				return ""
-			}
-			parts = append(parts, fmt.Sprintf(`(request.%[1]s != "" && request.%[1]s != "0")`, field))
-			continue
-		}
-		parts = append(parts, fmt.Sprintf(`(%[2]q in %[1]s && %[1]s[%[2]q] != "" && %[1]s[%[2]q] != "0")`, m, k))
-	}
-	return strings.Join(parts, " || ")
 }
 
 // inherit is nginx's merge of an add_header or add_trailer list (own, set

@@ -187,7 +187,12 @@ func (st *site) effective(all []*model.Policy) effect {
 			}
 			a.Rules = append(a.Rules, accessRules(p.Spec.IPAccess)...)
 		case model.PolicyBasicAuth:
-			if b := p.Spec.BasicAuth; b != nil {
+			b := p.Spec.BasicAuth
+			if b != nil && b.Enabled != nil && !*b.Enabled {
+				a.BasicAuth = nil
+				continue
+			}
+			if b != nil {
 				ba := &snapshotv1.BasicAuth{Realm: b.Realm}
 				for _, u := range b.Users {
 					ba.Users = append(ba.Users, &snapshotv1.BasicUser{Name: u.Name, Hash: u.Hash})
@@ -199,7 +204,12 @@ func (st *site) effective(all []*model.Policy) effect {
 		case model.PolicyGlobalRateLimit:
 			a.GlobalRateLimit = st.globalRateLimit(p)
 		case model.PolicyJWT:
-			if j := p.Spec.JWT; j != nil {
+			j := p.Spec.JWT
+			if j != nil && j.Enabled != nil && !*j.Enabled {
+				a.Jwt = nil
+				continue
+			}
+			if j != nil {
 				a.Jwt = &snapshotv1.Jwt{
 					Realm: j.Realm, Token: j.Token, Jwks: []byte(j.JWKS), JwksUrl: j.JWKSURL,
 					KeyCacheS: seconds(j.KeyCache), Issuer: j.Issuer, Audiences: j.Audiences, LeewayS: seconds(j.Leeway),
@@ -210,7 +220,12 @@ func (st *site) effective(all []*model.Policy) effect {
 				a.Wasm = append(a.Wasm, f)
 			}
 		case model.PolicyOIDC:
-			if o := p.Spec.OIDC; o != nil {
+			o := p.Spec.OIDC
+			if o != nil && o.Enabled != nil && !*o.Enabled {
+				a.Oidc = nil
+				continue
+			}
+			if o != nil {
 				a.Oidc = &snapshotv1.Oidc{
 					Issuer: o.Issuer, ClientId: o.ClientID, ClientSecret: o.ClientSecret, RedirectUri: o.RedirectURI,
 					Scopes: o.Scopes, Cookie: o.Cookie, SessionTimeoutS: seconds(o.SessionTimeout),
@@ -333,7 +348,7 @@ func (st *site) globalRateLimit(p *model.Policy) *snapshotv1.GlobalRateLimit {
 
 func (st *site) forwardAuth(p *model.Policy) *snapshotv1.ForwardAuth {
 	f := p.Spec.ForwardAuth
-	if f == nil {
+	if f == nil || f.Enabled != nil && !*f.Enabled {
 		return nil
 	}
 	ui, ok := st.upstreams.resolve(st.c, fmt.Sprintf("policies[%s].spec.forwardAuth.upstream", p.ID), "upstream", f.Upstream)
@@ -353,6 +368,12 @@ func (st *site) forwardAuth(p *model.Policy) *snapshotv1.ForwardAuth {
 	}
 	for _, h := range f.RequestHeaders {
 		out.RequestHeaders = append(out.RequestHeaders, strings.ToLower(h))
+	}
+	for _, set := range f.Sets {
+		if !slices.Contains(st.snap.Variables, set.Variable) {
+			st.snap.Variables = append(st.snap.Variables, set.Variable)
+		}
+		out.Sets = append(out.Sets, &snapshotv1.RewriteSet{Name: set.Variable, Value: set.Value})
 	}
 	return out
 }
@@ -464,6 +485,7 @@ func (st *site) cache(pols []*model.Policy) *snapshotv1.Cache {
 	}
 	out := &snapshotv1.Cache{
 		Zone: zi, Key: c.Key, Methods: c.Methods, MinUses: c.MinUses, Bypass: c.Bypass, NoStore: c.NoStore,
+		BypassWhen: c.BypassWhen, NoStoreWhen: c.NoStoreWhen,
 		Lock: c.Lock, LockTimeoutMs: millis(c.LockTimeout), BackgroundUpdate: c.BackgroundUpdate,
 		Revalidate: c.Revalidate, KeepHead: c.KeepHead,
 	}

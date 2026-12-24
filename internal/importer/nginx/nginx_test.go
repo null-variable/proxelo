@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -257,8 +256,8 @@ http {
 		len(cache.Valid) != 2 || cache.Valid[0].Time != "1s" || !cache.Lock || !cache.BackgroundUpdate {
 		t.Errorf("cache: %+v", cache)
 	}
-	if want := `("pragma" in request.headers && request.headers["pragma"] != "" && request.headers["pragma"] != "0")`; !strings.HasPrefix(cache.Bypass, want) {
-		t.Errorf("bypass: %s", cache.Bypass)
+	if want := []string{"$http_pragma", "$arg_nocache"}; !slices.Equal(cache.BypassWhen, want) {
+		t.Errorf("bypassWhen: %q", cache.BypassWhen)
 	}
 	snap, err := compile.Compile(cfg, 1)
 	if err != nil {
@@ -3535,22 +3534,99 @@ stream {
 	}
 }
 
-func TestCacheBypassConditions(t *testing.T) {
-	got := varsExpr([]string{"$cookie_nocache", "$request_method", "$arg_x"})
-	want := `("cookie" in request.headers && request.headers["cookie"].matches("(^|;\\s*)nocache=([^0;]|0[^;])")) || (request.method != "" && request.method != "0") || ("x" in request.query && request.query["x"] != "" && request.query["x"] != "0")`
-	if got != want {
-		t.Fatalf("got  %s\nwant %s", got, want)
+// TestCacheConditions: the arguments stay templates, so set and map
+// variables and the upstream's headers work as in nginx.
+func TestCacheConditions(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    proxy_cache_path /var/cache/nginx keys_zone=c:1m;
+    map $http_cookie $logged_in { default 0; ~session 1; }
+    server {
+        listen 80;
+        location / {
+            set $skip 0;
+            if ($request_method = POST) { set $skip 1; }
+            proxy_cache c;
+            proxy_cache_bypass $skip $logged_in;
+            proxy_no_cache $skip $upstream_http_x_private;
+            proxy_pass http://10.0.0.1;
+        }
+    }
+}`,
+	})
+	var cache *model.CachePolicy
+	for _, p := range cfg.Policies {
+		if p.Spec.Cache != nil {
+			cache = p.Spec.Cache
+		}
+		if es := model.Validate(p); es != nil {
+			t.Errorf("%s: %v", p.Name, es)
+		}
 	}
-	if err := model.CheckExpr(got); err != nil {
-		t.Fatal(err)
+	if cache == nil || !slices.Equal(cache.BypassWhen, []string{"$skip", "$logged_in"}) ||
+		!slices.Equal(cache.NoStoreWhen, []string{"$skip", "$upstream_http_x_private"}) {
+		t.Fatalf("cache = %+v", cache)
 	}
-	if varsExpr([]string{"$upstream_cache_status"}) != "" {
-		t.Error("a response variable became a condition")
+	for _, e := range rep.Entries {
+		if (e.Directive == "proxy_cache_bypass" || e.Directive == "proxy_no_cache") && e.Class != importer.Converted {
+			t.Errorf("%s = %s %s", e.Directive, e.Class, e.Note)
+		}
 	}
-	re := regexp.MustCompile(`(^|;\s*)nocache=([^0;]|0[^;])`)
-	for h, want := range map[string]bool{"nocache=1": true, "a=b; nocache=yes": true, "nocache=0": false, "nocache=": false, "xnocache=1": false, "nocache=01": true} {
-		if re.MatchString(h) != want {
-			t.Errorf("%q: %v", h, !want)
+}
+
+func TestPassHasURI(t *testing.T) {
+	for target, want := range map[string]bool{
+		"http://app":                 false,
+		"http://app/":                true,
+		"https://app/x":              true,
+		"http://unix:/run/a.sock":    false,
+		"http://unix:/run/a.sock:/x": true,
+		"http://$backend/x":          false,
+	} {
+		if got := passHasURI(target); got != want {
+			t.Errorf("%s = %v", target, got)
+		}
+	}
+}
+
+// TestPassInsideIf: every *_pass nginx allows inside if becomes the
+// action of the if's route.
+func TestPassInsideIf(t *testing.T) {
+	cfg, rep := convert(t, Files{
+		"/etc/nginx/nginx.conf": `events {}
+http {
+    upstream app { server 10.0.0.1:80; }
+    server {
+        listen 80;
+        location / {
+            memcached_key $uri;
+            if ($http_x_grpc) { grpc_pass grpc://app; }
+            if ($http_x_mem) { memcached_pass app; }
+            if ($http_x_tunnel) { tunnel_pass app; }
+            proxy_pass http://app;
+        }
+    }
+}`,
+	})
+	got := map[model.ActionType]*model.Route{}
+	for _, r := range cfg.Routes {
+		got[r.Spec.Action.Type] = r
+		if es := model.Validate(r); es != nil {
+			t.Errorf("%s: %v", r.Name, es)
+		}
+	}
+	for _, want := range []model.ActionType{model.ActionProxy, model.ActionGrpc, model.ActionMemcached, model.ActionTunnel} {
+		if got[want] == nil {
+			t.Errorf("no %s route", want)
+		}
+	}
+	if m := got[model.ActionMemcached]; m != nil && m.Spec.Action.Memcached.Key != "$uri" {
+		t.Errorf("memcached = %+v", m.Spec.Action.Memcached)
+	}
+	for _, e := range rep.Entries {
+		if strings.HasSuffix(e.Directive, "_pass") && e.Class != importer.Converted {
+			t.Errorf("%s = %s %s", e.Directive, e.Class, e.Note)
 		}
 	}
 }

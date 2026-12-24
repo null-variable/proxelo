@@ -1,0 +1,40 @@
+directives: [proxy_cache_path, proxy_cache, proxy_cache_key, proxy_cache_valid, proxy_cache_bypass, proxy_no_cache]
+requests:
+  # Stored, served, not bypassed by "0" or "", bypassed by anything else.
+  - {target: /bypass/a, headers: {Host: example.com}}
+  - {target: /bypass/a, headers: {Host: example.com}}
+  - {target: "/bypass/a?fresh=0", headers: {Host: example.com}}
+  - {target: "/bypass/a?fresh=", headers: {Host: example.com}}
+  - {target: "/bypass/a?fresh=1", headers: {Host: example.com}}
+  - {target: "/bypass/a?fresh=00", headers: {Host: example.com}}
+  - {target: /bypass/a, headers: {Host: example.com, X-Fresh: "yes"}}
+  # A bypassed answer is stored in place of the old one.
+  - {target: /bypass/a, headers: {Host: example.com}}
+  # Not stored for the query, nor for the response's own header.
+  - {target: "/skip/a?skip=1", headers: {Host: example.com}}
+  - {target: "/skip/a?skip=0", headers: {Host: example.com}}
+  - {target: "/skip/a?skip=1", headers: {Host: example.com}}
+  - {target: /skip/b, headers: {Host: example.com, X-Echo-Header: "X-Private: 1"}}
+  - {target: /skip/b, headers: {Host: example.com, X-Echo-Header: "X-Private: 0"}}
+  - {target: /skip/b, headers: {Host: example.com}}
+  - {target: "/both/a?fresh=1", headers: {Host: example.com}}
+  - {target: /both/a, headers: {Host: example.com}}
+  - {target: "/both/a?fresh=1", headers: {Host: example.com}}
+  - {target: /both/a, headers: {Host: example.com}}
+  # A stored response takes a Range only with the upstream's Accept-Ranges.
+  - {target: /bypass/a, headers: {Host: example.com, Range: bytes=1-3}}
+  - {target: /bypass/r, headers: {Host: example.com, X-Echo-Header: "Accept-Ranges: bytes"}}
+  - {target: /bypass/r, headers: {Host: example.com, Range: bytes=1-3}}
+  - {target: /bypass/r, headers: {Host: example.com, Range: bytes=100000-}}
+  - {target: /bypass/r, headers: {Host: example.com}}
+  # Not stored yet: the whole response is stored, the range answered.
+  - {target: /bypass/m, headers: {Host: example.com, Range: bytes=1-3, X-Echo-Header: "Accept-Ranges: bytes"}}
+  - {target: /bypass/m, headers: {Host: example.com}}
+  # A 416 stores nothing.
+  - {target: /bypass/u, headers: {Host: example.com, Range: bytes=100000-, X-Echo-Header: "Accept-Ranges: bytes"}}
+  - {target: /bypass/u, headers: {Host: example.com}}
+  # Kept out by proxy_no_cache, the range still counts; by its headers, not.
+  - {target: "/skip/r?skip=1", headers: {Host: example.com, Range: bytes=1-3, X-Echo-Header: "Accept-Ranges: bytes"}}
+  - {target: /skip/r, headers: {Host: example.com, Range: bytes=1-3, X-Echo-Header: "Accept-Ranges: bytes|Cache-Control: no-store"}}
+  - {target: /bypass/n, headers: {Host: example.com, Range: bytes=1-3}}
+  - {target: /bypass/n, headers: {Host: example.com}}

@@ -1,0 +1,17 @@
+directives: [auth_request, auth_request_set, auth_basic, auth_basic_user_file]
+requests:
+  - {target: /in/a, headers: {Host: example.com, X-Echo-Header: "X-User: al"}}
+  - {target: /in/b, headers: {Host: example.com}}
+  - {target: /in/c, headers: {Host: example.com, X-Echo-Status: "401"}}
+  - {target: /in/d, headers: {Host: example.com, X-Echo-Status: "403"}}
+  - {target: /own/a, headers: {Host: example.com, X-Echo-Header: "X-User: al|X-Who: bo"}}
+  - {target: /own/b, headers: {Host: example.com, X-Echo-Status: "403"}}
+  # Turned off: the 403 is the upstream's own.
+  - {target: /off/a, headers: {Host: example.com}}
+  - {target: /off/b, headers: {Host: example.com, X-Echo-Status: "403"}}
+  - {target: /basic/a, headers: {Host: example.com}}
+  # alice:secret, alice:wrong
+  - {target: /basic/b, headers: {Host: example.com, Authorization: Basic YWxpY2U6c2VjcmV0}}
+  - {target: /basic/c, headers: {Host: example.com, Authorization: Basic YWxpY2U6d3Jvbmc=}}
+  - {target: /basic/open/a, headers: {Host: example.com}}
+  - {target: /_check, headers: {Host: example.com}}

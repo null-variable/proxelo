@@ -399,6 +399,11 @@
       "type": "object",
       "description": "BasicAuthPolicy is nginx auth_basic with the users inline. The closest policy applies.",
       "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "False removes the one inherited; the other fields are then unused.",
+          "x-nullable": true
+        },
         "realm": {
           "type": "string"
         },
@@ -410,6 +415,7 @@
         }
       },
       "x-order": [
+        "enabled",
         "realm",
         "users"
       ],
@@ -550,6 +556,13 @@
           "type": "string",
           "description": "CEL expressions over request, as route matches. Bypass answers from the upstream and still stores (proxy_cache_bypass); noStore does not store (proxy_no_cache)."
         },
+        "bypassWhen": {
+          "type": "array",
+          "description": "Templates with the same effects, each true when it expands to something other than \"\" and \"0\", as nginx tests the arguments of proxy_cache_bypass and proxy_no_cache. noStoreWhen is expanded once the upstream has answered, so it can use $upstream_http_*.",
+          "items": {
+            "type": "string"
+          }
+        },
         "enabled": {
           "type": "boolean",
           "description": "False turns caching off for the routes it applies to (proxy_cache off); the other settings are then unused.",
@@ -613,6 +626,12 @@
         "noStore": {
           "type": "string"
         },
+        "noStoreWhen": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "path": {
           "type": "string",
           "description": "Directory of the entries. Relative or empty: under the proxy data directory in proxy/cache, named after the policy ID by default."
@@ -652,6 +671,8 @@
         "minUses",
         "bypass",
         "noStore",
+        "bypassWhen",
+        "noStoreWhen",
         "lock",
         "lockTimeout",
         "useStale",
@@ -1420,6 +1441,11 @@
             "type": "string"
           }
         },
+        "enabled": {
+          "type": "boolean",
+          "description": "False removes the one inherited; the other fields are then unused.",
+          "x-nullable": true
+        },
         "failureModeAllow": {
           "type": "boolean",
           "description": "Let requests through when the check fails or is late."
@@ -1450,6 +1476,13 @@
             "type": "string"
           }
         },
+        "sets": {
+          "type": "array",
+          "description": "Variables set in order once the service has answered, whatever its answer (nginx auth_request_set). In the values $upstream_http_*, $upstream_cookie_* and $upstream_status are those of the service's answer. Not with grpc or in a site's preRouting.",
+          "items": {
+            "$ref": "#/$defs/RewriteSet"
+          }
+        },
         "timeout": {
           "type": "string",
           "description": "Default 60s."
@@ -1464,6 +1497,7 @@
         }
       },
       "x-order": [
+        "enabled",
         "upstream",
         "uri",
         "timeout",
@@ -1474,7 +1508,8 @@
         "maxBody",
         "failureModeAllow",
         "original",
-        "passDenial"
+        "passDenial",
+        "sets"
       ],
       "required": [
         "upstream"
@@ -2558,6 +2593,11 @@
             "type": "string"
           }
         },
+        "enabled": {
+          "type": "boolean",
+          "description": "False removes the one inherited; the other fields are then unused.",
+          "x-nullable": true
+        },
         "issuer": {
           "type": "string"
         },
@@ -2587,6 +2627,7 @@
         }
       },
       "x-order": [
+        "enabled",
         "realm",
         "token",
         "jwks",
@@ -3477,6 +3518,11 @@
           "type": "string",
           "description": "Session cookie name. Default \"proxelo_oidc\"."
         },
+        "enabled": {
+          "type": "boolean",
+          "description": "False removes the one inherited; the other fields are then unused.",
+          "x-nullable": true
+        },
         "issuer": {
           "type": "string",
           "description": "The provider, found through <issuer>/.well-known/openid-configuration."
@@ -3505,6 +3551,7 @@
         }
       },
       "x-order": [
+        "enabled",
         "issuer",
         "clientId",
         "clientSecret",

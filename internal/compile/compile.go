@@ -209,6 +209,10 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 				c.add(fmt.Sprintf("%s.preRouting[%d]", base, i), "%s policy %q does not apply before routing; use forwardAuth", p.Spec.Type, p.ID)
 				continue
 			}
+			if f := p.Spec.ForwardAuth; f != nil && len(f.Sets) > 0 {
+				c.add(fmt.Sprintf("%s.preRouting[%d]", base, i), "policy %q has sets, which do not apply before routing", p.ID)
+				continue
+			}
 			if f := st.forwardAuth(p); f != nil {
 				out.ForwardAuths = append(out.ForwardAuths, f)
 			}

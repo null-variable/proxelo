@@ -1,0 +1,30 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"],
+      "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_bypass", "rt_skip", "rt_both"], "policies": ["pol_status"]}}
+  ],
+  "routes": [
+    {"id": "rt_bypass", "name": "bypass", "spec": {"match": {"path": {"type": "prefix", "value": "/bypass/"}}, "policies": ["pol_bypass"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_skip", "name": "skip", "spec": {"match": {"path": {"type": "prefix", "value": "/skip/"}}, "policies": ["pol_skip"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_both", "name": "both", "spec": {"match": {"path": {"type": "prefix", "value": "/both/"}}, "policies": ["pol_both"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}}
+  ],
+  "upstreams": [
+    {"id": "up_backend", "name": "backend", "spec": {"targets": [{"address": "127.0.0.1:18481"}]}}
+  ],
+  "policies": [
+    {"id": "pol_status", "name": "status", "spec": {"type": "headers", "headers": {"response": {"set": {"X-Cache": "$upstream_cache_status"}}}}},
+    {"id": "pol_bypass", "name": "bypass", "spec": {"type": "cache", "cache": {"path": "/tmp/cond-cache-1", "key": "$uri",
+      "valid": [{"statuses": ["200"], "time": "1m"}], "bypassWhen": ["$arg_fresh", "$http_x_fresh"]}}},
+    {"id": "pol_skip", "name": "skip", "spec": {"type": "cache", "cache": {"path": "/tmp/cond-cache-2", "key": "$uri",
+      "valid": [{"statuses": ["200"], "time": "1m"}], "noStoreWhen": ["$arg_skip", "$upstream_http_x_private"]}}},
+    {"id": "pol_both", "name": "both", "spec": {"type": "cache", "cache": {"path": "/tmp/cond-cache-3", "key": "$uri",
+      "valid": [{"statuses": ["200"], "time": "1m"}], "bypassWhen": ["$arg_fresh"], "noStoreWhen": ["$arg_fresh"]}}}
+  ]
+}

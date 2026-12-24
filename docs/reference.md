@@ -191,10 +191,13 @@ takes longer than `timeout` (20ms) lets the request through unless
 `failureModeDeny`. `proxelo_global_rate_limit_total{result}` counts the
 answers; `ipAccess` allow
 and deny rules, the first match deciding; `basicAuth` with inline users
-hashed by htpasswd or openssl passwd; and `forwardAuth`, which asks an
+hashed by htpasswd or openssl passwd (`enabled: false` on a route turns an
+inherited `basicAuth`, `jwt`, `oidc` or `forwardAuth` off); and `forwardAuth`, which asks an
 upstream about each request as auth_request does and can copy its response
 headers upstream. With `passDenial` the client gets the service's own
-answer, such as a redirect to a login page, `original` checks with the
+answer, such as a redirect to a login page, `sets` sets variables from the
+answer as auth_request_set does (`$upstream_http_<name>`,
+`$upstream_status`), `original` checks with the
 client's method and Host, `maxBody` sends the body along (413 past it),
 `limitHeaders` sends only `requestHeaders`, and `failureModeAllow` lets
 requests through when the check fails. With `grpc` the service is an Envoy
@@ -231,7 +234,9 @@ policy is one zone on the proxy's disk (`<data>/proxy/cache/<policy>` unless
 `valid` times by status, Cache-Control, Expires and X-Accel-Expires,
 `lock`, `useStale` (including stale-while-revalidate and stale-if-error),
 `backgroundUpdate`, `revalidate`, `bypass` and `noStore` as CEL conditions,
-and `minUses`. A microcache is `valid: [{time: "1s"}]` with `lock` and
+`bypassWhen` and `noStoreWhen` as lists of templates, true when one expands to
+something other than `""` and `"0"` (`proxy_cache_bypass`, `proxy_no_cache`;
+`noStoreWhen` can use `$upstream_http_*`), and `minUses`. A microcache is `valid: [{time: "1s"}]` with `lock` and
 `useStale: ["updating"]`. Upstream responses are tagged with their
 `Cache-Tag` header for purges; `$upstream_cache_status` names the outcome.
 

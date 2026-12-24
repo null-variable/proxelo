@@ -204,6 +204,8 @@ type srv struct {
 	named map[string]string
 	// Routes whose error pages or try_files name a location to resolve.
 	pending []func()
+	// Where this server's routes start in the configuration's.
+	firstRoute int
 	// TLS settings for its listeners.
 	tls       model.ListenerTLS
 	tlsSet    bool
@@ -269,7 +271,7 @@ func (c *converter) inheritTLS(s *srv) {
 
 func (c *converter) server(d *Directive, sc scope) {
 	site := &model.Site{}
-	s := &srv{site: site, named: map[string]string{}}
+	s := &srv{site: site, named: map[string]string{}, firstRoute: len(c.cfg.Routes)}
 	var locations []*Directive
 	var listens []listen
 	names := []string{}
@@ -417,6 +419,8 @@ func (c *converter) server(d *Directive, sc scope) {
 	// routes add theirs.
 	site.Spec.Policies = append(site.Spec.Policies, c.httpPolicies...)
 	site.Spec.Policies = append(site.Spec.Policies, c.scopePolicies(&sc, c.httpScope)...)
+	// The http level's auth_request too: its URI is served by this server.
+	c.authPolicy(s, &site.Spec.Policies, sc, scope{})
 	site.Spec.BodyEarlyRead = slices.Clone(sc.earlyRead)
 	for _, l := range locations {
 		if id := c.location(s, l, sc); id != "" {
@@ -829,7 +833,7 @@ func (c *converter) rewriteStep(e *Directive, block func([]*Directive) string) (
 // rewrite module's are handled by rewriteStep.
 func ifDirective(name string) bool {
 	switch name {
-	case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass",
+	case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass", "tunnel_pass",
 		"add_header", "add_trailer", "add_header_inherit", "add_trailer_inherit", "expires", "root", "error_page", "access_log", "gzip", "limit_rate", "limit_rate_after",
 		"charset", "source_charset", "override_charset", "ssi", "sendfile", "rewrite_log", "uninitialized_variable_warn":
 		return true
@@ -981,7 +985,12 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	var action *model.Action
 	var tryFiles []string
 	var proxyPass, fastcgiPass, uwsgiPass, scgiPass, grpcPass, memcachedPass, tunnelPass *Directive
-	var memcachedKey string
+	memcachedKey := ""
+	for _, e := range d.Block {
+		if e.Name == "memcached_key" {
+			memcachedKey = firstArg(e.Args)
+		}
+	}
 	stubStatus, emptyGif := false, false
 	// if blocks converted so far, to name their routes.
 	ifs := 0
@@ -1043,7 +1052,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			ifs++
 			n := ifs
 			if rw, ok := c.rewriteStep(e, func(body []*Directive) string {
-				return c.ifBlock(s, body, sc, r, n)
+				return c.ifBlock(s, body, sc, r, n, memcachedKey)
 			}); ok {
 				r.Spec.Rewrite = append(r.Spec.Rewrite, rw)
 			}
@@ -1053,7 +1062,6 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			sc.alias = firstArg(a)
 			c.note(e, importer.Converted, "")
 		case "memcached_key":
-			memcachedKey = firstArg(a)
 			c.note(e, importer.Converted, "")
 		default:
 			if !c.common(e, &sc) {
@@ -1075,17 +1083,11 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	case scgiPass != nil:
 		action = c.gatewayPass(scgiPass, model.GatewaySCGI, sc)
 	case grpcPass != nil:
-		if up, ok := c.passUpstream(grpcPass, &sc.up[modGrpc].ssl, "grpc://", "grpcs://"); ok {
-			p := c.proxyBase(up, sc, modGrpc)
-			action = &model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: p}}
-		}
+		action = c.grpcPass(grpcPass, sc)
 	case tunnelPass != nil:
 		action = c.tunnelPass(tunnelPass, sc)
 	case memcachedPass != nil:
-		if up, ok := c.passUpstream(memcachedPass, nil, ""); ok {
-			p := c.proxyBase(up, sc, modMemcached)
-			action = &model.Action{Type: model.ActionMemcached, Memcached: &model.MemcachedAction{ProxyAction: p, Key: memcachedKey, GzipFlag: sc.up[modMemcached].gzipFlag}}
-		}
+		action = c.memcachedPass(memcachedPass, memcachedKey, sc)
 	}
 	if action == nil {
 		a := c.staticAction(sc)
@@ -1126,9 +1128,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			r.Spec.Policies = append(r.Spec.Policies, id)
 		}
 	}
-	if f := sc.authRequest; f != "" && f != parentScope.authRequest {
-		s.pending = append(s.pending, func() { c.forwardAuth(s, r, f) })
-	}
+	c.authPolicy(s, &r.Spec.Policies, sc, parentScope)
 	for _, ch := range children {
 		if m.Type != model.PathPrefix && m.Type != model.PathPrefixPriority {
 			c.note(ch, importer.Unsupported, "nested locations only under prefix locations")
@@ -1151,14 +1151,14 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 // As in nginx the if inherits the location's settings; a *_pass inside it
 // becomes its action, otherwise it takes the location's (a static one with
 // the if's root). n numbers the ifs of the location.
-func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.Route, n int) string {
+func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.Route, n int, memcachedKey string) string {
 	sc := parent.clone()
 	sc.http = model.HTTPSettings{}
 	r := c.newRoute(fmt.Sprintf("%s-if-%d", loc.Name, n), loc.Spec.Match.Path)
 	var pass *Directive
 	for _, e := range body {
 		switch e.Name {
-		case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass":
+		case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass", "tunnel_pass":
 			pass = e
 		default:
 			if !c.common(e, &sc) {
@@ -1168,7 +1168,7 @@ func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.
 	}
 	var action *model.Action
 	// nginx: a *_pass inside if cannot have a URI part.
-	if pass != nil && strings.Contains(strings.TrimPrefix(strings.TrimPrefix(firstArg(pass.Args), "https://"), "http://"), "/") {
+	if pass != nil && pass.Name == "proxy_pass" && passHasURI(firstArg(pass.Args)) {
 		c.note(pass, importer.Unsupported, "a URI part is not allowed inside if")
 		pass = nil
 	}
@@ -1182,8 +1182,12 @@ func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.
 			action = c.gatewayPass(pass, model.GatewayUwsgi, sc)
 		case "scgi_pass":
 			action = c.gatewayPass(pass, model.GatewaySCGI, sc)
-		default:
-			c.note(pass, importer.Unsupported, "inside if")
+		case "grpc_pass":
+			action = c.grpcPass(pass, sc)
+		case "memcached_pass":
+			action = c.memcachedPass(pass, memcachedKey, sc)
+		case "tunnel_pass":
+			action = c.tunnelPass(pass, sc)
 		}
 	}
 	r.Spec.HTTP = s.http(sc)
@@ -1463,6 +1467,37 @@ func (c *converter) variablePass(d *Directive, sc scope) *model.Action {
 	return &model.Action{Type: model.ActionProxy, Proxy: &p}
 }
 
+// passHasURI reports whether a proxy_pass target has a URI part. nginx does
+// not look for one in a target with variables.
+func passHasURI(target string) bool {
+	if strings.Contains(target, "$") {
+		return false
+	}
+	_, rest, _ := strings.Cut(target, "://")
+	if sock, ok := strings.CutPrefix(rest, "unix:"); ok {
+		return strings.Contains(sock, ":")
+	}
+	return strings.Contains(rest, "/")
+}
+
+func (c *converter) grpcPass(d *Directive, sc scope) *model.Action {
+	up, ok := c.passUpstream(d, &sc.up[modGrpc].ssl, "grpc://", "grpcs://")
+	if !ok {
+		return nil
+	}
+	return &model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: c.proxyBase(up, sc, modGrpc)}}
+}
+
+func (c *converter) memcachedPass(d *Directive, key string, sc scope) *model.Action {
+	up, ok := c.passUpstream(d, nil, "")
+	if !ok {
+		return nil
+	}
+	return &model.Action{Type: model.ActionMemcached, Memcached: &model.MemcachedAction{
+		ProxyAction: c.proxyBase(up, sc, modMemcached), Key: key, GzipFlag: sc.up[modMemcached].gzipFlag,
+	}}
+}
+
 // tunnelPass converts tunnel_pass: without an argument the target is
 // $host:$request_port, the host the CONNECT names; one with variables goes
 // through the resolver's dynamic upstream, as proxy_pass with variables.
@@ -1579,36 +1614,86 @@ func (c *converter) gatewayPass(d *Directive, proto model.GatewayProtocol, sc sc
 	return &model.Action{Type: model.ActionGateway, Gateway: g}
 }
 
-// forwardAuth makes the forwardAuth policy of auth_request uri: the
-// location serving uri must proxy to an upstream.
-func (c *converter) forwardAuth(s *srv, r *model.Route, uri string) {
-	var check *model.Route
-	for _, x := range c.cfg.Routes {
-		if p := x.Spec.Match.Path; (p.Type == model.PathExact || p.Type == model.PathPrefix) && p.Value == uri && x.Spec.Action.Proxy != nil {
-			check = x
-		}
-	}
-	if check == nil {
+// authPolicy attaches what sc's auth_request changes over its parent's to
+// policies, once the server's locations are converted.
+func (c *converter) authPolicy(s *srv, policies *[]string, sc, parent scope) {
+	if sc.authRequest == parent.authRequest && (sc.authRequest == "" || slices.Equal(sc.authSets, parent.authSets)) {
 		return
 	}
-	// The subrequest goes upstream with the URI the check location's
-	// proxy_pass gives it.
-	target := uri
-	for _, rw := range check.Spec.Rewrite {
-		if re, err := regexp.Compile(rw.Regex); err == nil && re.MatchString(target) {
-			target = re.ReplaceAllString(target, strings.ReplaceAll(rw.Replacement, "$1", "${1}"))
+	s.pending = append(s.pending, func() {
+		*policies = append(*policies, c.forwardAuth(s, sc))
+	})
+}
+
+// forwardAuth returns the forwardAuth policy of sc's auth_request: the
+// location serving its URI must proxy to an upstream. When it does not, the
+// check cannot succeed, so that nothing nginx guards is served unguarded.
+func (c *converter) forwardAuth(s *srv, sc scope) string {
+	uri := sc.authRequest
+	if uri == "" {
+		return c.authPolicyFor("fa:off", "auth-off", model.ForwardAuthPolicy{Enabled: &off})
+	}
+	var check *model.Route
+	for _, x := range c.cfg.Routes[s.firstRoute:] {
+		switch p := x.Spec.Match.Path; p.Type {
+		case model.PathExact:
+			if p.Value == uri && (check == nil || check.Spec.Match.Path.Type != model.PathExact) {
+				check = x
+			}
+		case model.PathPrefix, model.PathPrefixPriority:
+			if strings.HasPrefix(uri, p.Value) && (check == nil ||
+				check.Spec.Match.Path.Type != model.PathExact && len(p.Value) > len(check.Spec.Match.Path.Value)) {
+				check = x
+			}
 		}
 	}
-	key := "fa:" + check.ID
+	f := model.ForwardAuthPolicy{URI: uri, Sets: sc.authSets}
+	key := "fa:none"
+	if check != nil && check.Spec.Action.Proxy != nil {
+		key = "fa:" + check.ID
+		f.Upstream = check.Spec.Action.Proxy.Upstream
+		// The subrequest goes upstream with the URI the check location's
+		// proxy_pass gives it.
+		for _, rw := range check.Spec.Rewrite {
+			if rw.Regex == "" {
+				continue
+			}
+			if re, err := regexp.Compile(rw.Regex); err == nil && re.MatchString(f.URI) {
+				f.URI = re.ReplaceAllString(f.URI, strings.ReplaceAll(rw.Replacement, "$1", "${1}"))
+			}
+		}
+	} else {
+		// Nothing listens on port 1.
+		id, ok := c.upstreams["fa:none"]
+		if !ok {
+			u := &model.Upstream{Meta: meta(model.UpstreamKind, c.name("upstreams", "auth-unavailable"))}
+			u.Spec.Targets = []model.Target{{Address: "127.0.0.1:1"}}
+			c.cfg.Upstreams = append(c.cfg.Upstreams, u)
+			id = u.ID
+			c.upstreams["fa:none"] = id
+		}
+		f.Upstream = id
+		d := sc.authDirective
+		for i := range c.report.Entries {
+			if e := &c.report.Entries[i]; e.File == d.File && e.Line == d.Line && e.Directive == d.Name {
+				e.Class = importer.Unsupported
+				e.Note = "the location of " + uri + " does not proxy to an upstream; requests get 500 until the forwardAuth policy has one"
+			}
+		}
+	}
+	return c.authPolicyFor(fmt.Sprintf("%s:%s:%q", key, uri, sc.authSets), "auth-"+strings.Trim(uri, "/"), f)
+}
+
+func (c *converter) authPolicyFor(key, name string, f model.ForwardAuthPolicy) string {
 	id, ok := c.policies[key]
 	if !ok {
-		p := &model.Policy{Meta: meta(model.PolicyKind, c.name("policies", "auth-"+strings.Trim(uri, "/")))}
-		p.Spec = model.PolicySpec{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: check.Spec.Action.Proxy.Upstream, URI: target}}
+		p := &model.Policy{Meta: meta(model.PolicyKind, c.name("policies", name))}
+		p.Spec = model.PolicySpec{Type: model.PolicyForwardAuth, ForwardAuth: &f}
 		c.cfg.Policies = append(c.cfg.Policies, p)
 		id = p.ID
 		c.policies[key] = id
 	}
-	r.Spec.Policies = append(r.Spec.Policies, id)
+	return id
 }
 
 // limitExcept converts nginx limit_except: the access directives of its

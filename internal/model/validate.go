@@ -754,6 +754,9 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		}
 	case PolicyBasicAuth:
 		b := s.BasicAuth
+		if b.Enabled != nil && !*b.Enabled {
+			break
+		}
 		if b.Realm == "" {
 			es.add("spec.basicAuth.realm", "is required")
 		}
@@ -806,6 +809,9 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		}
 	case PolicyForwardAuth:
 		f := s.ForwardAuth
+		if f.Enabled != nil && !*f.Enabled {
+			break
+		}
 		if f.Upstream == "" {
 			es.add("spec.forwardAuth.upstream", "is required")
 		}
@@ -821,7 +827,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 			for _, x := range []struct {
 				field string
 				set   bool
-			}{{"uri", f.URI != ""}, {"copyHeaders", len(f.CopyHeaders) > 0}, {"original", f.Original}, {"passDenial", f.PassDenial}} {
+			}{{"uri", f.URI != ""}, {"copyHeaders", len(f.CopyHeaders) > 0}, {"original", f.Original}, {"passDenial", f.PassDenial}, {"sets", len(f.Sets) > 0}} {
 				if x.set {
 					es.add("spec.forwardAuth."+x.field, "does not apply with grpc")
 				}
@@ -836,6 +842,11 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 			}
 		}
 		checkSizeField(es, "spec.forwardAuth.maxBody", f.MaxBody)
+		for i, set := range f.Sets {
+			if !variableRE.MatchString(set.Variable) {
+				es.add(fmt.Sprintf("spec.forwardAuth.sets[%d].variable", i), "must be 1-63 lowercase letters, digits or '_'")
+			}
+		}
 	case PolicyWasm:
 		w := s.Wasm
 		if !IsModuleHash(w.Module) {
@@ -877,6 +888,9 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		checkSizeField(es, "spec.waf.maxBody", w.MaxBody)
 	case PolicyJWT:
 		j := s.JWT
+		if j.Enabled != nil && !*j.Enabled {
+			break
+		}
 		checkOneLine(es, "spec.jwt.realm", j.Realm)
 		checkOneLine(es, "spec.jwt.token", j.Token)
 		if j.JWKS == "" && j.JWKSURL == "" {
@@ -895,6 +909,9 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		checkOneLine(es, "spec.jwt.issuer", j.Issuer)
 	case PolicyOIDC:
 		o := s.OIDC
+		if o.Enabled != nil && !*o.Enabled {
+			break
+		}
 		if !httpURL(o.Issuer) {
 			es.add("spec.oidc.issuer", "must be an http or https URL")
 		}
@@ -1269,6 +1286,16 @@ func (c *CachePolicy) validate(es *FieldErrors) {
 		}
 		if err := CheckExpr(e.src); err != nil {
 			es.add(e.path, "%s", err)
+		}
+	}
+	for _, l := range []struct {
+		path string
+		when []string
+	}{{"spec.cache.bypassWhen", c.BypassWhen}, {"spec.cache.noStoreWhen", c.NoStoreWhen}} {
+		for i, t := range l.when {
+			if t == "" {
+				es.add(fmt.Sprintf("%s[%d]", l.path, i), "required")
+			}
 		}
 	}
 	checkDuration(es, "spec.cache.lockTimeout", c.LockTimeout)

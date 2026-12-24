@@ -199,7 +199,7 @@ directives:
   - name: auth_basic_user_file
     module: ngx_http_auth_basic_module
     contexts: [http, server, location, limit_except]
-    status: partial
+    status: implemented
     field: Policy.spec.basicAuth.users
     note: users inline; bcrypt, $apr1$, $1$, $5$, $6$, {SHA}, {SSHA}, {PLAIN}
   - name: auth_request
@@ -211,9 +211,8 @@ directives:
   - name: auth_request_set
     module: ngx_http_auth_request_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.forwardAuth.copyHeaders
-    note: response headers copied upstream and as $auth_resp_<name>
+    status: implemented
+    field: Policy.spec.forwardAuth.sets
   - name: autoindex
     module: ngx_http_autoindex_module
     contexts: [http, server, location]
@@ -902,15 +901,13 @@ directives:
   - name: fastcgi_cache_bypass
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.cache.bypass
-    note: a CEL condition
+    status: implemented
+    field: Policy.spec.cache.bypassWhen
   - name: fastcgi_no_cache
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.cache.noStore
-    note: a CEL condition
+    status: implemented
+    field: Policy.spec.cache.noStoreWhen
   - name: fastcgi_cache_valid
     module: ngx_http_fastcgi_module
     contexts: [http, server, location]
@@ -1736,15 +1733,13 @@ directives:
   - name: proxy_cache_bypass
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.cache.bypass
-    note: a CEL condition
+    status: implemented
+    field: Policy.spec.cache.bypassWhen
   - name: proxy_no_cache
     module: ngx_http_proxy_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.cache.noStore
-    note: a CEL condition
+    status: implemented
+    field: Policy.spec.cache.noStoreWhen
   - name: proxy_cache_valid
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -2122,15 +2117,13 @@ directives:
   - name: scgi_cache_bypass
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.cache.bypass
-    note: a CEL condition
+    status: implemented
+    field: Policy.spec.cache.bypassWhen
   - name: scgi_no_cache
     module: ngx_http_scgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.cache.noStore
-    note: a CEL condition
+    status: implemented
+    field: Policy.spec.cache.noStoreWhen
   - name: scgi_cache_valid
     module: ngx_http_scgi_module
     contexts: [http, server, location]
@@ -2819,15 +2812,13 @@ directives:
   - name: uwsgi_cache_bypass
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.cache.bypass
-    note: a CEL condition
+    status: implemented
+    field: Policy.spec.cache.bypassWhen
   - name: uwsgi_no_cache
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]
-    status: partial
-    field: Policy.spec.cache.noStore
-    note: a CEL condition
+    status: implemented
+    field: Policy.spec.cache.noStoreWhen
   - name: uwsgi_cache_valid
     module: ngx_http_uwsgi_module
     contexts: [http, server, location]

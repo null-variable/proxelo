@@ -1,0 +1,39 @@
+{
+  "listeners": [
+    {"id": "lst_main", "name": "main", "spec": {"address": "127.0.0.1:18480", "defaultSite": "site_main"}}
+  ],
+  "sites": [
+    {"id": "site_main", "name": "main", "spec": {"listeners": ["lst_main"],
+      "hostnames": [{"type": "exact", "value": "example.com"}],
+      "routes": ["rt_in", "rt_own", "rt_off", "rt_basic", "rt_check"], "policies": ["pol_fwd"]}}
+  ],
+  "routes": [
+    {"id": "rt_in", "name": "in", "spec": {"match": {"path": {"type": "prefix", "value": "/in/"}}, "policies": ["pol_in"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_own", "name": "own", "spec": {"match": {"path": {"type": "prefix", "value": "/own/"}}, "policies": ["pol_own", "pol_who"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_off", "name": "off", "spec": {"match": {"path": {"type": "prefix", "value": "/off/"}}, "policies": ["pol_fwdoff"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_basic", "name": "basic", "spec": {"match": {"path": {"type": "prefix", "value": "/basic/"}}, "policies": ["pol_fwdoff", "pol_basic"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}, "children": ["rt_open"]}},
+    {"id": "rt_open", "name": "open", "spec": {"match": {"path": {"type": "prefix", "value": "/basic/open/"}}, "policies": ["pol_basicoff"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}},
+    {"id": "rt_check", "name": "check", "spec": {"match": {"path": {"type": "exact", "value": "/_check"}}, "internal": true, "policies": ["pol_fwdoff"],
+      "action": {"type": "proxy", "proxy": {"upstream": "up_backend"}}}}
+  ],
+  "upstreams": [
+    {"id": "up_backend", "name": "backend", "spec": {"targets": [{"address": "127.0.0.1:18481"}]}}
+  ],
+  "policies": [
+    {"id": "pol_fwd", "name": "fwd", "spec": {"type": "forwardAuth", "forwardAuth": {"upstream": "up_backend", "uri": "/check",
+      "sets": [{"variable": "user", "value": "$upstream_http_x_user"}, {"variable": "code", "value": "$upstream_status"}]}}},
+    {"id": "pol_in", "name": "in", "spec": {"type": "headers", "headers": {"request": {"set": {"X-Auth-User": "$user", "X-Auth-Code": "$code"}}}}},
+    {"id": "pol_who", "name": "who", "spec": {"type": "headers", "headers": {"request": {"set": {"X-Auth-Who": "$who"}}}}},
+    {"id": "pol_own", "name": "own", "spec": {"type": "forwardAuth", "forwardAuth": {"upstream": "up_backend", "uri": "/check",
+      "sets": [{"variable": "who", "value": "$upstream_http_x_who"}]}}},
+    {"id": "pol_fwdoff", "name": "fwdoff", "spec": {"type": "forwardAuth", "forwardAuth": {"enabled": false}}},
+    {"id": "pol_basic", "name": "basic", "spec": {"type": "basicAuth", "basicAuth": {"realm": "admin area",
+      "users": [{"name": "alice", "hash": "$apr1$abcdefgh$h9FWgUz3n9YxylKLlR5SQ/"}]}}},
+    {"id": "pol_basicoff", "name": "basicoff", "spec": {"type": "basicAuth", "basicAuth": {"enabled": false, "users": []}}}
+  ]
+}

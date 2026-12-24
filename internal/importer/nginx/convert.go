@@ -228,12 +228,15 @@ type scope struct {
 	jwtRealm string
 	jwt      model.JWTPolicy
 	// auth_oidc: the provider name, "" for off.
-	oidc        string
-	authRequest string
-	accessLog   *model.AccessLogPolicy
-	logOff      bool
-	gzip        *model.CompressionPolicy
-	rate, after string
+	oidc string
+	// auth_request: the check's URI, "" for off, and its directive.
+	authRequest   string
+	authDirective *Directive
+	authSets      []model.RewriteSet
+	accessLog     *model.AccessLogPolicy
+	logOff        bool
+	gzip          *model.CompressionPolicy
+	rate, after   string
 	// The settings of each upstream module (proxy_*, fastcgi_*, ...),
 	// which nginx keeps apart.
 	up [numModules]upstreamSettings
@@ -726,15 +729,19 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		return true
 	case "auth_basic":
 		if arg(0) == "off" {
-			s.basicRealm, s.basicUsers = "", nil
+			s.basicRealm = ""
 		} else {
 			s.basicRealm = arg(0)
 		}
 	case "auth_basic_user_file":
 		users, err := c.htpasswd(arg(0))
 		if err != "" {
-			c.note(d, importer.ConvertedWithNote, err+"; add the users to the basicAuth policy")
+			s.basicUsers = lockedUsers
+			c.note(d, importer.ConvertedWithNote, err+"; everyone gets 401 until the users are in the basicAuth policy")
 			return true
+		}
+		if len(users) == 0 {
+			users = lockedUsers
 		}
 		s.basicUsers = users
 	case "auth_jwt":
@@ -754,12 +761,12 @@ func (c *converter) common(d *Directive, s *scope) bool {
 	case "auth_jwt_key_file":
 		src, ok := c.lookupFile(arg(0))
 		if !ok {
-			c.note(d, importer.ConvertedWithNote, "key file "+arg(0)+" is not in the upload; add the keys to the jwt policy")
+			c.note(d, importer.ConvertedWithNote, "key file "+arg(0)+" is not in the upload; everyone gets 401 until the keys are in the jwt policy")
 			return true
 		}
 		s.jwt.JWKS = src
 	case "auth_jwt_key_request":
-		c.note(d, importer.ConvertedWithNote, "set jwt.jwksUrl to the URL the location fetches")
+		c.note(d, importer.ConvertedWithNote, "set jwt.jwksUrl to the URL the location fetches; until then everyone gets 401")
 		return true
 	case "auth_jwt_key_cache":
 		s.jwt.KeyCache = duration(arg(0))
@@ -786,13 +793,16 @@ func (c *converter) common(d *Directive, s *scope) bool {
 		if arg(0) == "off" {
 			s.authRequest = ""
 		} else {
-			s.authRequest = arg(0)
+			s.authRequest, s.authDirective = arg(0), d
 		}
 		c.note(d, importer.ConvertedWithNote, "the check location's proxy_pass becomes a forwardAuth policy")
 		return true
 	case "auth_request_set":
-		c.note(d, importer.Replaced, "copied response headers are available as $auth_resp_<name>; list them in forwardAuth.copyHeaders")
-		return true
+		if len(a) != 2 || !strings.HasPrefix(a[0], "$") {
+			c.note(d, importer.Unsupported, "")
+			return true
+		}
+		s.authSets = append(slices.Clip(fresh(s, "auth_request_set", s.authSets)), model.RewriteSet{Variable: a[0][1:], Value: a[1]})
 	case "access_log":
 		if arg(0) == "off" {
 			s.logOff, s.accessLog = true, nil
