@@ -55,7 +55,8 @@ type OIDCSettings struct {
 	Mappings []OIDCMapping `json:"mappings,omitempty"`
 	// Role for users in no mapped group; empty refuses them.
 	DefaultRole string `json:"defaultRole,omitempty"`
-	// Allowed email domains (the "hd"/email claim); empty allows any.
+	// Allowed email domains (the "hd"/email claim); empty allows any. An
+	// email the provider marks unverified is refused.
 	Domains []string `json:"domains,omitempty"`
 }
 
@@ -335,6 +336,10 @@ func (a *api) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		_, domain, _ := strings.Cut(email, "@")
 		if hd, _ := claims["hd"].(string); hd != "" {
 			domain = hd
+		} else if v, ok := claims["email_verified"]; ok && v != true && v != "true" {
+			// Some providers send it as a string.
+			fail("email not verified", map[string]any{"email": email})
+			return
 		}
 		if !slices.Contains(s.Domains, strings.ToLower(domain)) {
 			fail("email domain not allowed", map[string]any{"email": email})

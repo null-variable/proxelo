@@ -115,6 +115,29 @@ func TestOIDCLogin(t *testing.T) {
 	if !strings.Contains(resp.Request.URL.RawQuery, "sso_error") {
 		t.Errorf("unmapped user landed on %s", resp.Request.URL)
 	}
+	// An allowed domain needs an email the provider does not deny.
+	settings["domains"] = []string{"shop.example"}
+	wantStatus(t, c.do("PUT", "/api/v1/settings/oidc", settings, nil, nil), http.StatusOK)
+	for _, tc := range []struct {
+		email    string
+		verified any
+		ok       bool
+	}{
+		{"a@shop.example", true, true},
+		{"a@shop.example", nil, true},
+		{"a@shop.example", false, false},
+		{"a@shop.example", "false", false},
+		{"a@other.example", true, false},
+	} {
+		claims := map[string]any{"sub": "44", "email": tc.email, "groups": []string{"dev"}}
+		if tc.verified != nil {
+			claims["email_verified"] = tc.verified
+		}
+		resp, _ = login(claims)
+		if ok := !strings.Contains(resp.Request.URL.RawQuery, "sso_error"); ok != tc.ok {
+			t.Errorf("%s verified %v: signed in %v", tc.email, tc.verified, ok)
+		}
+	}
 	// An SSO account has no password to log in with.
 	wantStatus(t, c.do("POST", "/api/v1/auth/login", map[string]any{"name": "alice.example.com", "password": ""}, nil, nil), http.StatusUnauthorized)
 }
