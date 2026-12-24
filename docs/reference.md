@@ -808,7 +808,7 @@ changed.
 | `GET`/`POST /api/v1/nodes/tokens`, `DELETE /api/v1/nodes/tokens/{id}` | Node tokens for proxies on other hosts; the list and a new token come with the node port address and certificate fingerprint. Admin |
 | `GET /api/v1/traffic?window=5m` | Requests, 5xx, upstream attempts and failures summed over every proxy (window up to 15m) |
 | `GET /api/v1/schema` | JSON Schema of every resource spec, generated from `internal/model` (`go generate ./internal/model`) |
-| `POST /api/v1/simulate` | Run requests (`{"requests":[{"method","target","headers","remoteAddr","listener"}]}`) against the latest or a given `revision`, and with `"changeset"` against that change set as it would apply; returns site, route, rewritten URI, upstream or file, status and a trace |
+| `POST /api/v1/simulate` | Run requests (`{"requests":[{"method","target","headers","remoteAddr","listener","forwardAuths"}]}`) against the latest or a given `revision`, and with `"changeset"` against that change set as it would apply; returns site, route, rewritten URI, upstream or file, status and a trace. The services of a site's `preRouting` are not asked: `forwardAuths` lists what they answer, in order (`{"status":200,"headers":[{"name","value"}]}`), and one without an answer allows the request |
 | `/api/v1/auth/{status,setup,login,logout,me,password,totp/*,tokens}` | Accounts, 2FA, API tokens; `status` tells whether setup is pending and whether single sign-on is on, `me` returns the session CSRF token |
 | `GET /api/v1/auth/oidc/{start,callback}`, `GET`/`PUT /api/v1/settings/oidc` | OpenID Connect sign-in and its settings (owner) |
 | `GET /api/v1/tap?site=&route=&cidr=&sample=&header=` | Live Tap: matching requests as server-sent events |

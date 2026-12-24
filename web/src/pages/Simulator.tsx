@@ -17,12 +17,27 @@ interface Req {
   headers: string;
   remote: string;
   tls: boolean;
+  auth: string;
+}
+
+// authAnswers reads one answer per line: a status, then headers split by
+// semicolons ("200 X-User: alice; X-Tier: gold").
+function authAnswers(text: string) {
+  return text.split("\n").filter((l) => l.trim()).map((l) => {
+    const [, status = "", rest = ""] = /^\s*(\d*)\s*(.*)$/.exec(l) ?? [];
+    const headers: Header[] = [];
+    for (const h of rest.split(";")) {
+      const i = h.indexOf(":");
+      if (i > 0) headers.push({ name: h.slice(0, i).trim(), value: h.slice(i + 1).trim() });
+    }
+    return { status: Number(status), headers };
+  });
 }
 
 export function Simulator() {
   const app = useApp();
   const listeners = useList("listeners", app.changeset);
-  const [req, setReq] = useState<Req>({ listener: "", method: "GET", target: "/", host: "example.com", headers: "", remote: "192.0.2.1", tls: false });
+  const [req, setReq] = useState<Req>({ listener: "", method: "GET", target: "/", host: "example.com", headers: "", remote: "192.0.2.1", tls: false, auth: "" });
   const [compare, setCompare] = useState(true);
   const [out, setOut] = useState<SimRun[] | null>(null);
   const [err, setErr] = useState<unknown>(null);
@@ -48,7 +63,7 @@ export function Simulator() {
     try {
       const r = await api.post<{ items: SimRun[] }>("/simulate", {
         changeset: compare ? app.changeset : "",
-        requests: [{ listener: req.listener, method: req.method, target: req.target, headers, remoteAddr: req.remote, tls: req.tls }],
+        requests: [{ listener: req.listener, method: req.method, target: req.target, headers, remoteAddr: req.remote, tls: req.tls, forwardAuths: authAnswers(req.auth) }],
       });
       setOut(r.items);
     } catch (e2) {
@@ -85,6 +100,9 @@ export function Simulator() {
             </Field>
             <Field id="sim-hd" label="Extra headers" hint="One per line: Name: value">
               <textarea id="sim-hd" className="code code--sm" value={req.headers} onChange={(e) => set("headers", e.target.value)} placeholder="User-Agent: curl/8.0" />
+            </Field>
+            <Field id="sim-a" label="Pre-routing auth answers" hint="What the site's preRouting services answer, one line each in order. Without a line, a service allows the request.">
+              <textarea id="sim-a" className="code code--sm" value={req.auth} onChange={(e) => set("auth", e.target.value)} placeholder="200 X-User: alice; X-Tier: gold" />
             </Field>
           </div>
           <div className="row row--between">
