@@ -18,7 +18,7 @@ requests:
   # Other methods to a tunnel, CONNECT to a server without one or over
   # HTTP/1.0: 405. A body or a target without a port: 400.
   - {target: "/", headers: {Host: tunnel.test}}
-  - {stream: 18480, keepOpen: true, body: "CONNECT a.test:80 HTTP/1.1\r\nHost: plain.test\r\n\r\n"}
+  - {stream: 18480, keepOpen: true, body: "CONNECT a.test:18499 HTTP/1.1\r\nHost: plain.test\r\n\r\n"}
   - {stream: 18480, keepOpen: true, body: "CONNECT app.test:18481 HTTP/1.0\r\nHost: tunnel.test\r\n\r\n"}
   - {stream: 18480, keepOpen: true, body: "CONNECT app.test:18481 HTTP/1.1\r\nHost: tunnel.test\r\nContent-Length: 2\r\n\r\nab"}
   - {stream: 18480, keepOpen: true, body: "CONNECT app.test HTTP/1.1\r\nHost: tunnel.test\r\n\r\n"}
