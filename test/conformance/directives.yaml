@@ -406,7 +406,7 @@ directives:
     module: ngx_http_core_module
     contexts: [location]
     status: implemented
-    field: Route.spec.limitExcept
+    field: Route.spec.limitExcept, rewrite.if.route
   - name: client_max_body_size
     module: ngx_http_core_module
     contexts: [http, server, location]
@@ -1554,9 +1554,9 @@ directives:
   - name: proxy_pass
     module: ngx_http_proxy_module
     contexts: [location, location if, limit_except]
-    status: partial
+    status: implemented
     field: Route.spec.action.proxy.upstream, target
-    note: a URI part becomes a rewrite of the location prefix; with variables the target is resolved per request through a dynamic upstream; not converted in limit_except, nor with a URI part in if
+    note: a URI part becomes a rewrite of the location prefix; with variables the target is resolved per request through a dynamic upstream
   - name: proxy_redirect
     module: ngx_http_proxy_module
     contexts: [http, server, location]
@@ -1974,7 +1974,7 @@ directives:
     contexts: [server, location]
     status: partial
     field: Site/Route.spec.rewrite[].if
-    note: in a location the block's settings take over (if.route); limit_except, the bundled modules' directives without a converter and a *_pass with a URI part are not converted
+    note: in a location the block's settings take over (if.route); the bundled modules' directives without a converter and a *_pass with a URI part are not converted
   - name: set
     module: ngx_http_rewrite_module
     contexts: [server, server if, location, location if]

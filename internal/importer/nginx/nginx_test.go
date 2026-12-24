@@ -1092,18 +1092,40 @@ http {
 			}
 		}
 	}
-	l := routes["/admin/"].Spec.LimitExcept
-	if l == nil || !slices.Equal(l.Methods, []string{"GET"}) || len(l.Policies) != 2 {
-		t.Fatalf("limitExcept = %+v", l)
+	// The *_pass and the return beside it make the block a route of its own
+	// for the methods it does not list.
+	var admin, block *model.Route
+	for _, r := range cfg.Routes {
+		if r.Spec.Match.Path.Value != "/admin/" {
+			continue
+		}
+		if len(r.Spec.Rewrite) > 0 {
+			admin = r
+		} else {
+			block = r
+		}
+	}
+	if admin == nil || block == nil || len(admin.Spec.Rewrite) != 2 {
+		t.Fatalf("/admin/ = %+v, block %+v", admin, block)
+	}
+	other, listed := admin.Spec.Rewrite[0].If, admin.Spec.Rewrite[1].If
+	if other == nil || other.Op != model.IfNoRegex || other.Operand != "^(GET|HEAD)$" || other.Route != block.ID {
+		t.Errorf("other methods: %+v", other)
+	}
+	if listed == nil || listed.Op != model.IfRegex || len(listed.Then) != 1 || listed.Then[0].Return == nil {
+		t.Errorf("listed methods: %+v", listed)
+	}
+	if block.Spec.Action.Type != model.ActionProxy {
+		t.Errorf("block action = %+v", block.Spec.Action)
 	}
 	types := map[model.PolicyType]bool{}
 	for _, p := range cfg.Policies {
-		if slices.Contains(l.Policies, p.ID) {
+		if slices.Contains(block.Spec.Policies, p.ID) {
 			types[p.Spec.Type] = true
 		}
 	}
 	if !types[model.PolicyIPAccess] || !types[model.PolicyBasicAuth] {
-		t.Errorf("limitExcept policies = %v", types)
+		t.Errorf("limit_except policies = %v", types)
 	}
 	if h := cfg.Sites[0].Spec.HTTP; h == nil || h.SatisfyAny == nil || !*h.SatisfyAny || h.AuthDelay != "1s" {
 		t.Errorf("site http = %+v", h)
@@ -1114,7 +1136,7 @@ http {
 	}
 	for k, want := range map[string]importer.Class{
 		"alias:7": importer.Converted, "alias:8": importer.Converted, "limit_except:10": importer.Converted,
-		"allow:11": importer.Converted, "auth_basic_user_file:14": importer.Converted, "proxy_pass:15": importer.Unsupported,
+		"allow:11": importer.Converted, "auth_basic_user_file:14": importer.Converted, "proxy_pass:15": importer.Converted,
 		"satisfy:5": importer.Converted, "auth_delay:6": importer.Converted,
 	} {
 		if class[k] != want {

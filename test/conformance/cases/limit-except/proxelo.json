@@ -1,0 +1,885 @@
+{
+  "listeners": [
+    {
+      "id": "lst_127_0_0_1_18480",
+      "name": "127-0-0-1-18480",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "address": "127.0.0.1:18480",
+        "defaultSite": "site_example_com"
+      }
+    }
+  ],
+  "sites": [
+    {
+      "id": "site_example_com",
+      "name": "example-com",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "listeners": [
+          "lst_127_0_0_1_18480"
+        ],
+        "hostnames": [
+          {
+            "type": "exact",
+            "value": "example.com"
+          }
+        ],
+        "routes": [
+          "rt_example_com_access",
+          "rt_example_com_return",
+          "rt_example_com_return_allow",
+          "rt_example_com_uri",
+          "rt_example_com_return_pass",
+          "rt_example_com_set",
+          "rt_example_com_rewrite",
+          "rt_example_com_pass",
+          "rt_example_com_deny_pass",
+          "rt_example_com_root",
+          "rt_return_first",
+          "rt_return_twice"
+        ],
+        "http": {
+          "defaultType": "application/octet-stream"
+        }
+      }
+    }
+  ],
+  "routes": [
+    {
+      "id": "rt_example_com_access",
+      "name": "example-com-access",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/access/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        },
+        "limitExcept": {
+          "methods": [
+            "GET"
+          ],
+          "policies": [
+            "pol_ip_access"
+          ]
+        }
+      }
+    },
+    {
+      "id": "rt_example_com_return",
+      "name": "example-com-return",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/return/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "!~",
+              "operand": "^(GET|HEAD)$",
+              "route": "rt_example_com_return_limit_except"
+            }
+          },
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "~",
+              "operand": "^(GET|HEAD)$",
+              "then": [
+                {
+                  "return": {
+                    "status": 200,
+                    "text": "returned\n"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/usr/share/nginx/html",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_example_com_return_limit_except",
+      "name": "example-com-return-limit-except",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/return/"
+          }
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/usr/share/nginx/html",
+            "index": [
+              "index.html"
+            ]
+          }
+        },
+        "policies": [
+          "pol_ip_access"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_return_allow",
+      "name": "example-com-return-allow",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/return-allow/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "!~",
+              "operand": "^(GET|HEAD)$",
+              "route": "rt_example_com_return_allow_limit_except"
+            }
+          },
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "~",
+              "operand": "^(GET|HEAD)$",
+              "then": [
+                {
+                  "return": {
+                    "status": 200,
+                    "text": "returned\n"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_example_com_return_allow_limit_except",
+      "name": "example-com-return-allow-limit-except",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/return-allow/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        },
+        "policies": [
+          "pol_ip_access_2"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_uri",
+      "name": "example-com-uri",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/uri/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "!~",
+              "operand": "^(GET|HEAD)$",
+              "route": "rt_example_com_uri_limit_except"
+            }
+          },
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "~",
+              "operand": "^(GET|HEAD)$",
+              "then": [
+                {
+                  "set": {
+                    "variable": "seen",
+                    "value": "yes"
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "regex": "^/uri/(.*)$",
+            "replacement": "/inner/$1",
+            "flag": "break"
+          }
+        ],
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/inner/",
+                  "replacement": "/uri/"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_example_com_uri_limit_except",
+      "name": "example-com-uri-limit-except",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/uri/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/inner/",
+                  "replacement": "/uri/"
+                }
+              ]
+            }
+          }
+        },
+        "policies": [
+          "pol_ip_access_2"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_return_pass",
+      "name": "example-com-return-pass",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/return-pass/"
+          }
+        },
+        "rewrite": [
+          {
+            "return": {
+              "status": 200,
+              "text": "returned\n"
+            }
+          }
+        ],
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_example_com_set",
+      "name": "example-com-set",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/set/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "!~",
+              "operand": "^(GET|HEAD)$",
+              "route": "rt_example_com_set_limit_except"
+            }
+          },
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "~",
+              "operand": "^(GET|HEAD)$",
+              "then": [
+                {
+                  "set": {
+                    "variable": "seen",
+                    "value": "yes"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        },
+        "policies": [
+          "pol_headers"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_set_limit_except",
+      "name": "example-com-set-limit-except",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/set/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        },
+        "policies": [
+          "pol_ip_access_2"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_rewrite",
+      "name": "example-com-rewrite",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/rewrite/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "!~",
+              "operand": "^(GET|HEAD|POST)$",
+              "route": "rt_example_com_rewrite_limit_except"
+            }
+          },
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "~",
+              "operand": "^(GET|HEAD|POST)$",
+              "then": [
+                {
+                  "regex": "^/rewrite/(.*)$",
+                  "replacement": "/changed/$1",
+                  "flag": "break"
+                }
+              ]
+            }
+          }
+        ],
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_example_com_rewrite_limit_except",
+      "name": "example-com-rewrite-limit-except",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/rewrite/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        },
+        "policies": [
+          "pol_ip_access_2"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_pass",
+      "name": "example-com-pass",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/pass/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "!~",
+              "operand": "^(GET|HEAD)$",
+              "route": "rt_example_com_pass_limit_except"
+            }
+          }
+        ],
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        },
+        "policies": [
+          "pol_headers_2"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_pass_limit_except",
+      "name": "example-com-pass-limit-except",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/pass/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_other",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://other/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_example_com_deny_pass",
+      "name": "example-com-deny-pass",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/deny-pass/"
+          }
+        },
+        "rewrite": [
+          {
+            "if": {
+              "value": "$request_method",
+              "op": "!~",
+              "operand": "^(GET|HEAD)$",
+              "route": "rt_example_com_deny_pass_limit_except"
+            }
+          }
+        ],
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_backend",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://backend/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        },
+        "policies": [
+          "pol_ip_access"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_deny_pass_limit_except",
+      "name": "example-com-deny-pass-limit-except",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/deny-pass/"
+          }
+        },
+        "action": {
+          "type": "proxy",
+          "proxy": {
+            "upstream": "up_other",
+            "redirects": {
+              "rules": [
+                {
+                  "pattern": "http://other/",
+                  "replacement": "/"
+                }
+              ]
+            }
+          }
+        },
+        "policies": [
+          "pol_ip_access_3"
+        ]
+      }
+    },
+    {
+      "id": "rt_example_com_root",
+      "name": "example-com-root",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/"
+          }
+        },
+        "action": {
+          "type": "static",
+          "static": {
+            "root": "/usr/share/nginx/html",
+            "index": [
+              "index.html"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_return_first",
+      "name": "return-first",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/return-first/"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "first\n"
+          }
+        }
+      }
+    },
+    {
+      "id": "rt_return_twice",
+      "name": "return-twice",
+      "spec": {
+        "match": {
+          "path": {
+            "type": "prefix",
+            "value": "/return-twice/"
+          }
+        },
+        "action": {
+          "type": "return",
+          "return": {
+            "status": 200,
+            "text": "first\n"
+          }
+        }
+      }
+    }
+  ],
+  "upstreams": [
+    {
+      "id": "up_backend",
+      "name": "backend",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18481"
+          }
+        ],
+        "keepalive": {}
+      }
+    },
+    {
+      "id": "up_other",
+      "name": "other",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "targets": [
+          {
+            "address": "127.0.0.1:18482"
+          }
+        ],
+        "keepalive": {}
+      }
+    }
+  ],
+  "policies": [
+    {
+      "id": "pol_ip_access",
+      "name": "ip-access",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "type": "ipAccess",
+        "ipAccess": {
+          "rules": [
+            {
+              "action": "deny",
+              "from": "all"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pol_ip_access_2",
+      "name": "ip-access-2",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "type": "ipAccess",
+        "ipAccess": {
+          "rules": [
+            {
+              "action": "allow",
+              "from": "all"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "pol_headers",
+      "name": "headers",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "type": "headers",
+        "headers": {
+          "request": {
+            "set": {
+              "X-Seen": "[$seen]"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "pol_headers_2",
+      "name": "headers-2",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "type": "headers",
+        "headers": {
+          "request": {
+            "set": {
+              "X-Kept": "kept"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "pol_ip_access_3",
+      "name": "ip-access-3",
+      "resourceVersion": 0,
+      "createdAt": "0001-01-01T00:00:00Z",
+      "updatedAt": "0001-01-01T00:00:00Z",
+      "spec": {
+        "type": "ipAccess",
+        "ipAccess": {
+          "rules": [
+            {
+              "action": "allow",
+              "from": "all"
+            }
+          ],
+          "replace": true
+        }
+      }
+    }
+  ]
+}

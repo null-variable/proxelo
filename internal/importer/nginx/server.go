@@ -994,6 +994,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 	stubStatus, emptyGif := false, false
 	// if blocks converted so far, to name their routes.
 	ifs := 0
+	var limit *Directive
 	for _, e := range d.Block {
 		a := e.Args
 		switch e.Name {
@@ -1033,7 +1034,7 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			// and the location keeps its content handler.
 			if len(r.Spec.Rewrite) > 0 {
 				r.Spec.Rewrite = append(r.Spec.Rewrite, model.Rewrite{Return: rv})
-			} else {
+			} else if action == nil {
 				action = &model.Action{Type: model.ActionReturn, Return: rv}
 			}
 			c.note(e, importer.Converted, "")
@@ -1052,12 +1053,12 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			ifs++
 			n := ifs
 			if rw, ok := c.rewriteStep(e, func(body []*Directive) string {
-				return c.ifBlock(s, body, sc, r, n, memcachedKey)
+				return c.ifBlock(s, body, sc, r, fmt.Sprintf("if-%d", n), memcachedKey)
 			}); ok {
 				r.Spec.Rewrite = append(r.Spec.Rewrite, rw)
 			}
 		case "limit_except":
-			c.limitExcept(e, r, sc)
+			limit = e
 		case "alias":
 			sc.alias = firstArg(a)
 			c.note(e, importer.Converted, "")
@@ -1067,6 +1068,20 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 			if !c.common(e, &sc) {
 				c.note(e, importer.Unsupported, "")
 			}
+		}
+	}
+	if action != nil && (len(r.Spec.Rewrite) > 0 || limit != nil || stubStatus || emptyGif || slices.ContainsFunc(d.Block, isPass)) {
+		// The return runs before the directives after it and the content
+		// handler, which stays the location's, and a limit_except does not
+		// inherit it: it is the first step.
+		r.Spec.Rewrite = slices.Insert(r.Spec.Rewrite, 0, model.Rewrite{Return: action.Return})
+		action = nil
+	}
+	if limit != nil {
+		if len(r.Spec.Rewrite) > 0 || slices.ContainsFunc(limit.Block, isPass) {
+			c.limitExceptRoute(s, limit, r, sc, memcachedKey)
+		} else {
+			c.limitExcept(limit, r, sc)
 		}
 	}
 	switch {
@@ -1150,26 +1165,23 @@ func (c *converter) location(s *srv, d *Directive, parentScope scope) string {
 // rewrite module's into a route with the if's settings, returning its ID.
 // As in nginx the if inherits the location's settings; a *_pass inside it
 // becomes its action, otherwise it takes the location's (a static one with
-// the if's root). n numbers the ifs of the location.
-func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.Route, n int, memcachedKey string) string {
+// the if's root). label tells the location's blocks apart.
+func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.Route, label, memcachedKey string) string {
 	sc := parent.clone()
 	sc.http = model.HTTPSettings{}
-	r := c.newRoute(fmt.Sprintf("%s-if-%d", loc.Name, n), loc.Spec.Match.Path)
+	r := c.newRoute(loc.Name+"-"+label, loc.Spec.Match.Path)
 	var pass *Directive
 	for _, e := range body {
-		switch e.Name {
-		case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass", "tunnel_pass":
+		if isPass(e) {
 			pass = e
-		default:
-			if !c.common(e, &sc) {
-				c.note(e, importer.Unsupported, "")
-			}
+		} else if !c.common(e, &sc) {
+			c.note(e, importer.Unsupported, "")
 		}
 	}
 	var action *model.Action
-	// nginx: a *_pass inside if cannot have a URI part.
+	// nginx: a *_pass inside if or limit_except cannot have a URI part.
 	if pass != nil && pass.Name == "proxy_pass" && passHasURI(firstArg(pass.Args)) {
-		c.note(pass, importer.Unsupported, "a URI part is not allowed inside if")
+		c.note(pass, importer.Unsupported, "a URI part is not allowed inside if or limit_except")
 		pass = nil
 	}
 	if pass != nil {
@@ -1222,6 +1234,15 @@ func (c *converter) ifBlock(s *srv, body []*Directive, parent scope, loc *model.
 		}
 	})
 	return r.ID
+}
+
+// isPass reports whether e is a *_pass directive.
+func isPass(e *Directive) bool {
+	switch e.Name {
+	case "proxy_pass", "fastcgi_pass", "uwsgi_pass", "scgi_pass", "grpc_pass", "memcached_pass", "tunnel_pass":
+		return true
+	}
+	return false
 }
 
 func regexpQuote(s string) string {
@@ -1694,6 +1715,34 @@ func (c *converter) authPolicyFor(key, name string, f model.ForwardAuthPolicy) s
 		c.policies[key] = id
 	}
 	return id
+}
+
+// limitExceptRoute converts a limit_except that changes more than access:
+// the methods it does not list take a route with the block's settings, and
+// the location's rewrite directives, which nginx does not pass on to the
+// block, run for the listed ones only.
+func (c *converter) limitExceptRoute(s *srv, d *Directive, r *model.Route, sc scope, memcachedKey string) {
+	var methods []string
+	for _, m := range d.Args {
+		m = strings.ToUpper(m)
+		methods = append(methods, regexpQuote(m))
+		if m == "GET" {
+			methods = append(methods, "HEAD")
+		}
+	}
+	listed := "^(" + strings.Join(methods, "|") + ")$"
+	steps := []model.Rewrite{{If: &model.RewriteIf{
+		Value: "$request_method", Op: model.IfNoRegex, Operand: listed,
+		Route: c.ifBlock(s, d.Block, sc, r, "limit-except", memcachedKey),
+	}}}
+	if len(r.Spec.Rewrite) > 0 {
+		steps = append(steps, model.Rewrite{If: &model.RewriteIf{
+			Value: "$request_method", Op: model.IfRegex, Operand: listed,
+			Then: r.Spec.Rewrite,
+		}})
+	}
+	r.Spec.Rewrite = steps
+	c.note(d, importer.Converted, "")
 }
 
 // limitExcept converts nginx limit_except: the access directives of its

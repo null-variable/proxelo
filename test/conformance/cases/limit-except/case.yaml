@@ -1,0 +1,28 @@
+directives: [limit_except]
+requests:
+  - {target: /access/a, headers: {Host: example.com}}
+  # GET allows HEAD too.
+  - {method: HEAD, target: /access/a, headers: {Host: example.com}}
+  - {method: POST, target: /access/a, headers: {Host: example.com}, body: "x"}
+  - {method: DELETE, target: /access/a, headers: {Host: example.com}}
+  # The block has no return of its own.
+  - {target: /return/a, headers: {Host: example.com}}
+  - {method: POST, target: /return/a, headers: {Host: example.com}, body: "x"}
+  - {target: /return-allow/a, headers: {Host: example.com}}
+  - {method: POST, target: /return-allow/a, headers: {Host: example.com}, body: "x"}
+  # The URI part of the inherited proxy_pass still applies.
+  - {target: /uri/a, headers: {Host: example.com}}
+  - {method: POST, target: /uri/a, headers: {Host: example.com}, body: "x"}
+  - {target: /return-pass/a, headers: {Host: example.com}}
+  # The first return ends it.
+  - {target: /return-first/a, headers: {Host: example.com}}
+  - {target: /return-twice/a, headers: {Host: example.com}}
+  - {target: /set/a, headers: {Host: example.com}}
+  - {method: POST, target: /set/a, headers: {Host: example.com}, body: "x"}
+  - {target: /rewrite/a, headers: {Host: example.com}}
+  - {method: POST, target: /rewrite/a, headers: {Host: example.com}, body: "x"}
+  - {method: PUT, target: /rewrite/a, headers: {Host: example.com}, body: "x"}
+  - {target: /pass/a, headers: {Host: example.com}}
+  - {method: POST, target: /pass/a, headers: {Host: example.com}, body: "x"}
+  - {target: /deny-pass/a, headers: {Host: example.com}}
+  - {method: POST, target: /deny-pass/a, headers: {Host: example.com}, body: "x"}
