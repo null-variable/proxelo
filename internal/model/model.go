@@ -468,6 +468,9 @@ type ErrorPage struct {
 	// Nil keeps the original code, 0 takes the redirected request's status
 	// (nginx "error_page 404 = /x"), anything else replaces the code.
 	Status *uint32 `json:"status,omitempty"`
+	// An error while answering with this page is answered with the original
+	// code (Caddy handle_errors), not with its own.
+	KeepStatus bool `json:"keepStatus,omitempty"`
 }
 
 type HostMatchType string
@@ -1104,7 +1107,20 @@ type StaticAction struct {
 	FLV bool `json:"flv,omitempty"`
 	// Cut MP4 files at ?start= and ?end= seconds (nginx mp4). Nil: off.
 	MP4 *MP4 `json:"mp4,omitempty"`
+	// How a trailing slash that does not fit the file is treated. Empty, as
+	// nginx: a directory without one is redirected with 301, a file with one
+	// is 404. "canonical", as Caddy: a directory with an index file gets one
+	// and a file loses it, by a 308 to the client's own path. "any": the file
+	// is served either way.
+	Slashes Slashes `json:"slashes,omitempty"`
 }
+
+type Slashes string
+
+const (
+	SlashesCanonical Slashes = "canonical"
+	SlashesAny       Slashes = "any"
+)
 
 // MP4 is nginx mp4: a request with ?start= or ?end= gets the file from the
 // sample at that time to the one at the end time, with its moov atom

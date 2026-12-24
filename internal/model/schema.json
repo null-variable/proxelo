@@ -1300,6 +1300,10 @@
             "minimum": 0
           }
         },
+        "keepStatus": {
+          "type": "boolean",
+          "description": "An error while answering with this page is answered with the original code (Caddy handle_errors), not with its own."
+        },
         "route": {
           "type": "string",
           "description": "Route ID handling the error like an nginx named location (@name); its path match is not used.",
@@ -1320,7 +1324,8 @@
         "codes",
         "uri",
         "route",
-        "status"
+        "status",
+        "keepStatus"
       ],
       "required": [
         "codes"
@@ -4955,6 +4960,14 @@
           "type": "string",
           "description": "Absolute directory path."
         },
+        "slashes": {
+          "type": "string",
+          "description": "How a trailing slash that does not fit the file is treated. Empty, as nginx: a directory without one is redirected with 301, a file with one is 404. \"canonical\", as Caddy: a directory with an index file gets one and a file loses it, by a 308 to the client's own path. \"any\": the file is served either way.",
+          "enum": [
+            "canonical",
+            "any"
+          ]
+        },
         "tryFiles": {
           "$ref": "#/$defs/TryFiles",
           "x-nullable": true
@@ -4969,7 +4982,8 @@
         "randomIndex",
         "dav",
         "flv",
-        "mp4"
+        "mp4",
+        "slashes"
       ],
       "required": [
         "root"

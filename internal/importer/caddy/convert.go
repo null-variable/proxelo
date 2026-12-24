@@ -521,9 +521,8 @@ func (c *converter) site(d *Directive) {
 	}
 	site.Spec.Routes = s.routes
 	site.Spec.Policies = append(site.Spec.Policies, c.scopePolicies(&s.scope, true)...)
-	if s.scope.maxBody != "" {
-		site.Spec.HTTP = &model.HTTPSettings{MaxBodySize: s.scope.maxBody}
-	}
+	// Caddy sends a Location as it is written, a path included.
+	site.Spec.HTTP = &model.HTTPSettings{MaxBodySize: s.scope.maxBody, AbsoluteRedirect: new(bool)}
 	if https {
 		dns := s.dns
 		if !s.dnsWanted {
@@ -1344,7 +1343,7 @@ func (c *converter) handleErrors(s *siteState, d *Directive, args []string) {
 		c.note(d, importer.Unsupported, "nothing in the block handles the errors")
 		return
 	}
-	s.site.Spec.ErrorPages = append(s.site.Spec.ErrorPages, model.ErrorPage{Codes: codes, Route: id, Status: c.pageStatus(id)})
+	s.site.Spec.ErrorPages = append(s.site.Spec.ErrorPages, model.ErrorPage{Codes: codes, Route: id, Status: c.pageStatus(id), KeepStatus: true})
 	c.note(d, importer.Converted, "")
 }
 
@@ -2327,7 +2326,7 @@ func (c *converter) staticAction(sc *scope) model.Action {
 	if root == "" {
 		root = "."
 	}
-	return model.Action{Type: model.ActionStatic, Static: &model.StaticAction{Root: placeholders(root), Index: []string{"index.html", "index.txt"}}}
+	return model.Action{Type: model.ActionStatic, Static: &model.StaticAction{Root: placeholders(root), Index: []string{"index.html", "index.txt"}, Slashes: model.SlashesCanonical}}
 }
 
 func cloneEncode(e *model.CompressionPolicy) *model.CompressionPolicy {
@@ -2396,7 +2395,9 @@ func (c *converter) fileServer(d *Directive, r *model.Route, sc *scope, own bool
 			} else {
 				ok = false
 			}
-		case "disable_canonical_uris", "pass_thru", "fs":
+		case "disable_canonical_uris":
+			a.Static.Slashes = model.SlashesAny
+		case "pass_thru", "fs":
 			ok = false
 		default:
 			ok = false

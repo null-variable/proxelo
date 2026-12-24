@@ -347,6 +347,10 @@ other Upgrade requests pass through `reverse_proxy`. Named routes run where
 `invoke` names them. A `file` matcher becomes a file test on the route, so
 matched `rewrite`, `uri` and handlers apply only when the file exists (or,
 with `not`, does not). `try_files` takes `policy first_exist`.
+`file_server` redirects to the canonical URI with a 308 as Caddy does (a
+slash after a directory with an index file, none after a file), and
+`disable_canonical_uris` turns that off. A `handle_errors` page that fails
+itself leaves the first error's status.
 `basic_auth` accepts bcrypt, argon2id and scrypt hashes. `unix//path`
 targets of `reverse_proxy`, `php_fastcgi` and `forward_auth` become
 `unix:/path` targets. `tls internal` gets a self-signed certificate for the

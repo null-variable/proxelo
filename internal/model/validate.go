@@ -2371,6 +2371,9 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		if t := a.Static.TryFiles; t != nil {
 			t.validate(es, "spec.action.static.tryFiles")
 		}
+		if v := a.Static.Slashes; v != "" && v != SlashesCanonical && v != SlashesAny {
+			es.add("spec.action.static.slashes", "must be canonical or any")
+		}
 		if ai := a.Static.Autoindex; ai != nil {
 			switch ai.Format {
 			case "", AutoindexHTML, AutoindexJSON, AutoindexJSONP, AutoindexXML:

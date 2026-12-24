@@ -247,3 +247,42 @@ func TestRewriteMatchers(t *testing.T) {
 		t.Errorf("file rewrite %+v", last)
 	}
 }
+
+func TestCanonicalURIs(t *testing.T) {
+	cfg, rep := convert(t, `http://a.test {
+	root * /srv
+	handle /raw/* {
+		file_server {
+			disable_canonical_uris
+		}
+	}
+	handle {
+		file_server
+	}
+	handle_errors {
+		respond "failed"
+	}
+}
+`)
+	for _, e := range rep.Entries {
+		if e.Directive == "disable_canonical_uris" && e.Class != importer.Converted {
+			t.Errorf("disable_canonical_uris: %s %s", e.Class, e.Note)
+		}
+	}
+	got := map[model.Slashes]int{}
+	for _, r := range cfg.Routes {
+		if r.Spec.Action.Static != nil {
+			got[r.Spec.Action.Static.Slashes]++
+		}
+	}
+	if len(got) != 2 || got[model.SlashesAny] != 1 || got[model.SlashesCanonical] != 1 {
+		t.Errorf("slashes: %v", got)
+	}
+	spec := cfg.Sites[0].Spec
+	if spec.HTTP == nil || spec.HTTP.AbsoluteRedirect == nil || *spec.HTTP.AbsoluteRedirect {
+		t.Errorf("redirects are not relative: %+v", spec.HTTP)
+	}
+	if len(spec.ErrorPages) != 1 || !spec.ErrorPages[0].KeepStatus {
+		t.Errorf("error pages: %+v", spec.ErrorPages)
+	}
+}

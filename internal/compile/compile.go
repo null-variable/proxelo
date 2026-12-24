@@ -989,7 +989,7 @@ func (st *site) postAction(p *model.PostAction) *snapshotv1.PostAction {
 func (st *site) errorPages(path string, eps []model.ErrorPage) []*snapshotv1.ErrorPage {
 	var out []*snapshotv1.ErrorPage
 	for i, e := range eps {
-		ep := &snapshotv1.ErrorPage{Codes: e.Codes, Status: e.Status}
+		ep := &snapshotv1.ErrorPage{Codes: e.Codes, Status: e.Status, KeepStatus: e.KeepStatus}
 		switch {
 		case e.URI != "":
 			ep.Target = &snapshotv1.ErrorPage_Uri{Uri: e.URI}
@@ -1062,6 +1062,12 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 	switch {
 	case a.Type == model.ActionStatic && a.Static != nil:
 		sa := &snapshotv1.StaticAction{Root: a.Static.Root, Index: a.Static.Index, RandomIndex: a.Static.RandomIndex, Flv: a.Static.FLV}
+		switch a.Static.Slashes {
+		case model.SlashesCanonical:
+			sa.Slashes = snapshotv1.StaticAction_SLASHES_CANONICAL
+		case model.SlashesAny:
+			sa.Slashes = snapshotv1.StaticAction_SLASHES_ANY
+		}
 		if a.Static.Alias {
 			if m.Path.Type == model.PathRegex || m.Path.Type == model.PathRegexCI {
 				sa.AliasRegex = true
