@@ -1,0 +1,46 @@
+apiVersion: gateway.networking.k8s.io/v1
+date: "2026-12-27T20:24:19+09:00"
+gatewayAPIChannel: experimental
+gatewayAPIVersion: v1.7.1
+implementation:
+  contact:
+  - https://github.com/null-variable/proxelo/issues
+  organization: null-variable
+  project: proxelo
+  url: https://github.com/null-variable/proxelo
+  version: v0.1.19-1-gbb379e7
+kind: ConformanceReport
+mode: default
+profiles:
+- core:
+    result: success
+    statistics:
+      Failed: 0
+      Passed: 3
+      Skipped: 0
+  name: MESH-GRPC
+  summary: Core tests succeeded.
+- core:
+    result: success
+    statistics:
+      Failed: 0
+      Passed: 7
+      Skipped: 0
+  extended:
+    result: success
+    statistics:
+      Failed: 0
+      Passed: 7
+      Skipped: 0
+    supportedFeatures:
+    - MeshClusterIPMatching
+    - MeshConsumerRoute
+    - MeshHTTPRouteBackendRequestHeaderModification
+    - MeshHTTPRouteNamedRouteRule
+    - MeshHTTPRouteQueryParamMatching
+    - MeshHTTPRouteRedirectPath
+    - MeshHTTPRouteRedirectPort
+    - MeshHTTPRouteRewritePath
+    - MeshHTTPRouteSchemeRedirect
+  name: MESH-HTTP
+  summary: Core tests succeeded. Extended tests succeeded.

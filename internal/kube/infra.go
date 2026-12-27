@@ -198,7 +198,7 @@ type applied struct {
 
 // serviceType is the type of g's Service.
 func (gp *GatewayProxies) serviceType(g *gateway) string {
-	if clusterOnly(g) {
+	if clusterOnly(g) || isWaypoint(g) {
 		return "ClusterIP"
 	}
 	return gp.ServiceType
@@ -317,6 +317,9 @@ func infraObjects(g *gateway, extra []gatewayListener, gp GatewayProxies, name, 
 		svcPorts = append(svcPorts, port{pn, ls.Port, ls.Port, proto})
 		podPorts = append(podPorts, port{Name: fmt.Sprintf("p%d%s", ls.Port, strings.ToLower(proto[:1])), Port: ls.Port, Protocol: proto})
 	}
+	if isWaypoint(g) {
+		svcPorts = append(svcPorts, port{"mesh", hbonePort, hbonePort, "TCP"})
+	}
 	slices.SortFunc(svcPorts, func(a, b port) int {
 		return cmp.Or(cmp.Compare(a.Port, b.Port), strings.Compare(a.Protocol, b.Protocol))
 	})
@@ -357,6 +360,9 @@ func infraObjects(g *gateway, extra []gatewayListener, gp GatewayProxies, name, 
 	podLabels := map[string]string{}
 	for k, v := range labels {
 		podLabels[k] = v
+	}
+	if isWaypoint(g) {
+		podLabels[dataplaneLabel] = "ambient"
 	}
 	podMeta := map[string]any{"labels": podLabels}
 	if len(annotations) > 0 {

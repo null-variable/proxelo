@@ -1,0 +1,160 @@
+package kube
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/null-variable/proxelo/internal/model"
+)
+
+// TestWaypoint: a Gateway with an istio.io/PROXY listener serves the
+// Services that use it, by their cluster IPs: with the routes attached to
+// them, those of a client's namespace apart, or else straight to their
+// endpoints.
+func TestWaypoint(t *testing.T) {
+	ctx := context.Background()
+	api, k, st, _ := setup(t)
+	tokens := map[string]string{}
+	k.cfg.GatewayProxies = &GatewayProxies{
+		Image: "proxy:test", Control: "node.svc:9444", Fingerprint: "fp", ServiceType: "LoadBalancer", Replicas: 1,
+		Token: func(_ context.Context, pool string) (string, error) {
+			tokens[pool] = "tok-" + pool
+			return tokens[pool], nil
+		},
+		Valid: func(_ context.Context, tok, pool string) bool { return tokens[pool] == tok },
+		Pools: func(context.Context) ([]string, error) { return keys(tokens), nil },
+		Drop:  func(context.Context, string) error { return nil },
+	}
+	route := func(ns, name, parent, from string) any {
+		return obj(t, `{"metadata":{"namespace":"`+ns+`","name":"`+name+`","generation":1},"spec":{
+			"parentRefs":[{"group":"","kind":"Service",`+parent+`}],"hostnames":["ignored.example.com"],
+			"rules":[{"filters":[{"type":"RequestHeaderModifier","requestHeaderModifier":{"set":[{"name":"x-from","value":"`+from+`"}]}}],
+				"backendRefs":[{"name":"api","namespace":"shop","port":8080}]}]}}`)
+	}
+	api.mu.Lock()
+	api.objects["/apis/gateway.networking.k8s.io/v1/gateways"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"wp","uid":"uid-wp","generation":1},"spec":{"gatewayClassName":"proxelo","listeners":[
+			{"name":"mesh","port":15088,"protocol":"istio.io/PROXY"}]}}`),
+	}
+	api.objects["/api/v1/namespaces"] = []any{
+		obj(t, `{"metadata":{"name":"shop","labels":{"istio.io/use-waypoint":"wp"}}}`),
+		obj(t, `{"metadata":{"name":"other","labels":{"istio.io/use-waypoint":"wp","istio.io/use-waypoint-namespace":"shop"}}}`),
+	}
+	api.objects["/api/v1/services"] = []any{
+		obj(t, `{"metadata":{"namespace":"shop","name":"api"},"spec":{"clusterIP":"10.0.0.10","clusterIPs":["10.0.0.10","fd00::10"],"ports":[
+			{"name":"http","port":8080},{"name":"grpc-x","port":9090},{"name":"dns","port":53,"protocol":"UDP"}]}}`),
+		obj(t, `{"metadata":{"namespace":"shop","name":"out","labels":{"istio.io/use-waypoint":"none"}},"spec":{"clusterIP":"10.0.0.13","ports":[{"port":80}]}}`),
+		obj(t, `{"metadata":{"namespace":"shop","name":"headless"},"spec":{"clusterIP":"None","ports":[{"port":80}]}}`),
+		// The listener takes Services of its own namespace only.
+		obj(t, `{"metadata":{"namespace":"other","name":"web"},"spec":{"clusterIP":"10.0.0.12","ports":[{"port":80}]}}`),
+	}
+	api.objects["/apis/gateway.networking.k8s.io/v1/httproutes"] = []any{
+		route("shop", "producer", `"name":"api","port":8080`, "producer"),
+		route("other", "consumer", `"name":"api","namespace":"shop","port":8080`, "consumer"),
+		route("shop", "no-port", `"name":"api","port":1`, "none"),
+		route("shop", "unmeshed", `"name":"out"`, "none"),
+	}
+	api.mu.Unlock()
+	if err := k.Sync(ctx); err != nil {
+		t.Fatal(err)
+	}
+	head, err := st.Head(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var l *model.Listener
+	for _, x := range head.Listeners {
+		if strings.HasSuffix(x.Spec.Address, ":15088") {
+			l = x
+		}
+	}
+	if l == nil || l.Spec.Address != "127.0.0.1:15088" || !l.Spec.ProxyProtocol || l.Spec.TLS != nil {
+		t.Fatalf("waypoint listener %+v", l)
+	}
+	routes := map[string]*model.Route{}
+	for _, r := range head.Routes {
+		routes[r.ID] = r
+	}
+	ups := map[string]*model.Upstream{}
+	for _, u := range head.Upstreams {
+		ups[u.ID] = u
+	}
+	got := map[string]*model.Site{}
+	for _, s := range head.Sites {
+		if !slices.Contains(s.Spec.Listeners, l.ID) || s.ID == l.Spec.DefaultSite {
+			continue
+		}
+		got[strings.Join(s.Spec.Destinations, ",")+"<"+s.Spec.SourceNamespace] = s
+		if len(s.Spec.Hostnames) != 0 {
+			t.Errorf("site %s has hostnames %v", s.Name, s.Spec.Hostnames)
+		}
+		for _, id := range s.Spec.Routes {
+			act := routes[id].Spec.Action
+			up := ""
+			switch {
+			case act.Proxy != nil && strings.Contains(s.Name, "8080"):
+				up = act.Proxy.Upstream
+			case act.Grpc != nil && strings.Contains(s.Name, "9090"): // HTTP/2, by the port's name
+				up = act.Grpc.Upstream
+			}
+			// A cluster IP would lead back to the waypoint.
+			if u := ups[up]; u == nil || u.Spec.Discovery == nil || len(u.Spec.Targets) != 0 {
+				t.Errorf("site %s sends to %+v", s.Name, u)
+			}
+		}
+	}
+	names := keys(got)
+	slices.Sort(names)
+	const http, grpc = "10.0.0.10:8080,[fd00::10]:8080<", "10.0.0.10:9090,[fd00::10]:9090<"
+	if want := []string{http, http + "other", grpc}; !slices.Equal(names, want) {
+		t.Fatalf("sites %q, want %q", names, want)
+	}
+	if n := len(got[grpc].Spec.Routes); n != 1 {
+		t.Errorf("the port without a route of its own has %d routes", n)
+	}
+
+	status := func(ns, name string) string {
+		api.mu.Lock()
+		defer api.mu.Unlock()
+		return fmt.Sprint(api.patches["/apis/gateway.networking.k8s.io/v1/namespaces/"+ns+"/httproutes/"+name+"/status"])
+	}
+	// The consumer's route needs no ReferenceGrant.
+	for _, r := range [][2]string{{"shop", "producer"}, {"other", "consumer"}} {
+		if s := status(r[0], r[1]); !strings.Contains(s, "kind:Service") || !strings.Contains(s, "reason:Accepted") || !strings.Contains(s, "reason:ResolvedRefs") {
+			t.Errorf("%s status %s", r[1], s)
+		}
+	}
+	if s := status("shop", "no-port"); !strings.Contains(s, "NoMatchingParent") {
+		t.Errorf("no-port status %s", s)
+	}
+	if s := status("shop", "unmeshed"); strings.Contains(s, "Accepted") {
+		t.Errorf("a route of a Service without our waypoint got the status %s", s)
+	}
+
+	// ztunnel takes the pod's traffic and the Service is not public.
+	api.mu.Lock()
+	dep := fmt.Sprint(api.applies["/apis/apps/v1/namespaces/shop/deployments/proxelo-wp"])
+	svc := fmt.Sprint(api.applies["/api/v1/namespaces/shop/services/proxelo-wp"])
+	api.mu.Unlock()
+	if !strings.Contains(dep, "istio.io/dataplane-mode:ambient") {
+		t.Errorf("deployment %s", dep)
+	}
+	if !strings.Contains(svc, "type:ClusterIP") || !strings.Contains(svc, "port:15008") {
+		t.Errorf("service %s", svc)
+	}
+}
+
+// TestWaypointShared: shared proxies cannot be a waypoint.
+func TestWaypointShared(t *testing.T) {
+	g := &gateway{}
+	g.Metadata.Namespace, g.Metadata.Name = "shop", "wp"
+	b := newBuilder(&world{services: map[string]service{}, namespaces: map[string]namespace{}}, "0.0.0.0")
+	lr, a := b.addListener(g, nil, gatewayListener{Name: "mesh", Port: 15088, Protocol: proxyListener}, &claims{})
+	if lr.accepted.reason != "UnsupportedProtocol" || a != nil || len(b.listeners) != 0 {
+		t.Errorf("%+v, %+v", lr, a)
+	}
+}

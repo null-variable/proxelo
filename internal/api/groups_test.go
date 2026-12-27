@@ -57,6 +57,10 @@ func TestGroups(t *testing.T) {
 	}
 	// Hostnames outside the group's domains are refused.
 	wantStatus(t, ann.do("POST", "/api/v1/sites"+ann.q(), site("evil.example"), nil, nil), http.StatusUnprocessableEntity)
+	// Destinations would serve any Host.
+	anyHost := site("pay.shop.example")
+	anyHost["spec"].(map[string]any)["destinations"] = []string{"10.0.0.1:80"}
+	wantStatus(t, ann.do("POST", "/api/v1/sites"+ann.q(), anyHost, nil, nil), http.StatusUnprocessableEntity)
 	ann.create("sites", site("pay.shop.example"))
 	// Ungrouped resources need an instance role.
 	wantStatus(t, ann.do("POST", "/api/v1/upstreams"+ann.q(), map[string]any{"name": "loose", "spec": map[string]any{"targets": []any{map[string]any{"address": "127.0.0.1:1"}}}}, nil, nil), http.StatusForbidden)

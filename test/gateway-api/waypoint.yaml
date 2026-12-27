@@ -1,0 +1,22 @@
+# The waypoint mesh.sh sends the suite's traffic through.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: proxelo-waypoint
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: waypoint
+  namespace: proxelo-waypoint
+  annotations:
+    ambient.istio.io/waypoint-inbound-binding: PROXY/15088
+spec:
+  gatewayClassName: proxelo
+  listeners:
+    - name: mesh
+      port: 15088
+      protocol: istio.io/PROXY
+      allowedRoutes:
+        namespaces:
+          from: All

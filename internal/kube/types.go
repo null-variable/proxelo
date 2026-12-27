@@ -88,6 +88,7 @@ type lbIngress struct {
 type servicePort struct {
 	Name        string `json:"name,omitempty"`
 	Port        int32  `json:"port"`
+	Protocol    string `json:"protocol,omitempty"`
 	AppProtocol string `json:"appProtocol,omitempty"`
 }
 
@@ -96,6 +97,8 @@ type service struct {
 	Spec     struct {
 		Type      string `json:"type,omitempty"`
 		ClusterIP string `json:"clusterIP,omitempty"`
+		// One per IP family, ClusterIP first.
+		ClusterIPs []string `json:"clusterIPs,omitempty"`
 		// The address asked of the load balancer.
 		LoadBalancerIP string `json:"loadBalancerIP,omitempty"`
 		ExternalName   string `json:"externalName,omitempty"`

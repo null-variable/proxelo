@@ -195,6 +195,15 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 				out.Certificates = append(out.Certificates, ci)
 			}
 		}
+		out.Destinations = s.Spec.Destinations
+		out.SourceNamespace = s.Spec.SourceNamespace
+		if len(s.Spec.Destinations) > 0 {
+			for i, id := range s.Spec.Listeners {
+				if li, ok := listeners.pos[id]; ok && !listeners.items[li].Spec.ProxyProtocol {
+					c.add(fmt.Sprintf("%s.listeners[%d]", base, i), "destinations need a listener with proxyProtocol")
+				}
+			}
+		}
 		out.RedirectHttps = s.Spec.RedirectHTTPToHTTPS
 		out.RejectHandshake = s.Spec.RejectHandshake
 		out.BodyEarlyRead = s.Spec.BodyEarlyRead

@@ -520,6 +520,9 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 			key += "|cert=" + cert
 		}
 	}
+	if b.meshed() {
+		key += "|mesh"
+	}
 	readable := fmt.Sprintf("%s-%s-%d", bs[0].ns, bs[0].name, bs[0].port)
 	m := meta(model.UpstreamKind, readable, key)
 	if u, ok := b.upstreams[m.ID]; ok {
@@ -589,17 +592,13 @@ const waypointLabel = "istio.io/use-waypoint"
 // cluster's own load balancing; health checks and sticky sessions see one
 // target.
 func (b *builder) serviceUpstream(svc service) bool {
-	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == "None" {
+	if svc.Spec.ClusterIP == "" || svc.Spec.ClusterIP == "None" || b.meshed() {
 		return false
 	}
 	if v, ok := svc.Metadata.Annotations[serviceUpstreamAnnotation]; ok {
 		return v == "true"
 	}
-	w, ok := svc.Metadata.Labels[waypointLabel]
-	if !ok {
-		w, ok = b.w.namespaces[svc.Metadata.Namespace].Metadata.Labels[waypointLabel]
-	}
-	return ok && w != "none"
+	return b.waypointOf(svc) != ""
 }
 
 // pathMatch is one route path: Kubernetes prefixes match whole path

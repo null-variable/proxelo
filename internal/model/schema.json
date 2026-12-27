@@ -4753,6 +4753,13 @@
             "x-ref": "certificates"
           }
         },
+        "destinations": {
+          "type": "array",
+          "description": "ip:port destinations of the PROXY protocol header the site serves whatever the Host, before any site chosen by hostname; the listeners need proxyProtocol. Such a site is never a listener's default by being its first.",
+          "items": {
+            "type": "string"
+          }
+        },
         "errorPages": {
           "type": "array",
           "description": "Inherited by routes that set none of their own, as in nginx.",
@@ -4821,11 +4828,17 @@
             "type": "string",
             "x-ref": "routes"
           }
+        },
+        "sourceNamespace": {
+          "type": "string",
+          "description": "Serve the destinations only to clients of this Kubernetes namespace, as Istio's ztunnel names it in the PROXY protocol header, before a site for every client. Requires destinations. Empty: every client."
         }
       },
       "x-order": [
         "listeners",
         "hostnames",
+        "destinations",
+        "sourceNamespace",
         "routes",
         "rewrite",
         "return",

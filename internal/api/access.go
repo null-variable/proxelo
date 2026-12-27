@@ -148,6 +148,10 @@ func (ac *access) checkResource(r model.Resource) error {
 			es = append(es, model.FieldError{Path: "spec.hostnames[" + itoa(i) + "].value", Message: "must be inside the group's domains: " + strings.Join(ds, ", ")})
 		}
 	}
+	// They serve whatever the Host.
+	if len(site.Spec.Destinations) > 0 {
+		es = append(es, model.FieldError{Path: "spec.destinations", Message: "a site of a group with domains takes no destinations"})
+	}
 	if len(site.Spec.Hostnames) == 0 {
 		es = append(es, model.FieldError{Path: "spec.hostnames", Message: "a site of a group with domains needs hostnames"})
 	}

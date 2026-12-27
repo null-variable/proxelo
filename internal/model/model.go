@@ -347,6 +347,15 @@ type SiteSpec struct {
 	// Listener IDs.
 	Listeners []string    `json:"listeners"`
 	Hostnames []HostMatch `json:"hostnames,omitempty"`
+	// ip:port destinations of the PROXY protocol header the site serves
+	// whatever the Host, before any site chosen by hostname; the listeners
+	// need proxyProtocol. Such a site is never a listener's default by
+	// being its first.
+	Destinations []string `json:"destinations,omitempty"`
+	// Serve the destinations only to clients of this Kubernetes namespace,
+	// as Istio's ztunnel names it in the PROXY protocol header, before a
+	// site for every client. Requires destinations. Empty: every client.
+	SourceNamespace string `json:"sourceNamespace,omitempty"`
 	// Route IDs in display order. Matching priority does not depend on it.
 	Routes []string `json:"routes,omitempty"`
 	// Server-level rewrites, run before a route is chosen.

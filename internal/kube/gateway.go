@@ -122,6 +122,8 @@ type acceptedListener struct {
 	cert   *model.Certificate
 	// auth are the policies of its filters, asked before routing.
 	auth []string
+	// mesh is the Service port served, for a route attached to a Service.
+	mesh *meshPort
 	// inert listeners have unresolved references: routes attach to them
 	// and are counted, as the Gateway API asks, but nothing serves.
 	inert bool
@@ -210,6 +212,7 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 	results := map[string][]routeResult{}
 	b.httpRoutes(accepted, results)
 	b.grpcRoutes(accepted, results)
+	b.meshServices(accepted)
 	b.l4Routes("TLSRoute", b.w.tlsRoutes, accepted, results)
 	b.l4Routes("TCPRoute", b.w.tcpRoutes, accepted, results)
 	b.l4Routes("UDPRoute", b.w.udpRoutes, accepted, results)
@@ -266,6 +269,20 @@ func (b *builder) addListener(g *gateway, set *listenerSet, ls gatewayListener, 
 // and makes what it runs on.
 func (b *builder) gatewayListener(g *gateway, set *listenerSet, ls gatewayListener, taken *claims) (listenerResult, acceptedListener, bool) {
 	lr := listenerResult{name: ls.Name}
+	if ls.Protocol == proxyListener {
+		// Routes attach to the Services behind it, not to the listener.
+		lr.kinds = []routeGroupKind{}
+		a := acceptedListener{gw: g, set: set, spec: ls}
+		if set != nil {
+			lr.accepted = problem{"UnsupportedProtocol", "protocol " + proxyListener + " is for the Gateway's own listeners"}
+			return lr, a, false
+		}
+		if lr.conflict = taken.claim(ls); !lr.conflict.ok() {
+			return lr, a, false
+		}
+		a.l, lr.accepted = b.waypointListener(g, ls)
+		return lr, a, lr.accepted.ok()
+	}
 	supported, known := protocolKinds[ls.Protocol]
 	if !known {
 		lr.accepted = problem{"UnsupportedProtocol", fmt.Sprintf("protocol %s is not supported; use HTTP, HTTPS, TLS, TCP or UDP", ls.Protocol)}
@@ -582,6 +599,12 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 		if pr.Kind != nil {
 			parentKind = *pr.Kind
 		}
+		if pr.Group != nil && *pr.Group == "" && parentKind == "Service" && (kind == "HTTPRoute" || kind == "GRPCRoute") {
+			if rr, ok := b.serviceParent(m, pr, listeners, add); ok {
+				out = append(out, rr)
+			}
+			continue
+		}
 		if (pr.Group != nil && *pr.Group != gatewayGroup) || (parentKind != "Gateway" && parentKind != "ListenerSet") {
 			continue
 		}
@@ -625,6 +648,7 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 			}
 			attached++
 			a.res.attached++
+			b.gateway = a.gw
 			if a.inert {
 				// Nothing serves here, but the route's own references
 				// are still reported.
@@ -633,7 +657,6 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 				}
 				continue
 			}
-			b.gateway = a.gw
 			if p := add(a, hosts); !p.ok() && rr.refs.ok() {
 				rr.refs = p
 			}
@@ -674,7 +697,7 @@ func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]
 		rs := b.attach("HTTPRoute", hr.Metadata, hr.Spec.ParentRefs, hr.Spec.Hostnames, ruleRefs(hr.Spec.Rules, func(r httpRouteRule) []backendRef { return plainRefs(r.BackendRefs) }), listeners, func(a acceptedListener, hosts []string) problem {
 			var first problem
 			for _, h := range hosts {
-				s := b.site(a.l, h)
+				s := b.routeSite(a, h)
 				s.guard(a.auth)
 				if a.cert != nil {
 					b.addCert(a.l, s, a.cert)
@@ -699,7 +722,7 @@ func (b *builder) grpcRoutes(listeners []acceptedListener, results map[string][]
 		rs := b.attach("GRPCRoute", gr.Metadata, gr.Spec.ParentRefs, gr.Spec.Hostnames, ruleRefs(gr.Spec.Rules, func(r grpcRule) []backendRef { return r.BackendRefs }), listeners, func(a acceptedListener, hosts []string) problem {
 			var first problem
 			for _, h := range hosts {
-				s := b.site(a.l, h)
+				s := b.routeSite(a, h)
 				s.guard(a.auth)
 				if a.cert != nil {
 					b.addCert(a.l, s, a.cert)
@@ -1172,7 +1195,9 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 	}
 	filtered := slices.ContainsFunc(rule.BackendRefs, func(r httpBackendRef) bool { return len(r.Filters) > 0 })
 	mixed := slices.ContainsFunc(bs, func(x backend) bool { return x.invalid || x.h2c != bs[0].h2c || x.policy != bs[0].policy })
-	if len(bs) > 1 && (filtered || mixed) {
+	// Several Services share an upstream by their cluster IPs, which a
+	// waypoint cannot send to.
+	if len(bs) > 1 && (filtered || mixed || b.meshed()) {
 		spec, p := b.branches(m, rule, bs, grpc, opts, spec, source)
 		if p.ok() {
 			p = refs
@@ -1497,7 +1522,9 @@ func (b *builder) backend(m objectMeta, kind string, ref backendRef) (backend, p
 	}
 	if ref.Namespace != nil && *ref.Namespace != m.Namespace {
 		be.ns = *ref.Namespace
-		if !b.granted(gatewayGroup, kind, m.Namespace, "", "Service", be.ns, ref.Name) {
+		// Routes of a mesh need no grant (GEP-1294): their clients reach
+		// the Service without the route too.
+		if !b.meshed() && !b.granted(gatewayGroup, kind, m.Namespace, "", "Service", be.ns, ref.Name) {
 			return be, problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows Service %s", be.ns, ref.Name)}
 		}
 	}
@@ -1511,7 +1538,7 @@ func (b *builder) backend(m objectMeta, kind string, ref backendRef) (backend, p
 	}
 	for _, sp := range svc.Spec.Ports {
 		if sp.Port == be.port {
-			be.h2c = sp.AppProtocol == "kubernetes.io/h2c"
+			be.h2c = sp.AppProtocol == "kubernetes.io/h2c" || b.meshed() && meshH2C(sp.Name, sp.AppProtocol)
 		}
 	}
 	return be, problem{}

@@ -683,6 +683,38 @@ How Kubernetes objects map to Proxelo:
     (`istio.io/dataplane-mode=ambient`) for mTLS to the backends; a
     PeerAuthentication there should stay `PERMISSIVE`, as clients outside
     the mesh reach the proxies.
+- **Istio ambient waypoint**: with `kubernetes.gatewayProxies.enabled`, a
+  Gateway with an `istio.io/PROXY` listener is a waypoint. ztunnel ends the
+  mesh's mTLS in the pod and hands each connection over with a PROXY
+  protocol header, which names the Service and the client's identity.
+
+  ```yaml
+  apiVersion: gateway.networking.k8s.io/v1
+  kind: Gateway
+  metadata:
+    name: waypoint
+    namespace: shop
+    annotations:
+      ambient.istio.io/waypoint-inbound-binding: PROXY/15088
+  spec:
+    gatewayClassName: proxelo
+    listeners:
+      - {name: mesh, port: 15088, protocol: istio.io/PROXY}
+  ```
+
+  - Services use it through Istio's labels `istio.io/use-waypoint` and
+    `istio.io/use-waypoint-namespace`, their own or their namespace's. The
+    listener's `allowedRoutes.namespaces` says from which namespaces.
+  - HTTPRoutes and GRPCRoutes with a Service as `parentRef` apply to that
+    Service, whatever their `hostnames`. One in another namespace applies to
+    the clients of its own namespace only. Neither needs a ReferenceGrant
+    for its `backendRefs`. A Service port without a route goes to the
+    Service's endpoints.
+  - Every TCP port of such a Service is served as HTTP. Services that speak
+    something else, TLS of their own included, should opt out with
+    `istio.io/use-waypoint: none`. Headless Services are not served.
+  - Istio's own layer 7 resources (AuthorizationPolicy, VirtualService,
+    Telemetry and so on) are not read.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Hostname precedence**: routes a listener narrows to the same name rank by
   their own hostnames first. On a listener for `abc.example.com`, a route for
@@ -793,6 +825,9 @@ changed.
   annotations. gRPC clients reach plain HTTP listeners over h2c. A Gateway
   with a `parametersRef` or without an accepted listener is not accepted;
   status conditions other controllers set are kept.
+  The `MESH-HTTP` and `MESH-GRPC` profiles pass through a waypoint in an
+  Istio ambient mesh ([report](conformance/gateway-api-v1.7.1-mesh.yaml),
+  `test/gateway-api/mesh.sh`), with all of the extended mesh features.
 
 ## API
 

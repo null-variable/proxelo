@@ -1948,6 +1948,14 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	for i, h := range s.Hostnames {
 		h.validate(es, fmt.Sprintf("spec.hostnames[%d]", i))
 	}
+	for i, d := range s.Destinations {
+		if _, err := netip.ParseAddrPort(d); err != nil {
+			es.add(fmt.Sprintf("spec.destinations[%d]", i), "must be ip:port")
+		}
+	}
+	if s.SourceNamespace != "" && len(s.Destinations) == 0 {
+		es.add("spec.sourceNamespace", "requires destinations")
+	}
 	checkIDs(es, "spec.routes", s.Routes)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)
 	checkNoIfRoutes(es, "spec.rewrite", s.Rewrite)
