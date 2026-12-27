@@ -85,6 +85,12 @@ type lbIngress struct {
 	Hostname string `json:"hostname,omitempty"`
 }
 
+type servicePort struct {
+	Name        string `json:"name,omitempty"`
+	Port        int32  `json:"port"`
+	AppProtocol string `json:"appProtocol,omitempty"`
+}
+
 type service struct {
 	Metadata objectMeta `json:"metadata"`
 	Spec     struct {
@@ -94,12 +100,8 @@ type service struct {
 		LoadBalancerIP string `json:"loadBalancerIP,omitempty"`
 		ExternalName   string `json:"externalName,omitempty"`
 		// PreferClose (PreferSameZone) sends to endpoints in the same zone.
-		TrafficDistribution string `json:"trafficDistribution,omitempty"`
-		Ports               []struct {
-			Name        string `json:"name,omitempty"`
-			Port        int32  `json:"port"`
-			AppProtocol string `json:"appProtocol,omitempty"`
-		} `json:"ports,omitempty"`
+		TrafficDistribution string        `json:"trafficDistribution,omitempty"`
+		Ports               []servicePort `json:"ports,omitempty"`
 	} `json:"spec"`
 	Status struct {
 		LoadBalancer loadBalancerStatus `json:"loadBalancer"`

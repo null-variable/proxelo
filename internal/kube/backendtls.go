@@ -93,8 +93,12 @@ type policyUse struct {
 // says. A policy that cannot be used is a problem: the backend must not be
 // sent to without the checks it asks for.
 func (b *builder) secure(bs []backend) problem {
+	var first problem
 	for i := range bs {
 		be := &bs[i]
+		if be.invalid {
+			continue
+		}
 		port := ""
 		for _, p := range b.w.services[be.ns+"/"+be.name].Spec.Ports {
 			if p.Port == be.port {
@@ -107,10 +111,13 @@ func (b *builder) secure(bs []backend) problem {
 		}
 		be.policy = pol.Metadata.key()
 		if u := b.policyUse(pol); !u.accepted.ok() {
-			return problem{"InvalidBackendTLSPolicy", fmt.Sprintf("BackendTLSPolicy %s: %s", be.policy, u.accepted.message)}
+			be.invalid = true
+			if first.ok() {
+				first = problem{"InvalidBackendTLSPolicy", fmt.Sprintf("BackendTLSPolicy %s: %s", be.policy, u.accepted.message)}
+			}
 		}
 	}
-	return problem{}
+	return first
 }
 
 // policyOf is the policy for a Service port: one naming the port before one

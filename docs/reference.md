@@ -664,7 +664,8 @@ How Kubernetes objects map to Proxelo:
   reach the same endpoint. A code outside that list leaves the rule out.
 - **Backends**: a single backend follows the Service's ready endpoints
   through EndpointSlices. Weighted `backendRefs` go to the Services'
-  cluster IPs by weight. A Service port with `appProtocol:
+  cluster IPs by weight, and the share of one that does not resolve gets a
+  500. A Service port with `appProtocol:
   kubernetes.io/h2c` is spoken to in HTTP/2 without TLS; GRPCRoute
   backends always are. A Service with `trafficDistribution: PreferClose`
   (or `PreferSameZone`) gives its upstream `preferZone`: each proxy pod

@@ -1588,11 +1588,7 @@ func TestServiceUpstream(t *testing.T) {
 	add := func(ns, name, clusterIP string, labels, annotations map[string]string) {
 		s := service{Metadata: objectMeta{Namespace: ns, Name: name, Labels: labels, Annotations: annotations}}
 		s.Spec.ClusterIP = clusterIP
-		s.Spec.Ports = append(s.Spec.Ports, struct {
-			Name        string `json:"name,omitempty"`
-			Port        int32  `json:"port"`
-			AppProtocol string `json:"appProtocol,omitempty"`
-		}{Name: "http", Port: 80})
+		s.Spec.Ports = append(s.Spec.Ports, servicePort{Name: "http", Port: 80})
 		w.services[ns+"/"+name] = s
 	}
 	add("plain", "eps", "10.0.0.1", nil, nil)
@@ -1886,6 +1882,46 @@ func TestLabelSelector(t *testing.T) {
 		}
 		if got := s.matches(labels); got != want {
 			t.Errorf("%s: %v", sel, got)
+		}
+	}
+}
+
+// TestInvalidBackendShare: a backendRef that does not resolve takes its own
+// share of the requests to a 500, none with weight 0, and is reported.
+func TestInvalidBackendShare(t *testing.T) {
+	w := &world{services: map[string]service{}, namespaces: map[string]namespace{}}
+	for _, name := range []string{"a", "b"} {
+		s := service{Metadata: objectMeta{Namespace: "shop", Name: name}}
+		s.Spec.ClusterIP = "10.0.0.1"
+		s.Spec.Ports = []servicePort{{Port: 80}}
+		w.services["shop/"+name] = s
+	}
+	for _, c := range []struct{ refs, want string }{
+		{`{"name":"a","port":80,"weight":70},{"name":"b","port":80,"weight":30},{"name":"gone","port":80,"weight":0}`, "70.00%=proxy *=proxy"},
+		{`{"name":"a","port":80,"weight":3},{"name":"gone","port":80,"weight":1}`, "75.00%=proxy *=return"},
+		{`{"name":"gone","port":80,"weight":1},{"name":"a","port":80,"weight":0}`, "return"},
+		{`{"name":"gone","port":80}`, "return"},
+	} {
+		var rule httpRouteRule
+		if err := json.Unmarshal([]byte(`{"backendRefs":[`+c.refs+`]}`), &rule); err != nil {
+			t.Fatal(err)
+		}
+		b := newBuilder(w, "0.0.0.0")
+		spec, p := b.ruleSpec(objectMeta{Namespace: "shop", Name: "r"}, "HTTPRoute", rule, 80, "test")
+		if p.reason != "BackendNotFound" {
+			t.Errorf("%s: problem %+v", c.refs, p)
+		}
+		got := []string{}
+		for _, lk := range b.lookups {
+			for i, bk := range lk.Spec.Split.Buckets {
+				got = append(got, bk.Percent+"="+string(b.pending[spec.Rewrite[i].If.Route].Action.Type))
+			}
+		}
+		if len(b.lookups) == 0 {
+			got = append(got, string(spec.Action.Type))
+		}
+		if s := strings.Join(got, " "); s != c.want {
+			t.Errorf("%s: %s, want %s", c.refs, s, c.want)
 		}
 	}
 }

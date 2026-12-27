@@ -493,6 +493,9 @@ type backend struct {
 	h2c bool
 	// The BackendTLSPolicy to reach it with, "namespace/name" (secure).
 	policy string
+	// invalid backends cannot be sent to: their share of the requests gets
+	// a 500.
+	invalid bool
 }
 
 // upstream makes the upstream for backends: the Service's ready endpoints

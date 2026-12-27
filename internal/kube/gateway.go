@@ -1147,18 +1147,12 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 			return b.unavailable(spec), p
 		}
 	}
-	bs, p := b.backends(m, kind, plainRefs(rule.BackendRefs))
-	if p.ok() {
-		p = b.secure(bs)
+	bs, refs := b.backends(m, kind, plainRefs(rule.BackendRefs))
+	if p := b.secure(bs); refs.ok() {
+		refs = p
 	}
-	if !p.ok() {
-		return b.unavailable(spec), p
-	}
-	if len(bs) == 0 {
-		return b.unavailable(spec), problem{}
-	}
-	if len(bs) > 1 && !slices.ContainsFunc(bs, func(x backend) bool { return x.weight > 0 }) {
-		return b.unavailable(spec), problem{}
+	if !slices.ContainsFunc(bs, func(x backend) bool { return !x.invalid && (x.weight > 0 || len(bs) == 1) }) {
+		return b.unavailable(spec), refs
 	}
 	var opts proxyOpts
 	if t := rule.Timeouts; t != nil {
@@ -1177,9 +1171,13 @@ func (b *builder) ruleSpec(m objectMeta, kind string, rule httpRouteRule, port i
 		}
 	}
 	filtered := slices.ContainsFunc(rule.BackendRefs, func(r httpBackendRef) bool { return len(r.Filters) > 0 })
-	mixed := slices.ContainsFunc(bs, func(x backend) bool { return x.h2c != bs[0].h2c || x.policy != bs[0].policy })
+	mixed := slices.ContainsFunc(bs, func(x backend) bool { return x.invalid || x.h2c != bs[0].h2c || x.policy != bs[0].policy })
 	if len(bs) > 1 && (filtered || mixed) {
-		return b.branches(m, rule, bs, grpc, opts, spec, source)
+		spec, p := b.branches(m, rule, bs, grpc, opts, spec, source)
+		if p.ok() {
+			p = refs
+		}
+		return spec, p
 	}
 	act, p := b.proxyTo(bs, grpc, opts, source)
 	if !p.ok() {
@@ -1309,9 +1307,12 @@ func (b *builder) branches(m objectMeta, rule httpRouteRule, bs []backend, grpc 
 		if be.weight == 0 {
 			continue
 		}
-		act, p := b.proxyTo([]backend{be}, grpc, t, source)
-		if !p.ok() {
-			return b.unavailable(spec), p
+		act := b.unavailable(model.RouteSpec{}).Action
+		if !be.invalid {
+			var p problem
+			if act, p = b.proxyTo([]backend{be}, grpc, t, source); !p.ok() {
+				return b.unavailable(spec), p
+			}
 		}
 		branch := model.RouteSpec{Action: act}
 		ops, p := backendOps(rule.BackendRefs[i].Filters)
@@ -1467,40 +1468,53 @@ func gatewayDuration(d *string) (string, problem) {
 	return v.String(), problem{}
 }
 
-// backends resolves a route's backendRefs to Service ports.
+// backends resolves a route's backendRefs to Service ports, one for each
+// ref; the problem is that of the first invalid one.
 func (b *builder) backends(m objectMeta, kind string, refs []backendRef) ([]backend, problem) {
-	ns := m.Namespace
 	var bs []backend
+	var first problem
 	for _, ref := range refs {
-		if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Service") {
-			return nil, problem{"InvalidKind", "backendRefs must be Services"}
-		}
-		bns := ns
-		if ref.Namespace != nil && *ref.Namespace != ns {
-			if !b.granted(gatewayGroup, kind, ns, "", "Service", *ref.Namespace, ref.Name) {
-				return nil, problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows Service %s", *ref.Namespace, ref.Name)}
+		be, p := b.backend(m, kind, ref)
+		if !p.ok() {
+			be.invalid = true
+			if first.ok() {
+				first = p
 			}
-			bns = *ref.Namespace
 		}
-		if ref.Port == nil {
-			return nil, problem{"UnsupportedValue", "backendRefs need a port"}
-		}
-		if _, ok := b.w.services[bns+"/"+ref.Name]; !ok {
-			return nil, problem{"BackendNotFound", fmt.Sprintf("Service %s/%s not found", bns, ref.Name)}
-		}
-		w := int32(1)
+		be.weight = 1
 		if ref.Weight != nil {
-			w = *ref.Weight
+			be.weight = *ref.Weight
 		}
-		h2c := false
-		for _, sp := range b.w.services[bns+"/"+ref.Name].Spec.Ports {
-			if sp.Port == *ref.Port {
-				h2c = sp.AppProtocol == "kubernetes.io/h2c"
-			}
-		}
-		bs = append(bs, backend{ns: bns, name: ref.Name, port: *ref.Port, weight: w, h2c: h2c})
+		bs = append(bs, be)
 	}
-	return bs, problem{}
+	return bs, first
+}
+
+func (b *builder) backend(m objectMeta, kind string, ref backendRef) (backend, problem) {
+	be := backend{ns: m.Namespace, name: ref.Name}
+	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Service") {
+		return be, problem{"InvalidKind", "backendRefs must be Services"}
+	}
+	if ref.Namespace != nil && *ref.Namespace != m.Namespace {
+		be.ns = *ref.Namespace
+		if !b.granted(gatewayGroup, kind, m.Namespace, "", "Service", be.ns, ref.Name) {
+			return be, problem{"RefNotPermitted", fmt.Sprintf("no ReferenceGrant in %s allows Service %s", be.ns, ref.Name)}
+		}
+	}
+	if ref.Port == nil {
+		return be, problem{"UnsupportedValue", "backendRefs need a port"}
+	}
+	be.port = *ref.Port
+	svc, ok := b.w.services[be.ns+"/"+be.name]
+	if !ok {
+		return be, problem{"BackendNotFound", fmt.Sprintf("Service %s/%s not found", be.ns, be.name)}
+	}
+	for _, sp := range svc.Spec.Ports {
+		if sp.Port == be.port {
+			be.h2c = sp.AppProtocol == "kubernetes.io/h2c"
+		}
+	}
+	return be, problem{}
 }
 
 // unavailable answers 500, as the Gateway API asks for a rule without a
