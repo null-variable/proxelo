@@ -46,6 +46,7 @@ type world struct {
 	destinationRules []destinationRule
 	telemetries      []telemetry
 	wasmPlugins      []wasmPlugin
+	envoyFilters     []envoyFilter
 	// mesh is istiod's configuration, empty without it.
 	mesh meshConfig
 	// headless are the endpoints of headless Services.
@@ -112,6 +113,8 @@ type builder struct {
 	telProblems map[string]string
 	// wasmProblems are the same of each WasmPlugin.
 	wasmProblems map[string]string
+	// efProblems are the same of each EnvoyFilter.
+	efProblems map[string]string
 	// wasmModule completes a plugin's policy with its module. While that
 	// cannot be had, it returns the error, with the policy the plugin ran
 	// with before, if any.
@@ -136,6 +139,8 @@ type siteBuild struct {
 	routes map[string]bool // match signatures already routed
 	// guards are the listener filters PreRouting has.
 	guards map[string]bool
+	// fault is for the routes without their own, from EnvoyFilters.
+	fault *model.Fault
 }
 
 func newBuilder(w *world, listenHost string) *builder {
@@ -144,7 +149,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{}, wasmProblems: map[string]string{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{}, wasmProblems: map[string]string{}, efProblems: map[string]string{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
@@ -712,6 +717,9 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 	}
 	s.routes[sig] = true
 	spec.Match = m
+	if spec.Fault == nil {
+		spec.Fault = s.fault
+	}
 	rkey := "route/" + s.site.ID + "/" + sig + "/" + key
 	// An if block's route belongs to one route: each gets its own copy.
 	if slices.ContainsFunc(spec.Rewrite, func(rw model.Rewrite) bool { return rw.If != nil && b.pending[rw.If.Route].Action.Type != "" }) {
@@ -723,6 +731,9 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 			branch, ok := b.pending[rw.If.Route]
 			if !ok {
 				continue
+			}
+			if branch.Fault == nil {
+				branch.Fault = s.fault
 			}
 			id, p := b.extraRoute(strings.TrimPrefix(s.site.Name, "k8s-")+"-branch", rw.If.Route+"/"+rkey, branch, source)
 			if !p.ok() {

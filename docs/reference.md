@@ -762,7 +762,12 @@ How Kubernetes objects map to Proxelo:
     accepted. `type: NETWORK`, `valueFrom: HOST` and `verificationKey` are not
     supported and become a `NotConverted` Event; with a `verificationKey` the
     plugin runs unverified.
-  - EnvoyFilter is not read.
+  - EnvoyFilters with `targetRefs` are converted where there is an equivalent,
+    as there is no Envoy: `request_headers_to_add`, `response_headers_to_add`
+    and their `_to_remove` merged into a `ROUTE_CONFIGURATION`, `VIRTUAL_HOST`
+    or `HTTP_ROUTE` (all routes of the Service's port), and the HTTP filters
+    `local_ratelimit` (one bucket per proxy, without descriptors) and `fault`.
+    Anything else is left out and becomes a `NotConverted` Event.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Hostname precedence**: routes a listener narrows to the same name rank by
   their own hostnames first. On a listener for `abc.example.com`, a route for

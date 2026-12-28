@@ -109,6 +109,7 @@ var collections = []string{
 	requestAuthenticationsPath,
 	telemetriesPath,
 	wasmPluginsPath,
+	envoyFiltersPath,
 	virtualServicesPath,
 	destinationRulesPath,
 	headlessSlicesPath,
@@ -262,6 +263,9 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if w.wasmPlugins, err = list[wasmPlugin](ctx, k.c, wasmPluginsPath); err != nil {
 		return nil, err
 	}
+	if w.envoyFilters, err = list[envoyFilter](ctx, k.c, envoyFiltersPath); err != nil {
+		return nil, err
+	}
 	var istio configMap
 	if err := k.c.get(ctx, istioConfigPath, &istio); err != nil && !errors.Is(err, errNotFound) {
 		return nil, err
@@ -361,7 +365,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, b.telProblems, b.wasmProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, b.telProblems, b.wasmProblems, b.efProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -524,7 +528,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, tels, wasms map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, tels, wasms, efs map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -579,6 +583,13 @@ func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, t
 		if problems := wasms[p.Metadata.key()]; problems != "" {
 			seen[fmt.Sprintf("%s/%d", p.Metadata.UID, p.Metadata.Generation)] = true
 			k.event(ctx, p.Metadata, "WasmPlugin", "extensions.istio.io/v1alpha1", problems)
+		}
+	}
+
+	for _, f := range w.envoyFilters {
+		if problems := efs[f.Metadata.key()]; problems != "" {
+			seen[fmt.Sprintf("%s/%d", f.Metadata.UID, f.Metadata.Generation)] = true
+			k.event(ctx, f.Metadata, "EnvoyFilter", "networking.istio.io/v1alpha3", problems)
 		}
 	}
 
