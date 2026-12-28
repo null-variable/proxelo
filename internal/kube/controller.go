@@ -249,6 +249,9 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if err := k.readBackendTLS(ctx, w); err != nil {
 		return nil, err
 	}
+	if err := k.readCredentials(ctx, w); err != nil {
+		return nil, err
+	}
 	if p := k.cfg.PublishService; p != "" {
 		if s, ok := w.services[p]; ok {
 			w.publish = &s
@@ -313,6 +316,8 @@ func (k *Controller) Sync(ctx context.Context) error {
 			}
 		case "VirtualService":
 			b.vsProblems[key] = strings.Trim(b.vsProblems[key]+"; "+msg, "; ")
+		case "DestinationRule":
+			b.drProblems[key] = strings.Trim(b.drProblems[key]+"; "+msg, "; ")
 		case "Gateway":
 			if r := gwResults[key]; r != nil {
 				r.invalid = problem{"Invalid", msg}
@@ -327,7 +332,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -490,7 +495,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing, vss map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -524,6 +529,13 @@ func (k *Controller) status(ctx context.Context, w *world, ing, vss map[string]s
 		if problems := vss[vs.Metadata.key()]; problems != "" {
 			seen[fmt.Sprintf("%s/%d", vs.Metadata.UID, vs.Metadata.Generation)] = true
 			k.event(ctx, vs.Metadata, "VirtualService", "networking.istio.io/v1", problems)
+		}
+	}
+
+	for _, d := range w.destinationRules {
+		if problems := drs[d.Metadata.key()]; problems != "" {
+			seen[fmt.Sprintf("%s/%d", d.Metadata.UID, d.Metadata.Generation)] = true
+			k.event(ctx, d.Metadata, "DestinationRule", "networking.istio.io/v1", problems)
 		}
 	}
 

@@ -726,7 +726,15 @@ How Kubernetes objects map to Proxelo:
     waypoint's, apply to Services without an HTTPRoute or GRPCRoute, with the
     subsets of DestinationRules. A `tcp` rule takes one destination. What
     cannot be converted becomes a `NotConverted` Event on the VirtualService.
-    The `trafficPolicy` of a DestinationRule is not read.
+  - The `trafficPolicy` of a DestinationRule sets the upstream of the Service,
+    for the port and the subset: load balancing, connection pool limits and
+    timeouts, outlier detection, `retryBudget` and TLS, whose Secrets are read
+    from the waypoint's namespace, with Istio's keys (`cacert`, or `ca.crt`,
+    also in `<credentialName>-cacert`). Settings of a port replace the others
+    whole. What is not supported, such as `maxConnections`, `tcpKeepalive`,
+    `warmup`, locality failover and `proxyProtocol`, becomes a `NotConverted`
+    Event on the DestinationRule. A Service whose TLS settings cannot be used
+    is not served, rather than reached without them.
   - RequestAuthentication, Telemetry, EnvoyFilter and WasmPlugin are not
     read.
 - **Conflicts**: the oldest object keeps a host and path that several claim.

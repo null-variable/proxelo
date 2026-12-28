@@ -159,10 +159,12 @@ type vsHeaderOps struct {
 type destinationRule struct {
 	Metadata objectMeta `json:"metadata"`
 	Spec     struct {
-		Host    string `json:"host"`
-		Subsets []struct {
-			Name   string            `json:"name"`
-			Labels map[string]string `json:"labels,omitempty"`
+		Host          string         `json:"host"`
+		TrafficPolicy *trafficPolicy `json:"trafficPolicy,omitempty"`
+		Subsets       []struct {
+			Name          string            `json:"name"`
+			Labels        map[string]string `json:"labels,omitempty"`
+			TrafficPolicy *trafficPolicy    `json:"trafficPolicy,omitempty"`
 		} `json:"subsets,omitempty"`
 	} `json:"spec"`
 }
@@ -228,12 +230,10 @@ func (b *builder) destination(d vsDestination, ns string, port int32) (backendRe
 	if d.Subset == "" {
 		return ref, problem{}
 	}
-	for _, dr := range b.w.destinationRules {
-		if k, ok := istioHost(dr.Spec.Host, dr.Metadata.Namespace); !ok || k != key {
-			continue
-		}
+	for _, dr := range b.rulesOf(b.w.services[key]) {
 		for _, s := range dr.Spec.Subsets {
 			if s.Name == d.Subset {
+				ref.subset = s.Name
 				for k, v := range s.Labels {
 					ref.podLabels = append(ref.podLabels, k+"="+v)
 				}

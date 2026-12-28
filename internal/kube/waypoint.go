@@ -261,7 +261,8 @@ func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, s
 		}
 		to, source = v, from
 	}
-	// TLS to the endpoints is the client's own.
+	// TLS to the endpoints is the client's own, or a DestinationRule's.
+	to.l4 = true
 	up, err := b.upstream([]backend{to}, source)
 	if err != "" {
 		return

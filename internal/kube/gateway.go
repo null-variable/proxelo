@@ -1260,7 +1260,17 @@ func (b *builder) proxyTo(bs []backend, grpc bool, o proxyOpts, source string) (
 		return model.Action{}, problem{"BackendNotFound", err}
 	}
 	pa := &model.ProxyAction{Upstream: up, Timeouts: o.timeouts, Retry: o.retry}
-	if grpc || bs[0].h2c {
+	h2 := grpc || bs[0].h2c
+	if t, _ := b.policyFor(bs[0]); len(bs) == 1 && t != nil && t.ConnectionPool != nil {
+		if s := t.ConnectionPool.TCP; s != nil {
+			// upstream reported a value that is no duration.
+			pa.Timeouts.Connect, _ = gatewayDuration(s.ConnectTimeout)
+		}
+		if h := t.ConnectionPool.HTTP; h != nil && h.H2UpgradePolicy == "UPGRADE" {
+			h2 = true
+		}
+	}
+	if h2 {
 		return model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: *pa, Web: grpc}}, problem{}
 	}
 	return model.Action{Type: model.ActionProxy, Proxy: pa}, problem{}
@@ -1522,7 +1532,7 @@ func (b *builder) backends(m objectMeta, kind string, refs []backendRef) ([]back
 }
 
 func (b *builder) backend(m objectMeta, kind string, ref backendRef) (backend, problem) {
-	be := backend{ns: m.Namespace, name: ref.Name, podLabels: ref.podLabels}
+	be := backend{ns: m.Namespace, name: ref.Name, podLabels: ref.podLabels, subset: ref.subset}
 	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Service") {
 		return be, problem{"InvalidKind", "backendRefs must be Services"}
 	}

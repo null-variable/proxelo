@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"regexp"
@@ -98,6 +99,8 @@ type builder struct {
 	// vsProblems are what could not be converted of each VirtualService, by
 	// "namespace/name".
 	vsProblems map[string]string
+	// drProblems are the same of each DestinationRule.
+	drProblems map[string]string
 
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
@@ -126,7 +129,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
@@ -507,6 +510,10 @@ type backend struct {
 	pod string
 	// podLabels ("key=value") are those its pods must have; none: any.
 	podLabels []string
+	// subset is the DestinationRule subset they are of; "": none.
+	subset string
+	// l4 has connections relayed to it, not requests.
+	l4 bool
 	// invalid backends cannot be sent to: their share of the requests gets
 	// a 500.
 	invalid bool
@@ -521,6 +528,9 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		keys[i] = fmt.Sprintf("%s/%s:%d=%d%s", be.ns, be.name, be.port, be.weight, be.pod)
 		if len(be.podLabels) > 0 {
 			keys[i] += "{" + strings.Join(be.podLabels, ",") + "}"
+		}
+		if be.subset != "" {
+			keys[i] += "@" + be.subset
 		}
 		if be.policy != bs[0].policy {
 			return "", "backends with different BackendTLSPolicies cannot be mixed here"
@@ -539,6 +549,14 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 	}
 	if b.meshed() {
 		key += "|mesh"
+	}
+	var policy *trafficPolicy
+	var rule *destinationRule
+	if len(bs) == 1 {
+		if policy, rule = b.policyFor(bs[0]); policy != nil {
+			raw, _ := json.Marshal(policy)
+			key += fmt.Sprintf("|rule=%s/%t/%s", b.gateway.Metadata.Namespace, bs[0].l4, raw)
+		}
 	}
 	readable := fmt.Sprintf("%s-%s-%d", bs[0].ns, bs[0].name, bs[0].port)
 	m := meta(model.UpstreamKind, readable, key)
@@ -591,7 +609,15 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 	if len(u.Spec.Targets) > 0 && !slices.ContainsFunc(u.Spec.Targets, func(t model.Target) bool { return !t.Down }) {
 		return "", "every backend has weight 0"
 	}
+	if policy != nil {
+		if err := b.applyPolicy(&u.Spec, bs[0], policy, rule); err != "" {
+			return "", err
+		}
+	}
 	if es := model.Validate(u); len(es) > 0 {
+		if rule != nil {
+			b.warnRule(rule, es.Err().Error())
+		}
 		return "", es.Err().Error()
 	}
 	b.upstreams[u.ID] = u

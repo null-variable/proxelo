@@ -462,6 +462,8 @@ type backendRef struct {
 	// podLabels ("key=value") are those of a DestinationRule's subset: only
 	// pods with every one of them are sent to.
 	podLabels []string
+	// subset is the name of that subset, whose trafficPolicy applies.
+	subset string
 }
 
 type routeStatus struct {
