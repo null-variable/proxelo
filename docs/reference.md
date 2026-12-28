@@ -146,7 +146,10 @@ carries the WebSocket once the upstream switches.
 
 Policies attach to sites and routes and are inherited down the route tree:
 `headers` sets, adds or removes response headers and headers
-sent upstream, merged by name with the closest policy winning; `accessLog`
+sent upstream, merged by name with the closest policy winning. An `add`
+entry with `when: absent` is sent only when the message has no header of that
+name, one with `when: present` only in place of one. In a template `$$` is a
+literal `$`; `accessLog`
 picks the log for its routes (`combined`, `main`, `json` or a template). A
 route with `"inheritPolicies": false` starts over. An access log's `expr`, a
 CEL expression over `request` and `response` (`code` and `size`), such as
@@ -774,7 +777,7 @@ How Kubernetes objects map to Proxelo:
     the same order: `wasm` as above, `lua` as in an EnvoyFilter below.
   - EnvoyFilters with `targetRefs` are converted where there is an equivalent,
     as there is no Envoy: `request_headers_to_add`, `response_headers_to_add`
-    and their `_to_remove` merged into a `ROUTE_CONFIGURATION`, `VIRTUAL_HOST`
+    (every `append_action`) and their `_to_remove` merged into a `ROUTE_CONFIGURATION`, `VIRTUAL_HOST`
     or `HTTP_ROUTE` (all routes of the Service's port), and the HTTP filters
     `local_ratelimit` (buckets per proxy, with descriptors), `ratelimit`,
     `fault` and `lua`. Filters can be added, inserted, replaced, removed and

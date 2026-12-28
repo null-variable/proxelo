@@ -2335,12 +2335,17 @@
         },
         "value": {
           "type": "string"
+        },
+        "when": {
+          "type": "string",
+          "description": "In HeaderOps.Add only. \"absent\": only when the original message has no header of this name. \"present\": only when it has one, which this then replaces. Default: in any case, next to it."
         }
       },
       "x-order": [
         "name",
         "value",
-        "always"
+        "always",
+        "when"
       ],
       "required": [
         "name",

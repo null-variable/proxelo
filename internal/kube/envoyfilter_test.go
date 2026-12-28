@@ -343,3 +343,18 @@ func TestEnvoyFilterLuaBodies(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvoyFilterAppendActions(t *testing.T) {
+	b, g, svc := envoyBuilder(t, `{"applyTo":"VIRTUAL_HOST","patch":{"operation":"MERGE","value":{"request_headers_to_add":[
+		{"header":{"key":"x-a","value":"$5"},"append_action":"ADD_IF_ABSENT"},
+		{"header":{"key":"x-b","value":"2"},"append_action":"OVERWRITE_IF_EXISTS"}]}}}`)
+	r := b.envoyFilters(g, svc, 80)
+	if len(r.policies) != 1 {
+		t.Fatalf("policies = %v, problems %v", r.policies, b.efProblems)
+	}
+	want := []model.HeaderValue{{Name: "x-a", Value: "$$5", When: model.HeaderAbsent}, {Name: "x-b", Value: "2", When: model.HeaderPresent}}
+	if got := b.policies[r.policies[0]].Spec.Headers.Request.Add; !slices.Equal(got, want) {
+		t.Errorf("add = %+v", got)
+	}
+	checkPolicies(t, b)
+}

@@ -2122,7 +2122,17 @@ type HeaderValue struct {
 	// Response headers and trailers only: send with every status, like
 	// HeaderOps.Always for this one.
 	Always bool `json:"always,omitempty"`
+	// In HeaderOps.Add only. "absent": only when the original message has no
+	// header of this name. "present": only when it has one, which this then
+	// replaces. Default: in any case, next to it.
+	When string `json:"when,omitempty"`
 }
+
+// The conditions of HeaderValue.When.
+const (
+	HeaderAbsent  = "absent"
+	HeaderPresent = "present"
+)
 
 // AccessLogPolicy is nginx access_log with log_format. One applies: the
 // closest to the route.

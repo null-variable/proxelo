@@ -121,7 +121,14 @@ func (h *headerSet) apply(o model.HeaderOps) {
 		h.remove[k] = true
 	}
 	for _, a := range o.Add {
-		h.add = append(h.add, &snapshotv1.HeaderValue{Name: a.Name, Value: a.Value, Always: o.Always || a.Always})
+		v := &snapshotv1.HeaderValue{Name: a.Name, Value: a.Value, Always: o.Always || a.Always}
+		switch a.When {
+		case model.HeaderAbsent:
+			v.When = snapshotv1.HeaderValue_WHEN_ABSENT
+		case model.HeaderPresent:
+			v.When = snapshotv1.HeaderValue_WHEN_PRESENT
+		}
+		h.add = append(h.add, v)
 	}
 }
 
@@ -129,7 +136,15 @@ func (h *headerSet) ops() *snapshotv1.HeaderOps {
 	if len(h.set) == 0 && len(h.add) == 0 && len(h.remove) == 0 {
 		return nil
 	}
-	out := &snapshotv1.HeaderOps{Add: h.add}
+	out := &snapshotv1.HeaderOps{}
+	for _, v := range h.add {
+		// Set drops the original, which this one takes the place of.
+		if v.When == snapshotv1.HeaderValue_WHEN_PRESENT {
+			out.Set = append(out.Set, v)
+		} else {
+			out.Add = append(out.Add, v)
+		}
+	}
 	for _, k := range slices.Sorted(maps.Keys(h.set)) {
 		e := h.set[k]
 		out.Set = append(out.Set, &snapshotv1.HeaderValue{Name: e.name, Value: e.value, Always: e.always})

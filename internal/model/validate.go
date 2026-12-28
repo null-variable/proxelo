@@ -1982,6 +1982,9 @@ func (o *HeaderOps) validate(es *FieldErrors, path string) {
 		p := fmt.Sprintf("%s.add[%d]", path, i)
 		checkHeaderName(es, p+".name", h.Name)
 		checkHeaderValue(es, p+".value", h.Value)
+		if h.When != "" && h.When != HeaderAbsent && h.When != HeaderPresent {
+			es.add(p+".when", "must be %q or %q", HeaderAbsent, HeaderPresent)
+		}
 	}
 	for i, n := range o.Remove {
 		checkHeaderName(es, fmt.Sprintf("%s.remove[%d]", path, i), n)

@@ -45,7 +45,8 @@ func (c *compiler) lookups(ix index[*model.Lookup]) []*snapshotv1.Lookup {
 	deps := func(l *model.Lookup) []string {
 		var out []string
 		for _, t := range lookupTemplates(l) {
-			for _, m := range varRefRE.FindAllStringSubmatch(t, -1) {
+			// "$$" is a literal '$'.
+			for _, m := range varRefRE.FindAllStringSubmatch(strings.ReplaceAll(t, "$$", ""), -1) {
 				if _, ok := byVar[m[1]]; ok && !slices.Contains(out, m[1]) {
 					out = append(out, m[1])
 				}

@@ -420,10 +420,7 @@ var logOperator = regexp.MustCompile(`%%|%([A-Z_0-9]+)(?:\(([^)]*)\))?(?::[0-9]+
 // logText is an Envoy format as a template. What has no counterpart is "-",
 // Envoy's own word for no value.
 func (b *builder) logText(format string, from *telemetry) string {
-	if strings.Contains(format, "$") {
-		b.warnTelemetry(from, "the '$' in a format is left out")
-		format = strings.ReplaceAll(format, "$", "")
-	}
+	format = strings.ReplaceAll(format, "$", "$$")
 	return logOperator.ReplaceAllStringFunc(format, func(op string) string {
 		if op == "%%" {
 			return "%"

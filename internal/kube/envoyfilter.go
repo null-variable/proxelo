@@ -594,6 +594,10 @@ func (b *builder) envoyHeaders(value map[string]any, h *model.HeadersPolicy) err
 				}
 				d.ops.Set[k] = v
 				d.ops.Always = d.resp
+			case "ADD_IF_ABSENT":
+				d.ops.Add = append(d.ops.Add, model.HeaderValue{Name: k, Value: v, Always: d.resp, When: model.HeaderAbsent})
+			case "OVERWRITE_IF_EXISTS":
+				d.ops.Add = append(d.ops.Add, model.HeaderValue{Name: k, Value: v, Always: d.resp, When: model.HeaderPresent})
 			default:
 				return fmt.Errorf("header %s: append_action %s is not supported", k, action)
 			}
@@ -605,11 +609,8 @@ func (b *builder) envoyHeaders(value map[string]any, h *model.HeadersPolicy) err
 
 // envoyValue is a header value with Envoy's %OPERATORS% as a template.
 func (b *builder) envoyValue(v string) (string, error) {
-	if strings.Contains(v, "$") {
-		return "", fmt.Errorf("a value with $ is not supported")
-	}
 	var err error
-	out := logOperator.ReplaceAllStringFunc(v, func(op string) string {
+	out := logOperator.ReplaceAllStringFunc(strings.ReplaceAll(v, "$", "$$"), func(op string) string {
 		if op == "%%" {
 			return "%"
 		}
