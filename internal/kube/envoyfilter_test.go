@@ -777,3 +777,75 @@ func TestSnakeKeys(t *testing.T) {
 		t.Errorf("got %v, want %v", got, want)
 	}
 }
+
+func TestEnvoyWasm(t *testing.T) {
+	sha := strings.Repeat("b", 64)
+	wasm := func(more string) string {
+		return envoyHTTPFilter(wasmFilterType, `,"config":{"root_id":"r"`+more+`,"vm_config":{"runtime":"envoy.wasm.runtime.v8",
+			"code":{"remote":{"http_uri":{"uri":"https://a.example/p.wasm","cluster":"x","timeout":"5s"},"sha256":"`+sha+`"}},
+			"environment_variables":{"host_env_keys":["POD_NAME","PROXELO_NODE_TOKEN"],"key_values":{"MODE":"on"}}}}`)
+	}
+	lua := envoyHTTPFilter(luaFilterType, `,"inline_code":"function envoy_on_request(h) end"`)
+	const conf = `,"configuration":{"@type":"type.googleapis.com/google.protobuf.Struct","value":{"myKey":"outbound|80||api.shop.svc.cluster.local"}}`
+	b, g, svc := envoyBuilder(t, wasm(conf), lua)
+	b.luaModule = func() (string, error) { return strings.Repeat("a", 64), nil }
+	uids := map[string]bool{}
+	b.wasmModule = func(p *wasmPlugin, w model.WasmPolicy) (*model.WasmPolicy, error) {
+		if p.Spec.URL != "https://a.example/p.wasm" || p.Spec.SHA256 != sha {
+			t.Errorf("module %+v", p.Spec)
+		}
+		uids[p.Metadata.UID] = true
+		w.Module = sha
+		return &w, nil
+	}
+	var got []*model.WasmPolicy
+	for _, id := range b.envoyFilters(g, svc, 80).policies {
+		got = append(got, b.policies[id].Spec.Wasm)
+	}
+	// Each goes before the router, so in the order of the patches.
+	if len(got) != 2 || got[0] == nil || got[1] == nil || got[0].Module != sha || got[1].Module == sha {
+		t.Fatalf("policies = %+v, problems %v", got, b.efProblems)
+	}
+	w := got[0]
+	if w.PluginName != "r" || w.Configuration != `{"myKey":"outbound|80||api.shop.svc.cluster.local"}` || w.FailOpen ||
+		!reflect.DeepEqual(w.Env, map[string]string{"MODE": "on"}) || !slices.Equal(w.HostEnv, []string{"POD_NAME"}) || len(w.Upstreams) != 1 {
+		t.Errorf("policy = %+v", w)
+	}
+	if p := b.efProblems["shop/f"]; !strings.Contains(p, "PROXELO_NODE_TOKEN") || len(b.wasmProblems) != 0 {
+		t.Errorf("problems = %q, %v", p, b.wasmProblems)
+	}
+
+	b, g, svc = envoyBuilder(t, wasm(""), wasm(""))
+	uids = map[string]bool{}
+	b.wasmModule = func(p *wasmPlugin, _ model.WasmPolicy) (*model.WasmPolicy, error) {
+		uids[p.Metadata.UID] = true
+		return nil, errFetching
+	}
+	b.envoyFilters(g, svc, 80)
+	if len(uids) != 2 {
+		t.Errorf("two filters share a module: %v", uids)
+	}
+
+	for name, c := range map[string]struct {
+		patch, problem string
+		deny           bool
+	}{
+		"fetching":       {wasm(""), "being fetched", true},
+		"fetching, open": {wasm(`,"failure_policy":"FAIL_OPEN"`), "being fetched", false},
+		"local":          {strings.Replace(wasm(""), `"remote"`, `"local"`, 1), "local not supported", true},
+		"local, open":    {strings.Replace(wasm(`,"fail_open":true`), `"remote"`, `"local"`, 1), "local not supported", false},
+		"built in":       {strings.Replace(wasm(""), "runtime.v8", "runtime.null", 1), "built into Envoy", true},
+		"configuration":  {wasm(`,"configuration":{"@type":"a/b.C"}`), "b.C is not supported", true},
+	} {
+		b, g, svc := envoyBuilder(t, c.patch)
+		b.wasmModule = func(*wasmPlugin, model.WasmPolicy) (*model.WasmPolicy, error) { return nil, errFetching }
+		deny := false
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			z := b.policies[id].Spec.Authorization
+			deny = deny || z != nil && slices.Equal(z.Deny, []string{"true"})
+		}
+		if deny != c.deny || !strings.Contains(b.efProblems["shop/f"], c.problem) {
+			t.Errorf("%s: deny %t, problems %v", name, deny, b.efProblems)
+		}
+	}
+}

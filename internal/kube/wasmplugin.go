@@ -69,6 +69,8 @@ type wasmPlugin struct {
 	// extension: it is a TrafficExtension, with a script if lua is set.
 	extension bool
 	lua       *string
+	// envoy is the EnvoyFilter it is a filter of, if any.
+	envoy *envoyFilter
 
 	Metadata objectMeta `json:"metadata"`
 	Spec     struct {
@@ -172,6 +174,10 @@ func (p *wasmPlugin) key() string {
 
 // warnWasm keeps a problem of a WasmPlugin for its Event.
 func (b *builder) warnWasm(p *wasmPlugin, msg string) {
+	if p.envoy != nil {
+		b.warnEnvoy(p.envoy, "wasm: "+msg)
+		return
+	}
 	key := p.key()
 	if !strings.Contains(b.wasmProblems[key], msg) {
 		b.wasmProblems[key] = strings.Trim(b.wasmProblems[key]+"; "+msg, "; ")

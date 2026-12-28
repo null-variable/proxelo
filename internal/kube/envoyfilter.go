@@ -40,6 +40,7 @@ const (
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
+	wasmFilterType   = "envoy.extensions.filters.http.wasm.v3.Wasm"
 	jwtFilterType    = "envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication"
 	rbacFilterType   = "envoy.extensions.filters.http.rbac.v3.RBAC"
 	corsFilterType   = "envoy.extensions.filters.http.cors.v3.Cors"
@@ -153,6 +154,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		name      string
 		code      string
 		upstreams map[string]string
+		// wasm is a plugin of the user's instead of a script.
+		wasm *model.WasmPolicy
 	}
 	var scripts []script
 	// The routes' metadata by the name of the filter it is for.
@@ -288,7 +291,14 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				for _, p := range problems {
 					b.warnEnvoy(e.from, fmt.Sprintf("configPatches[%d]: lua: %s", e.patch, p))
 				}
-				scripts = append(scripts, script{e.from, e.name, code, ups})
+				scripts = append(scripts, script{from: e.from, name: e.name, code: code, upstreams: ups})
+			}
+		case wasmFilterType:
+			w, open, problem := b.envoyWasm(e, clusters, g.Metadata.Namespace)
+			if err = problem; w != nil {
+				scripts = append(scripts, script{from: e.from, wasm: w})
+			} else if !open {
+				authDeny = true
 			}
 		case faultFilterType:
 			var fault *model.Fault
@@ -434,10 +444,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			authDeny = true
 		}
 	}
-	if authDeny {
-		// Always valid.
-		_ = add("ext-authz-deny", model.PolicySpec{Type: model.PolicyAuthorization, Authorization: &model.AuthorizationPolicy{Deny: []string{"true"}}})
-	}
+
 	if compress != nil {
 		if err := add("compressor", model.PolicySpec{Type: model.PolicyCompression, Compression: compress}); err != nil {
 			b.warnEnvoy(compressFrom, "compressor: "+err.Error())
@@ -449,6 +456,13 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 	}
 	for i, s := range scripts {
+		if s.wasm != nil {
+			if err := add("wasm"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: s.wasm}); err != nil {
+				b.warnEnvoy(s.from, "wasm: "+err.Error())
+				authDeny = authDeny || !s.wasm.FailOpen
+			}
+			continue
+		}
 		sha, err := b.luaModule()
 		if err == nil {
 			w := luaPolicy(sha, s.code, s.upstreams)
@@ -466,6 +480,10 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		if err != nil {
 			b.warnEnvoy(s.from, "lua: "+err.Error())
 		}
+	}
+	if authDeny {
+		// Always valid.
+		_ = add("ext-authz-deny", model.PolicySpec{Type: model.PolicyAuthorization, Authorization: &model.AuthorizationPolicy{Deny: []string{"true"}}})
 	}
 	mutate := func(kind string, ms []mutation) {
 		for i, m := range ms {
