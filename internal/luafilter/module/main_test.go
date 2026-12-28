@@ -70,6 +70,36 @@ end`)
 	}
 }
 
+func TestRouteMetadata(t *testing.T) {
+	const script = `
+function envoy_on_request(h)
+  local m, keys = h:metadata(), ""
+  for k, v in pairs(m) do keys = keys .. k .. "," end
+  h:headers():add("x-keys", keys)
+  h:headers():add("x-none", tostring(m:get("nope")))
+  if m:get("fooBar") then
+    h:headers():add("x-got", m:get("fooBar").name .. m:get("list")[2] .. tostring(m:get("on")))
+  end
+end`
+	for conf, want := range map[string][3]string{
+		"": {"", "nil", ""},
+		`{"on":true,"fooBar":{"name":"n"},"list":["a",7]}`: {"fooBar,list,on,", "nil", "n7true"},
+	} {
+		host, reset := proxytest.NewHostEmulator(proxytest.NewEmulatorOption().WithVMContext(&vm{}).
+			WithPluginConfiguration([]byte(script)).WithVMConfiguration([]byte(conf)))
+		if s := host.StartPlugin(); s != types.OnPluginStartStatusOK {
+			t.Fatalf("start: %v, %v", s, host.GetCriticalLogs())
+		}
+		id := host.InitializeHttpContext()
+		host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+		hs := host.GetCurrentRequestHeaders(id)
+		if got := [3]string{values(hs, "x-keys"), values(hs, "x-none"), values(hs, "x-got")}; got != want {
+			t.Errorf("%q: %q, want %q; %v", conf, got, want, host.GetErrorLogs())
+		}
+		reset()
+	}
+}
+
 func TestRespond(t *testing.T) {
 	host := start(t, `
 function envoy_on_request(h)

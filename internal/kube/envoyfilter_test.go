@@ -189,6 +189,36 @@ func TestEnvoyFilterLua(t *testing.T) {
 	checkPolicies(t, b)
 }
 
+func TestEnvoyFilterLuaMetadata(t *testing.T) {
+	route := func(applyTo, metadata string) string {
+		return `{"applyTo":"` + applyTo + `","patch":{"operation":"MERGE","value":{"metadata":` + metadata + `}}}`
+	}
+	filter := func(name string) string {
+		return `{"applyTo":"HTTP_FILTER","patch":{"operation":"ADD","value":{"name":"` + name + `","typed_config":{"@type":"type.googleapis.com/` + luaFilterType + `","inline_code":"-- ` + name + `"}}}}`
+	}
+	b, g, svc := envoyBuilder(t, filter("mine"), filter("other"),
+		route("HTTP_ROUTE", `{"filterMetadata":{"mine":{"old":1},"envoy.filters.http.lua":{"any":true}}}`),
+		route("HTTP_ROUTE", `{"filter_metadata":{"mine":{"fooBar":{"aB":[1,"x"]}}}}`),
+		route("VIRTUAL_HOST", `{"filter_metadata":{"mine":{"no":1}}}`),
+		route("HTTP_ROUTE", `{"typed_filter_metadata":{}}`))
+	b.luaModule = func() (string, error) { return strings.Repeat("a", 64), nil }
+	r := b.envoyFilters(g, svc, 80)
+	got := map[string]string{}
+	for _, id := range r.policies {
+		w := b.policies[id].Spec.Wasm
+		got[w.Configuration] = w.VMConfiguration
+	}
+	if len(got) != 2 || got["-- mine"] != `{"fooBar":{"aB":[1,"x"]}}` || got["-- other"] != `{"any":true}` {
+		t.Errorf("metadata = %v", got)
+	}
+	for _, want := range []string{"configPatches[4]: metadata not supported", "configPatches[5]: metadata: typed_filter_metadata not supported"} {
+		if p := b.efProblems["shop/f"]; !strings.Contains(p, want) {
+			t.Errorf("problems lack %q: %s", want, p)
+		}
+	}
+	checkPolicies(t, b)
+}
+
 func TestEnvoyFilterOperations(t *testing.T) {
 	op := func(op, sub, name, code string) string {
 		value := ""

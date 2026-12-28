@@ -1,6 +1,7 @@
 // Command module is Envoy's Lua HTTP filter as a proxy-wasm plugin, whose
-// configuration is the script. In a plugin a script is held to the time and
-// memory the proxy gives it, whatever it does.
+// configuration is the script and whose VM configuration is the route's
+// metadata for the filter, a JSON object. In a plugin a script is held to the
+// time and memory the proxy gives it, whatever it does.
 //
 // Build it with go generate ./internal/luafilter.
 package main
@@ -13,7 +14,10 @@ import (
 	_ "crypto/sha512"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -37,12 +41,21 @@ type plugin struct {
 	needBody bool
 	// headers is the metatable of header maps, handle that of streams.
 	headers, handle *lua.LTable
+	metadata        routeMetadata
 }
 
 func (p *plugin) OnPluginStart(int) types.OnPluginStartStatus {
 	conf, err := proxywasm.GetPluginConfiguration()
 	if err != nil && !errors.Is(err, types.ErrorStatusNotFound) {
 		proxywasm.LogCriticalf("script: %v", err)
+		return types.OnPluginStartStatusFailed
+	}
+	meta, err := proxywasm.GetVMConfiguration()
+	if err == nil && len(meta) > 0 {
+		err = json.Unmarshal(meta, &p.metadata)
+	}
+	if err != nil && !errors.Is(err, types.ErrorStatusNotFound) {
+		proxywasm.LogCriticalf("metadata: %v", err)
 		return types.OnPluginStartStatusFailed
 	}
 	if err := p.load(string(conf)); err != nil {
@@ -94,8 +107,11 @@ func (p *plugin) load(script string) error {
 	plain := p.l.GetGlobal("pairs")
 	p.l.SetGlobal("pairs", p.l.NewFunction(func(l *lua.LState) int {
 		if ud, ok := l.Get(1).(*lua.LUserData); ok {
-			if h, ok := ud.Value.(*headerMap); ok {
-				return h.pairs(l)
+			switch v := ud.Value.(type) {
+			case *headerMap:
+				return v.pairs(l)
+			case routeMetadata:
+				return v.pairs(l)
 			}
 		}
 		l.Push(plain)
@@ -418,7 +434,11 @@ var streamMethods = map[string]lua.LGFunction{
 	},
 	"httpCall": call,
 	"trailers": unsupported("trailers"),
-	"metadata": unsupported("metadata"),
+	"metadata": func(l *lua.LState) int {
+		s := self[*stream](l)
+		l.Push(object(l, s.p.metadata, s.p.class(routeMetadataMethods)))
+		return 1
+	},
 	"connection": func(l *lua.LState) int {
 		s := self[*stream](l)
 		l.Push(object(l, s, s.p.class(connectionMethods)))
@@ -583,6 +603,56 @@ var metadataMethods = map[string]lua.LGFunction{
 		t.RawSetString(l.CheckString(3), l.CheckAny(4))
 		return 0
 	},
+}
+
+// routeMetadata is what the route's metadata has for the filter.
+type routeMetadata map[string]any
+
+var routeMetadataMethods = map[string]lua.LGFunction{
+	"get": func(l *lua.LState) int {
+		l.Push(value(l, self[routeMetadata](l)[l.CheckString(2)]))
+		return 1
+	},
+}
+
+func (m routeMetadata) pairs(l *lua.LState) int {
+	keys := slices.Sorted(maps.Keys(m))
+	l.Push(l.NewFunction(func(l *lua.LState) int {
+		if len(keys) == 0 {
+			l.Push(lua.LNil)
+			return 1
+		}
+		l.Push(lua.LString(keys[0]))
+		l.Push(value(l, m[keys[0]]))
+		keys = keys[1:]
+		return 2
+	}))
+	return 1
+}
+
+// value is v, parsed JSON, in Lua.
+func value(l *lua.LState, v any) lua.LValue {
+	switch v := v.(type) {
+	case string:
+		return lua.LString(v)
+	case float64:
+		return lua.LNumber(v)
+	case bool:
+		return lua.LBool(v)
+	case []any:
+		t := l.NewTable()
+		for i, e := range v {
+			t.RawSetInt(i+1, value(l, e))
+		}
+		return t
+	case map[string]any:
+		t := l.NewTable()
+		for k, e := range v {
+			t.RawSetString(k, value(l, e))
+		}
+		return t
+	}
+	return lua.LNil
 }
 
 // headerMap is the live header map of the request or the response.

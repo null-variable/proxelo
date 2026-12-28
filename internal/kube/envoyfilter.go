@@ -32,6 +32,7 @@ const (
 	globalLimitType  = "envoy.extensions.filters.http.ratelimit.v3.RateLimit"
 	faultFilterType  = "envoy.extensions.filters.http.fault.v3.HTTPFault"
 	luaFilterType    = "envoy.extensions.filters.http.lua.v3.Lua"
+	luaFilter        = "envoy.filters.http.lua"
 	extAuthzType     = "envoy.extensions.filters.http.ext_authz.v3.ExtAuthz"
 	compressorType   = "envoy.extensions.filters.http.compressor.v3.Compressor"
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
@@ -141,10 +142,13 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	var routeLimit *limit
 	type script struct {
 		from      *envoyFilter
+		name      string
 		code      string
 		upstreams map[string]string
 	}
 	var scripts []script
+	// The routes' metadata by the name of the filter it is for.
+	metadata := map[string]map[string]any{}
 	chain := envoyChain{{name: routerFilter}}
 	var merges []envoyMerge
 	clusters := map[string]envoyAdded{}
@@ -193,6 +197,11 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				continue
 			}
 			if p.ApplyTo != "HTTP_FILTER" {
+				if p.ApplyTo == "HTTP_ROUTE" && value["metadata"] != nil {
+					// As written: its keys are the user's own.
+					warn(envoyMetadata(p.Patch.Value["metadata"], metadata))
+					delete(value, "metadata")
+				}
 				rs, err := envoyRates(value["rate_limits"])
 				warn(err)
 				rates = append(rates, rs...)
@@ -255,7 +264,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				for _, p := range problems {
 					b.warnEnvoy(e.from, fmt.Sprintf("configPatches[%d]: lua: %s", e.patch, p))
 				}
-				scripts = append(scripts, script{e.from, code, ups})
+				scripts = append(scripts, script{e.from, e.name, code, ups})
 			}
 		case faultFilterType:
 			var fault *model.Fault
@@ -382,7 +391,17 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	for i, s := range scripts {
 		sha, err := b.luaModule()
 		if err == nil {
-			err = add("lua"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: luaPolicy(sha, s.code, s.upstreams)})
+			w := luaPolicy(sha, s.code, s.upstreams)
+			m, ok := metadata[s.name]
+			if !ok {
+				m = metadata[luaFilter]
+			}
+			if len(m) > 0 {
+				// Always valid: it was read from JSON.
+				conf, _ := json.Marshal(m)
+				w.VMConfiguration = string(conf)
+			}
+			err = add("lua"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: w})
 		}
 		if err != nil {
 			b.warnEnvoy(s.from, "lua: "+err.Error())
@@ -1314,6 +1333,23 @@ func envoyFault(conf map[string]any) (*model.Fault, error) {
 		return nil, nil
 	}
 	return &out, nil
+}
+
+// envoyMetadata adds a route's metadata v to out. As in a merge of protobuf
+// maps, what it has for a filter replaces what was there.
+func envoyMetadata(v any, out map[string]map[string]any) error {
+	m, _ := v.(map[string]any)
+	if err := only(m, "filterMetadata", "filter_metadata"); err != nil {
+		return fmt.Errorf("metadata: %w", err)
+	}
+	for _, k := range []string{"filterMetadata", "filter_metadata"} {
+		var filters map[string]map[string]any
+		if err := decode(m[k], &filters); err != nil {
+			return fmt.Errorf("metadata: %w", err)
+		}
+		maps.Copy(out, filters)
+	}
+	return nil
 }
 
 // luaPolicy runs a script in the module sha. It gets the bodies it names.
