@@ -100,6 +100,25 @@ end`
 	}
 }
 
+func TestReasonPhrase(t *testing.T) {
+	host := start(t, `
+function envoy_on_request(h) h:headers():setHttp1ReasonPhrase("no") end
+function envoy_on_response(h)
+  h:headers():setHttp1ReasonPhrase("Fine")
+  h:headers():setHttp1ReasonPhrase("")
+end`)
+	path := []string{"response", "reason"}
+	id := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+	if v, err := host.GetProperty(path); err == nil {
+		t.Errorf("set by the request: %q", v)
+	}
+	host.CallOnResponseHeaders(id, [][2]string{{":status", "200"}}, true)
+	if v, err := host.GetProperty(path); string(v) != "Fine" {
+		t.Errorf("reason = %q, %v; %v", v, err, host.GetErrorLogs())
+	}
+}
+
 func TestRespond(t *testing.T) {
 	host := start(t, `
 function envoy_on_request(h)

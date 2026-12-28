@@ -743,5 +743,12 @@ var headerMethods = map[string]lua.LGFunction{
 		}
 		return 0
 	},
-	"setHttp1ReasonPhrase": unsupported("setHttp1ReasonPhrase"),
+	// Requests have none, and an empty one leaves the usual.
+	"setHttp1ReasonPhrase": func(l *lua.LState) int {
+		h, phrase := self[*headerMap](l), l.CheckString(2)
+		if h.response && phrase != "" {
+			check(l, proxywasm.SetProperty([]string{"response", "reason"}, []byte(phrase)))
+		}
+		return 0
+	},
 }
