@@ -390,8 +390,13 @@ func TestEnvoyClusterEndpoints(t *testing.T) {
 	if !reflect.DeepEqual(u.Targets, want) || u.Balancing.Algorithm != model.LeastConn {
 		t.Errorf("upstream = %+v", u)
 	}
+	for _, policy := range []string{"RANDOM", "RING_HASH", "MAGLEV"} {
+		if _, c, err := envoyCluster(cluster(policy, two)); err != nil || c.balance != model.Random {
+			t.Errorf("%s: balance %q, %v", policy, c.balance, err)
+		}
+	}
 	for _, bad := range []map[string]any{
-		cluster("RING_HASH", two),
+		cluster("CLUSTER_PROVIDED", two),
 		cluster("", `{"priority":1,"lb_endpoints":[`+at("a", "")+`]}`),
 		cluster("", `{"priority":2,"lb_endpoints":[`+at("a", "")+`]}`),
 		cluster("", ""),

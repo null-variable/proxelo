@@ -944,7 +944,9 @@ func envoyCluster(value map[string]any) (string, envoyAdded, error) {
 		case "", "ROUND_ROBIN":
 		case "LEAST_REQUEST":
 			out.balance = model.LeastConn
-		case "RANDOM":
+		case "RANDOM", "RING_HASH", "MAGLEV":
+			// Only routes have a hash_policy, and no route leads to an added
+			// cluster. Without a hash Envoy picks at random.
 			out.balance = model.Random
 		default:
 			return "", out, fmt.Errorf("a cluster's lb_policy %s is not supported", c.Policy)
