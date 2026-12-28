@@ -2587,6 +2587,45 @@
         "path"
       ]
     },
+    "JWTClaimHeader": {
+      "type": "object",
+      "description": "JWTClaimHeader sets a header to a claim; \".\" separates nested names.",
+      "properties": {
+        "claim": {
+          "type": "string"
+        },
+        "header": {
+          "type": "string"
+        }
+      },
+      "x-order": [
+        "header",
+        "claim"
+      ],
+      "required": [
+        "header",
+        "claim"
+      ]
+    },
+    "JWTHeader": {
+      "type": "object",
+      "description": "JWTHeader is a header holding a token after a prefix such as \"Bearer \".",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "prefix": {
+          "type": "string"
+        }
+      },
+      "x-order": [
+        "name",
+        "prefix"
+      ],
+      "required": [
+        "name"
+      ]
+    },
     "JWTPolicy": {
       "type": "object",
       "description": "JWTPolicy is nginx auth_jwt: requests need a JSON Web Token signed by one of the keys, unexpired and, when set, from the issuer for one of the audiences. Others get 401 with WWW-Authenticate: Bearer. The claims are variables $jwt_claim_<name> and the token header $jwt_header_<name>. The closest policy applies.",
@@ -2626,6 +2665,13 @@
           "type": "string",
           "description": "Realm of the challenge. Default \"proxelo\"."
         },
+        "rules": {
+          "type": "array",
+          "description": "Tokens of several issuers, instead of the one the fields above describe; only realm still applies. Without a required rule, a request passes with no token, or with one that any of the rules takes. With one, every required rule must find a valid token and none a bad one.",
+          "items": {
+            "$ref": "#/$defs/JWTRule"
+          }
+        },
         "token": {
           "type": "string",
           "description": "A template giving the token, for example \"$cookie_token\". Default: the Bearer credentials of the Authorization header."
@@ -2640,7 +2686,97 @@
         "keyCache",
         "issuer",
         "audiences",
-        "leeway"
+        "leeway",
+        "rules"
+      ]
+    },
+    "JWTRule": {
+      "type": "object",
+      "description": "JWTRule is one issuer's tokens.",
+      "properties": {
+        "audiences": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "claimHeaders": {
+          "type": "array",
+          "description": "Request headers set to claims.",
+          "items": {
+            "$ref": "#/$defs/JWTClaimHeader"
+          }
+        },
+        "cookies": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "forward": {
+          "type": "boolean",
+          "description": "Leave a valid token in the header or query argument it came in. Default: it is removed."
+        },
+        "headers": {
+          "type": "array",
+          "description": "Where tokens are looked for; every one found must be valid. Default: the Bearer credentials of Authorization and the query argument access_token.",
+          "items": {
+            "$ref": "#/$defs/JWTHeader"
+          }
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "jwks": {
+          "type": "string",
+          "description": "The signing keys, inline or where to fetch them: a JSON Web Key Set or an OpenID discovery document. Without either no token is valid."
+        },
+        "jwksUrl": {
+          "type": "string"
+        },
+        "keyCache": {
+          "type": "string"
+        },
+        "leeway": {
+          "type": "string"
+        },
+        "params": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "payloadHeader": {
+          "type": "string",
+          "description": "Request header set to the payload of the token, base64url."
+        },
+        "required": {
+          "type": "boolean",
+          "description": "Refuse requests without a token."
+        },
+        "spaceDelimitedClaims": {
+          "type": "array",
+          "description": "Claims that are lists separated by spaces, for authorization policies.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "x-order": [
+        "jwks",
+        "jwksUrl",
+        "keyCache",
+        "issuer",
+        "audiences",
+        "leeway",
+        "headers",
+        "params",
+        "cookies",
+        "required",
+        "forward",
+        "payloadHeader",
+        "claimHeaders",
+        "spaceDelimitedClaims"
       ]
     },
     "Keepalive": {

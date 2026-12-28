@@ -906,8 +906,11 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		}
 		checkOneLine(es, "spec.jwt.realm", j.Realm)
 		checkOneLine(es, "spec.jwt.token", j.Token)
-		if j.JWKS == "" && j.JWKSURL == "" {
+		if j.JWKS == "" && j.JWKSURL == "" && len(j.Rules) == 0 {
 			es.add("spec.jwt.jwks", "jwks or jwksUrl is required")
+		}
+		for i, r := range j.Rules {
+			checkJWTRule(es, fmt.Sprintf("spec.jwt.rules[%d]", i), r)
 		}
 		if j.JWKS != "" {
 			if err := checkJWKS(j.JWKS); err != nil {
@@ -1899,6 +1902,31 @@ var headerNameRE = regexp.MustCompile("^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 // proxy's.
 // ReservedHeaders are hop-by-hop and framing headers the proxy sets itself.
 var ReservedHeaders = []string{"connection", "content-length", "transfer-encoding", "keep-alive", "upgrade", "te", "trailer", "proxy-connection"}
+
+func checkJWTRule(es *FieldErrors, path string, r JWTRule) {
+	if r.JWKS != "" {
+		if err := checkJWKS(r.JWKS); err != nil {
+			es.add(path+".jwks", "%s", err)
+		}
+	}
+	if r.JWKSURL != "" && !httpURL(r.JWKSURL) {
+		es.add(path+".jwksUrl", "must be an http or https URL")
+	}
+	checkDuration(es, path+".keyCache", r.KeyCache)
+	checkDuration(es, path+".leeway", r.Leeway)
+	for i, h := range r.Headers {
+		checkHeaderName(es, fmt.Sprintf("%s.headers[%d].name", path, i), h.Name)
+	}
+	if r.PayloadHeader != "" {
+		checkHeaderName(es, path+".payloadHeader", r.PayloadHeader)
+	}
+	for i, h := range r.ClaimHeaders {
+		checkHeaderName(es, fmt.Sprintf("%s.claimHeaders[%d].header", path, i), h.Header)
+		if h.Claim == "" {
+			es.add(fmt.Sprintf("%s.claimHeaders[%d].claim", path, i), "is required")
+		}
+	}
+}
 
 func checkHeaderName(es *FieldErrors, path, name string) {
 	switch {

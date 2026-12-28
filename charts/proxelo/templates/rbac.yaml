@@ -32,7 +32,7 @@ rules:
     verbs: [patch]
   # What Istio waypoints enforce.
   - apiGroups: [security.istio.io]
-    resources: [authorizationpolicies]
+    resources: [authorizationpolicies, requestauthentications]
     verbs: [get, list, watch]
   - apiGroups: [networking.istio.io]
     resources: [virtualservices, destinationrules]

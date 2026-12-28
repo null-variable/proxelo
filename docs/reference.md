@@ -735,8 +735,13 @@ How Kubernetes objects map to Proxelo:
     `warmup`, locality failover and `proxyProtocol`, becomes a `NotConverted`
     Event on the DestinationRule. A Service whose TLS settings cannot be used
     is not served, rather than reached without them.
-  - RequestAuthentication, Telemetry, EnvoyFilter and WasmPlugin are not
-    read.
+  - RequestAuthentications with a `targetRef` are enforced the same way: which
+    tokens are taken, `presence`, where tokens are looked for, and the headers
+    set from claims. A rule without `jwks` and `jwksUri` finds the keys
+    through its issuer's discovery document. The proxy fetches keys itself;
+    `timeout` is not read. A rule that cannot be used takes no token as valid
+    and becomes a `NotConverted` Event.
+  - Telemetry, EnvoyFilter and WasmPlugin are not read.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Hostname precedence**: routes a listener narrows to the same name rank by
   their own hostnames first. On a listener for `abc.example.com`, a route for

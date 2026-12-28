@@ -92,6 +92,7 @@ var collections = []string{
 	trustBundlesPath,
 	listenerSetsPath,
 	authorizationPoliciesPath,
+	requestAuthenticationsPath,
 	virtualServicesPath,
 	destinationRulesPath,
 	headlessSlicesPath,
@@ -237,6 +238,9 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if w.authorization, err = list[authorizationPolicy](ctx, k.c, authorizationPoliciesPath); err != nil {
 		return nil, err
 	}
+	if w.authentication, err = list[requestAuthentication](ctx, k.c, requestAuthenticationsPath); err != nil {
+		return nil, err
+	}
 	if w.virtualServices, err = list[virtualService](ctx, k.c, virtualServicesPath); err != nil {
 		return nil, err
 	}
@@ -332,7 +336,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -495,7 +499,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -536,6 +540,13 @@ func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs map[str
 		if problems := drs[d.Metadata.key()]; problems != "" {
 			seen[fmt.Sprintf("%s/%d", d.Metadata.UID, d.Metadata.Generation)] = true
 			k.event(ctx, d.Metadata, "DestinationRule", "networking.istio.io/v1", problems)
+		}
+	}
+
+	for _, r := range w.authentication {
+		if problems := ras[r.Metadata.key()]; problems != "" {
+			seen[fmt.Sprintf("%s/%d", r.Metadata.UID, r.Metadata.Generation)] = true
+			k.event(ctx, r.Metadata, "RequestAuthentication", "security.istio.io/v1", problems)
 		}
 	}
 

@@ -206,7 +206,12 @@ func (st *site) effective(all []*model.Policy) effect {
 		case model.PolicyJWT:
 			j := p.Spec.JWT
 			if j != nil && j.Enabled != nil && !*j.Enabled {
-				a.Jwt = nil
+				a.Jwt, a.JwtRules = nil, nil
+				continue
+			}
+			a.Jwt, a.JwtRules = nil, nil
+			if j != nil && len(j.Rules) > 0 {
+				a.JwtRules = jwtRules(j)
 				continue
 			}
 			if j != nil {
@@ -661,4 +666,26 @@ func (st *site) accessSettings(r *model.Route, out *snapshotv1.Route, h model.HT
 	if out.Access != nil {
 		add(out.Access)
 	}
+}
+
+func jwtRules(j *model.JWTPolicy) []*snapshotv1.JwtRule {
+	var out []*snapshotv1.JwtRule
+	for _, r := range j.Rules {
+		o := &snapshotv1.JwtRule{
+			Jwt: &snapshotv1.Jwt{
+				Realm: j.Realm, Jwks: []byte(r.JWKS), JwksUrl: r.JWKSURL, KeyCacheS: seconds(r.KeyCache),
+				Issuer: r.Issuer, Audiences: r.Audiences, LeewayS: seconds(r.Leeway),
+			},
+			Params: r.Params, Cookies: r.Cookies, Required: r.Required, Forward: r.Forward,
+			PayloadHeader: r.PayloadHeader, SpaceDelimitedClaims: r.SpaceDelimitedClaims,
+		}
+		for _, h := range r.Headers {
+			o.Headers = append(o.Headers, &snapshotv1.JwtHeaderPlace{Name: h.Name, Prefix: h.Prefix})
+		}
+		for _, h := range r.ClaimHeaders {
+			o.ClaimHeaders = append(o.ClaimHeaders, &snapshotv1.JwtClaimHeader{Header: h.Header, Claim: h.Claim})
+		}
+		out = append(out, o)
+	}
+	return out
 }

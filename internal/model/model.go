@@ -2288,6 +2288,52 @@ type JWTPolicy struct {
 	Audiences []string `json:"audiences,omitempty"`
 	// Clock skew allowed for exp and nbf.
 	Leeway string `json:"leeway,omitempty"`
+	// Tokens of several issuers, instead of the one the fields above
+	// describe; only realm still applies. Without a required rule, a request
+	// passes with no token, or with one that any of the rules takes. With
+	// one, every required rule must find a valid token and none a bad one.
+	Rules []JWTRule `json:"rules,omitempty"`
+}
+
+// JWTRule is one issuer's tokens.
+type JWTRule struct {
+	// The signing keys, inline or where to fetch them: a JSON Web Key Set or
+	// an OpenID discovery document. Without either no token is valid.
+	JWKS      string   `json:"jwks,omitempty"`
+	JWKSURL   string   `json:"jwksUrl,omitempty"`
+	KeyCache  string   `json:"keyCache,omitempty"`
+	Issuer    string   `json:"issuer,omitempty"`
+	Audiences []string `json:"audiences,omitempty"`
+	Leeway    string   `json:"leeway,omitempty"`
+	// Where tokens are looked for; every one found must be valid. Default:
+	// the Bearer credentials of Authorization and the query argument
+	// access_token.
+	Headers []JWTHeader `json:"headers,omitempty"`
+	Params  []string    `json:"params,omitempty"`
+	Cookies []string    `json:"cookies,omitempty"`
+	// Refuse requests without a token.
+	Required bool `json:"required,omitempty"`
+	// Leave a valid token in the header or query argument it came in.
+	// Default: it is removed.
+	Forward bool `json:"forward,omitempty"`
+	// Request header set to the payload of the token, base64url.
+	PayloadHeader string `json:"payloadHeader,omitempty"`
+	// Request headers set to claims.
+	ClaimHeaders []JWTClaimHeader `json:"claimHeaders,omitempty"`
+	// Claims that are lists separated by spaces, for authorization policies.
+	SpaceDelimitedClaims []string `json:"spaceDelimitedClaims,omitempty"`
+}
+
+// JWTHeader is a header holding a token after a prefix such as "Bearer ".
+type JWTHeader struct {
+	Name   string `json:"name"`
+	Prefix string `json:"prefix,omitempty"`
+}
+
+// JWTClaimHeader sets a header to a claim; "." separates nested names.
+type JWTClaimHeader struct {
+	Header string `json:"header"`
+	Claim  string `json:"claim"`
 }
 
 // OIDCPolicy signs users in with an OpenID Connect provider before their
