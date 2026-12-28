@@ -24,10 +24,59 @@ type GrpcTranscoder struct {
 	// Full names of the services to serve, such as "library.v1.Library".
 	// Empty: all in descriptors.
 	Services []string `json:"services,omitempty"`
+	// PassUnmatched sends a request no option matches on as it came instead
+	// of answering 404.
+	PassUnmatched bool `json:"passUnmatched,omitempty"`
+	// OmitDefaults leaves fields with default values out of the JSON.
+	OmitDefaults bool `json:"omitDefaults,omitempty"`
+	// EnumsAsInts prints enums as numbers instead of names.
+	EnumsAsInts bool `json:"enumsAsInts,omitempty"`
+	// ProtoNames prints field names as in the proto instead of
+	// lowerCamelCase.
+	ProtoNames bool `json:"protoNames,omitempty"`
+	// Stream is how a server stream's messages are sent: empty for lines of
+	// {"result": ...} and a last {"error": ...}, "array" for one JSON array,
+	// "lines" for a line each, "events" for server-sent events.
+	Stream string `json:"stream,omitempty"`
+	// PlainErrors answers gRPC errors with an empty body and their
+	// grpc-status and grpc-message headers instead of JSON.
+	PlainErrors bool `json:"plainErrors,omitempty"`
+	// StrictQuery refuses query parameters that are neither a field of the
+	// message nor in IgnoredQuery: 400, or as PassUnmatched.
+	StrictQuery  bool     `json:"strictQuery,omitempty"`
+	IgnoredQuery []string `json:"ignoredQuery,omitempty"`
+	// AutoMapping serves methods without the option as
+	// POST /package.Service/Method with the message as the body.
+	AutoMapping bool `json:"autoMapping,omitempty"`
+}
+
+// The values of GrpcTranscoder.Stream.
+const (
+	TranscoderArray  = "array"
+	TranscoderLines  = "lines"
+	TranscoderEvents = "events"
+)
+
+// Check validates t outside of a route.
+func (t *GrpcTranscoder) Check() error {
+	var es FieldErrors
+	t.validate(&es, "transcoder")
+	if len(es) > 0 {
+		return es.Err()
+	}
+	return nil
 }
 
 // validate accepts what the proxy does (crates/snapshot/src/transcode.rs).
 func (t *GrpcTranscoder) validate(es *FieldErrors, path string) {
+	switch t.Stream {
+	case "", TranscoderArray, TranscoderLines, TranscoderEvents:
+	default:
+		es.add(path+".stream", "must be array, lines or events")
+	}
+	if len(t.IgnoredQuery) > 0 && !t.StrictQuery {
+		es.add(path+".ignoredQuery", "needs strictQuery")
+	}
 	b, err := base64.StdEncoding.DecodeString(t.Descriptors)
 	if err != nil {
 		es.add(path+".descriptors", "must be base64: %v", err)
@@ -62,6 +111,9 @@ func (t *GrpcTranscoder) validate(es *FieldErrors, path string) {
 			m := s.Methods().Get(i)
 			rule, _ := proto.GetExtension(m.Options(), annotations.E_Http).(*annotations.HttpRule)
 			if rule == nil {
+				if t.AutoMapping && !m.IsStreamingClient() {
+					rules++
+				}
 				continue
 			}
 			for _, r := range append([]*annotations.HttpRule{rule}, rule.GetAdditionalBindings()...) {

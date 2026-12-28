@@ -144,6 +144,17 @@ type siteBuild struct {
 	guards map[string]bool
 	// fault is for the routes without their own, from EnvoyFilters.
 	fault *model.Fault
+	// transcoder is for the gRPC routes, from EnvoyFilters.
+	transcoder *model.GrpcTranscoder
+}
+
+// transcode gives a gRPC action the site's transcoder.
+func (s *siteBuild) transcode(a *model.Action) {
+	if s.transcoder != nil && a.Type == model.ActionGrpc {
+		g := *a.Grpc
+		g.Transcoder = s.transcoder
+		a.Grpc = &g
+	}
 }
 
 func newBuilder(w *world, listenHost string) *builder {
@@ -723,6 +734,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 	if spec.Fault == nil {
 		spec.Fault = s.fault
 	}
+	s.transcode(&spec.Action)
 	rkey := "route/" + s.site.ID + "/" + sig + "/" + key
 	// An if block's route belongs to one route: each gets its own copy.
 	if slices.ContainsFunc(spec.Rewrite, func(rw model.Rewrite) bool { return rw.If != nil && b.pending[rw.If.Route].Action.Type != "" }) {
@@ -738,6 +750,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 			if branch.Fault == nil {
 				branch.Fault = s.fault
 			}
+			s.transcode(&branch.Action)
 			id, p := b.extraRoute(strings.TrimPrefix(s.site.Name, "k8s-")+"-branch", rw.If.Route+"/"+rkey, branch, source)
 			if !p.ok() {
 				return false

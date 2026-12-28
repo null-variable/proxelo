@@ -39,6 +39,7 @@ const (
 	compressorType   = "envoy.extensions.filters.http.compressor.v3.Compressor"
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
+	transcoderType   = "envoy.extensions.filters.http.grpc_json_transcoder.v3.GrpcJsonTranscoder"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
 	wasmFilterType   = "envoy.extensions.filters.http.wasm.v3.Wasm"
 	jwtFilterType    = "envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication"
@@ -103,6 +104,8 @@ type envoyPatch struct {
 type envoyResult struct {
 	policies []string
 	fault    *model.Fault
+	// JSON for the methods of a gRPC port.
+	transcoder *model.GrpcTranscoder
 	// Request bodies at most, in bytes. Zero: no limit.
 	maxBody uint32
 	// How long connections of clients last.
@@ -338,6 +341,12 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			var n uint32
 			if n, err = envoyBuffer(e.conf); err == nil && (out.maxBody == 0 || n < out.maxBody) {
 				out.maxBody = n
+			}
+		case transcoderType:
+			if out.transcoder != nil {
+				err = fmt.Errorf("a second grpc_json_transcoder filter is not supported")
+			} else {
+				out.transcoder, err = envoyTranscoder(e.conf)
 			}
 		case basicAuthType:
 			if basic != nil {
@@ -989,6 +998,71 @@ func envoyBuffer(conf map[string]any) (uint32, error) {
 		return 0, fmt.Errorf("buffer: max_request_bytes is required")
 	}
 	return n, nil
+}
+
+// envoyTranscoder is the transcoder of a grpc_json_transcoder filter.
+func envoyTranscoder(conf map[string]any) (*model.GrpcTranscoder, error) {
+	fail := func(err error) (*model.GrpcTranscoder, error) {
+		return nil, fmt.Errorf("grpc_json_transcoder: %w", err)
+	}
+	var c struct {
+		Descriptors string   `json:"proto_descriptor_bin"`
+		Services    []string `json:"services"`
+		Print       struct {
+			Primitives bool `json:"always_print_primitive_fields"`
+			EnumInts   bool `json:"always_print_enums_as_ints"`
+			ProtoNames bool `json:"preserve_proto_field_names"`
+			Lines      bool `json:"stream_newline_delimited"`
+			Events     bool `json:"stream_sse_style_delimited"`
+		} `json:"print_options"`
+		AutoMapping   bool     `json:"auto_mapping"`
+		Ignored       []string `json:"ignored_query_parameters"`
+		IgnoreUnknown bool     `json:"ignore_unknown_query_parameters"`
+		ConvertStatus bool     `json:"convert_grpc_status"`
+		Validation    struct {
+			Method bool `json:"reject_unknown_method"`
+			Query  bool `json:"reject_unknown_query_parameters"`
+		} `json:"request_validation_options"`
+	}
+	print, _ := conf["print_options"].(map[string]any)
+	validation, _ := conf["request_validation_options"].(map[string]any)
+	// Routes are always chosen by the incoming request, and whitespace
+	// changes no value.
+	if err := cmp.Or(
+		only(conf, "proto_descriptor_bin", "services", "print_options", "auto_mapping", "ignored_query_parameters",
+			"ignore_unknown_query_parameters", "convert_grpc_status", "request_validation_options", "match_incoming_request_route"),
+		only(print, "add_whitespace", "always_print_primitive_fields", "always_print_enums_as_ints",
+			"preserve_proto_field_names", "stream_newline_delimited", "stream_sse_style_delimited"),
+		only(validation, "reject_unknown_method", "reject_unknown_query_parameters"),
+		decode(conf, &c),
+	); err != nil {
+		return fail(err)
+	}
+	if c.Descriptors == "" || len(c.Services) == 0 {
+		return fail(fmt.Errorf("proto_descriptor_bin and services are required"))
+	}
+	if !c.IgnoreUnknown && c.Validation.Method != c.Validation.Query {
+		return fail(fmt.Errorf("reject_unknown_method and reject_unknown_query_parameters must be the same"))
+	}
+	t := &model.GrpcTranscoder{
+		Descriptors: c.Descriptors, Services: c.Services, PassUnmatched: !c.Validation.Method,
+		OmitDefaults: !c.Print.Primitives, EnumsAsInts: c.Print.EnumInts, ProtoNames: c.Print.ProtoNames,
+		Stream: model.TranscoderArray, PlainErrors: !c.ConvertStatus,
+		StrictQuery: !c.IgnoreUnknown, AutoMapping: c.AutoMapping,
+	}
+	if t.StrictQuery {
+		t.IgnoredQuery = c.Ignored
+	}
+	switch {
+	case c.Print.Events:
+		t.Stream = model.TranscoderEvents
+	case c.Print.Lines:
+		t.Stream = model.TranscoderLines
+	}
+	if err := t.Check(); err != nil {
+		return fail(err)
+	}
+	return t, nil
 }
 
 // envoyBasicAuth is the policy of a basic_auth filter and the request header

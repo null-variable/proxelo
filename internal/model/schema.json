@@ -2018,9 +2018,39 @@
       "type": "object",
       "description": "GrpcTranscoder answers HTTP requests with JSON from gRPC methods, by their google.api.http options.",
       "properties": {
+        "autoMapping": {
+          "type": "boolean",
+          "description": "AutoMapping serves methods without the option as POST /package.Service/Method with the message as the body."
+        },
         "descriptors": {
           "type": "string",
           "description": "The services' FileDescriptorSet with its imports, in base64 (protoc --include_imports --descriptor_set_out)."
+        },
+        "enumsAsInts": {
+          "type": "boolean",
+          "description": "EnumsAsInts prints enums as numbers instead of names."
+        },
+        "ignoredQuery": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "omitDefaults": {
+          "type": "boolean",
+          "description": "OmitDefaults leaves fields with default values out of the JSON."
+        },
+        "passUnmatched": {
+          "type": "boolean",
+          "description": "PassUnmatched sends a request no option matches on as it came instead of answering 404."
+        },
+        "plainErrors": {
+          "type": "boolean",
+          "description": "PlainErrors answers gRPC errors with an empty body and their grpc-status and grpc-message headers instead of JSON."
+        },
+        "protoNames": {
+          "type": "boolean",
+          "description": "ProtoNames prints field names as in the proto instead of lowerCamelCase."
         },
         "services": {
           "type": "array",
@@ -2028,11 +2058,28 @@
           "items": {
             "type": "string"
           }
+        },
+        "stream": {
+          "type": "string",
+          "description": "Stream is how a server stream's messages are sent: empty for lines of {\"result\": ...} and a last {\"error\": ...}, \"array\" for one JSON array, \"lines\" for a line each, \"events\" for server-sent events."
+        },
+        "strictQuery": {
+          "type": "boolean",
+          "description": "StrictQuery refuses query parameters that are neither a field of the message nor in IgnoredQuery: 400, or as PassUnmatched."
         }
       },
       "x-order": [
         "descriptors",
-        "services"
+        "services",
+        "passUnmatched",
+        "omitDefaults",
+        "enumsAsInts",
+        "protoNames",
+        "stream",
+        "plainErrors",
+        "strictQuery",
+        "ignoredQuery",
+        "autoMapping"
       ],
       "required": [
         "descriptors"

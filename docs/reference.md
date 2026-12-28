@@ -132,6 +132,17 @@ base64 < set.pb | tr -d '\n'
 - A server stream is a line of `{"result": ...}` for each message, and a
   last line `{"error": ...}` when it fails. Methods with client streaming
   and such an option are rejected; leave their service out.
+- `stream` sends a server stream as one JSON array (`array`), a line for each
+  message (`lines`) or server-sent events (`events`) instead. An error in the
+  middle is then only in the trailers.
+- `omitDefaults`, `enumsAsInts` and `protoNames` change how messages are
+  printed. `plainErrors` answers a gRPC error with an empty body and its
+  `grpc-status` and `grpc-message` headers.
+- `strictQuery` answers 400 for query parameters that are neither a field of
+  the message nor in `ignoredQuery`; otherwise they are ignored.
+- `passUnmatched` sends what no option matches, or `strictQuery` refuses, on
+  as it came. `autoMapping` serves methods without an option as
+  `POST /package.Service/Method`.
 
 Proxy routes pass WebSocket and other protocol switches through: an
 HTTP/1.1 request with `Connection: upgrade` goes upstream with its Upgrade
@@ -788,6 +799,9 @@ How Kubernetes objects map to Proxelo:
     `compressor` (gzip, brotli, zstd; responses only), `header_mutation`
     (headers, not trailers or query parameters), `buffer` (the smallest
     `max_request_bytes`; without one, request bodies have no limit),
+    `grpc_json_transcoder` (for gRPC ports; `proto_descriptor_bin` only, and
+    `reject_unknown_method` and `reject_unknown_query_parameters` only
+    together unless unknown parameters are ignored),
     `basic_auth` (inline `{SHA}` users; refuses every request when it cannot be
     converted; without `realm` it is the Service's address), `wasm` (modules at a
     remote `uri`, fetched directly, and otherwise as WasmPlugins, the annotations

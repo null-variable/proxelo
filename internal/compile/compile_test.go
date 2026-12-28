@@ -3221,14 +3221,15 @@ func TestGrpcTranscoder(t *testing.T) {
 	cfg := validConfig()
 	cfg.Routes[0].Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{
 		ProxyAction: model.ProxyAction{Upstream: "up_api"},
-		Transcoder:  &model.GrpcTranscoder{Descriptors: base64.StdEncoding.EncodeToString(set), Services: []string{"a.B"}},
+		Transcoder:  &model.GrpcTranscoder{Descriptors: base64.StdEncoding.EncodeToString(set), Services: []string{"a.B"}, Stream: model.TranscoderEvents, StrictQuery: true, IgnoredQuery: []string{"key"}},
 	}}
 	snap, err := Compile(cfg, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := snap.GetSites()[0].GetRoutes()[0].GetAction().GetGrpc().GetTranscoder()
-	if !bytes.Equal(got.GetDescriptors(), set) || !slices.Equal(got.GetServices(), []string{"a.B"}) {
+	if !bytes.Equal(got.GetDescriptors(), set) || !slices.Equal(got.GetServices(), []string{"a.B"}) ||
+		got.GetStream() != snapshotv1.TranscoderStream_TRANSCODER_STREAM_EVENTS || !got.GetStrictQuery() || !slices.Equal(got.GetIgnoredQuery(), []string{"key"}) {
 		t.Errorf("transcoder %v", got)
 	}
 }

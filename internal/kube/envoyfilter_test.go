@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"reflect"
 	"slices"
@@ -8,6 +9,10 @@ import (
 	"testing"
 
 	"github.com/null-variable/proxelo/internal/model"
+	"google.golang.org/genproto/googleapis/api/annotations"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/types/descriptorpb"
 )
 
 func envoyBuilder(t *testing.T, patches ...string) (*builder, *gateway, service) {
@@ -847,5 +852,73 @@ func TestEnvoyWasm(t *testing.T) {
 		if deny != c.deny || !strings.Contains(b.efProblems["shop/f"], c.problem) {
 			t.Errorf("%s: deny %t, problems %v", name, deny, b.efProblems)
 		}
+	}
+}
+
+func TestEnvoyTranscoder(t *testing.T) {
+	opts := &descriptorpb.MethodOptions{}
+	proto.SetExtension(opts, annotations.E_Http, &annotations.HttpRule{Pattern: &annotations.HttpRule_Get{Get: "/v1/c"}})
+	file := protodesc.ToFileDescriptorProto(annotations.File_google_api_annotations_proto)
+	set, err := proto.Marshal(&descriptorpb.FileDescriptorSet{File: []*descriptorpb.FileDescriptorProto{
+		protodesc.ToFileDescriptorProto(descriptorpb.File_google_protobuf_descriptor_proto),
+		protodesc.ToFileDescriptorProto(annotations.File_google_api_http_proto), file,
+		{
+			Name: proto.String("a.proto"), Package: proto.String("a"), Syntax: proto.String("proto3"),
+			Dependency:  []string{"google/api/annotations.proto"},
+			MessageType: []*descriptorpb.DescriptorProto{{Name: proto.String("M")}},
+			Service: []*descriptorpb.ServiceDescriptorProto{{Name: proto.String("B"), Method: []*descriptorpb.MethodDescriptorProto{{
+				Name: proto.String("C"), InputType: proto.String(".a.M"), OutputType: proto.String(".a.M"), Options: opts,
+			}}}},
+		},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bin := base64.StdEncoding.EncodeToString(set)
+	base := `,"proto_descriptor_bin":"` + bin + `","services":["a.B"]`
+	for _, c := range []struct {
+		conf    string
+		want    *model.GrpcTranscoder
+		problem string
+	}{
+		{base, &model.GrpcTranscoder{PassUnmatched: true, OmitDefaults: true, Stream: "array", PlainErrors: true, StrictQuery: true}, ""},
+		{base + `,"convertGrpcStatus":true,"ignoredQueryParameters":["key"],"autoMapping":true,"matchIncomingRequestRoute":true,
+			"printOptions":{"alwaysPrintPrimitiveFields":true,"alwaysPrintEnumsAsInts":true,"preserveProtoFieldNames":true,"streamNewlineDelimited":true,"addWhitespace":true},
+			"requestValidationOptions":{"rejectUnknownMethod":true,"rejectUnknownQueryParameters":true}`,
+			&model.GrpcTranscoder{EnumsAsInts: true, ProtoNames: true, Stream: "lines", StrictQuery: true, IgnoredQuery: []string{"key"}, AutoMapping: true}, ""},
+		{base + `,"ignoreUnknownQueryParameters":true,"printOptions":{"streamNewlineDelimited":true,"streamSseStyleDelimited":true}`,
+			&model.GrpcTranscoder{PassUnmatched: true, OmitDefaults: true, Stream: "events", PlainErrors: true}, ""},
+		{base + `,"requestValidationOptions":{"rejectUnknownMethod":true}`, nil, "must be the same"},
+		{base + `,"captureUnknownQueryParameters":true`, nil, "capture_unknown_query_parameters not supported"},
+		{`,"proto_descriptor":"/etc/x.pb","services":["a.B"]`, nil, "proto_descriptor not supported"},
+		{`,"proto_descriptor_bin":"` + bin + `","services":["a.X"]`, nil, "no service"},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(transcoderType, c.conf))
+		got := b.envoyFilters(g, svc, 80).transcoder
+		if c.want != nil {
+			c.want.Descriptors, c.want.Services = bin, []string{"a.B"}
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%.80s: got %+v, want %+v", strings.TrimPrefix(c.conf, base), got, c.want)
+		}
+		if p := b.efProblems["shop/f"]; !strings.Contains(p, c.problem) || c.problem == "" && p != "" {
+			t.Errorf("%.80s: problem %q, want %q", strings.TrimPrefix(c.conf, base), p, c.problem)
+		}
+	}
+}
+
+// Only gRPC routes get the site's transcoder.
+func TestSiteTranscoder(t *testing.T) {
+	s := &siteBuild{transcoder: &model.GrpcTranscoder{}}
+	grpc := &model.GrpcAction{}
+	a := model.Action{Type: model.ActionGrpc, Grpc: grpc}
+	s.transcode(&a)
+	if a.Grpc.Transcoder != s.transcoder || grpc.Transcoder != nil {
+		t.Errorf("action %+v, shared %+v", a.Grpc, grpc)
+	}
+	a = model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{}}
+	s.transcode(&a)
+	if a.Grpc != nil {
+		t.Errorf("proxy action %+v", a)
 	}
 }

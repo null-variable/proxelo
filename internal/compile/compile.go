@@ -1157,7 +1157,17 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 		if t := a.Grpc.Transcoder; t != nil {
 			// Validated.
 			b, _ := base64.StdEncoding.DecodeString(t.Descriptors)
-			g.Transcoder = &snapshotv1.GrpcTranscoder{Descriptors: b, Services: t.Services}
+			g.Transcoder = &snapshotv1.GrpcTranscoder{
+				Descriptors: b, Services: t.Services, PassUnmatched: t.PassUnmatched,
+				OmitDefaults: t.OmitDefaults, EnumsAsInts: t.EnumsAsInts, ProtoNames: t.ProtoNames,
+				PlainErrors: t.PlainErrors, StrictQuery: t.StrictQuery, IgnoredQuery: t.IgnoredQuery,
+				AutoMapping: t.AutoMapping,
+				Stream: map[string]snapshotv1.TranscoderStream{
+					model.TranscoderArray:  snapshotv1.TranscoderStream_TRANSCODER_STREAM_ARRAY,
+					model.TranscoderLines:  snapshotv1.TranscoderStream_TRANSCODER_STREAM_LINES,
+					model.TranscoderEvents: snapshotv1.TranscoderStream_TRANSCODER_STREAM_EVENTS,
+				}[t.Stream],
+			}
 		}
 		out.Action = &snapshotv1.Action{Kind: &snapshotv1.Action_Grpc{Grpc: g}}
 	case a.Type == model.ActionTunnel && a.Tunnel != nil:
