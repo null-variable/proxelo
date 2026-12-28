@@ -109,6 +109,7 @@ var collections = []string{
 	requestAuthenticationsPath,
 	telemetriesPath,
 	wasmPluginsPath,
+	trafficExtensionsPath,
 	envoyFiltersPath,
 	virtualServicesPath,
 	destinationRulesPath,
@@ -262,6 +263,13 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	}
 	if w.wasmPlugins, err = list[wasmPlugin](ctx, k.c, wasmPluginsPath); err != nil {
 		return nil, err
+	}
+	extensions, err := list[trafficExtension](ctx, k.c, trafficExtensionsPath)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range extensions {
+		w.wasmPlugins = append(w.wasmPlugins, e.wasmPlugin)
 	}
 	if w.envoyFilters, err = list[envoyFilter](ctx, k.c, envoyFiltersPath); err != nil {
 		return nil, err
@@ -581,9 +589,9 @@ func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, t
 	}
 
 	for _, p := range w.wasmPlugins {
-		if problems := wasms[p.Metadata.key()]; problems != "" {
+		if problems := wasms[p.key()]; problems != "" {
 			seen[fmt.Sprintf("%s/%d", p.Metadata.UID, p.Metadata.Generation)] = true
-			k.event(ctx, p.Metadata, "WasmPlugin", "extensions.istio.io/v1alpha1", problems)
+			k.event(ctx, p.Metadata, p.kind(), "extensions.istio.io/v1alpha1", problems)
 		}
 	}
 

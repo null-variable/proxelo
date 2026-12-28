@@ -274,11 +274,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	for i, s := range scripts {
 		sha, err := b.luaModule()
 		if err == nil {
-			err = add("lua"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{
-				Module: sha, Configuration: s.code, FailLate: true, RequestBody: strings.Contains(s.code, "body"),
-				ResponseBody: strings.Contains(s.code, "body") && strings.Contains(s.code, "envoy_on_response"),
-				Upstreams:    s.upstreams,
-			}})
+			err = add("lua"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: luaPolicy(sha, s.code, s.upstreams)})
 		}
 		if err != nil {
 			b.warnEnvoy(s.from, "lua: "+err.Error())
@@ -1051,6 +1047,15 @@ func envoyFault(conf map[string]any) (*model.Fault, error) {
 		return nil, nil
 	}
 	return &out, nil
+}
+
+// luaPolicy runs a script in the module sha. It gets the bodies it names.
+func luaPolicy(sha, code string, upstreams map[string]string) *model.WasmPolicy {
+	body := strings.Contains(code, "body")
+	return &model.WasmPolicy{
+		Module: sha, Configuration: code, FailLate: true, Upstreams: upstreams,
+		RequestBody: body, ResponseBody: body && strings.Contains(code, "envoy_on_response"),
+	}
 }
 
 // envoyLua is the script of a Lua filter with the strings in it, among which

@@ -23,6 +23,10 @@ import (
 // wasmPluginsPath lists Istio's WasmPlugins, which a waypoint runs.
 const wasmPluginsPath = "/apis/extensions.istio.io/v1alpha1/wasmplugins"
 
+// trafficExtensionsPath lists the TrafficExtensions, which take the place of
+// WasmPlugins and have Lua scripts too.
+const trafficExtensionsPath = "/apis/extensions.istio.io/v1alpha1/trafficextensions"
+
 // These annotations on a WasmPlugin buffer request and response bodies up to
 // their value, such as "1m", and hand them to the plugin. With both, the
 // larger holds for both.
@@ -31,7 +35,41 @@ const (
 	responseBodyAnnotation = "proxelo.io/wasm-response-body"
 )
 
+// trafficExtension is read as the WasmPlugin it would be.
+type trafficExtension struct{ wasmPlugin }
+
+func (e *trafficExtension) UnmarshalJSON(raw []byte) error {
+	var inner struct {
+		Spec struct {
+			Wasm json.RawMessage `json:"wasm"`
+			Lua  *struct {
+				InlineCode string `json:"inlineCode"`
+			} `json:"lua"`
+		} `json:"spec"`
+	}
+	// What is around the two has the names it has in a WasmPlugin.
+	if err := json.Unmarshal(raw, &e.wasmPlugin); err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, &inner); err != nil {
+		return err
+	}
+	e.extension = true
+	if inner.Spec.Lua != nil {
+		e.lua = &inner.Spec.Lua.InlineCode
+		return nil
+	}
+	if len(inner.Spec.Wasm) == 0 {
+		return nil
+	}
+	return json.Unmarshal(inner.Spec.Wasm, &e.Spec)
+}
+
 type wasmPlugin struct {
+	// extension: it is a TrafficExtension, with a script if lua is set.
+	extension bool
+	lua       *string
+
 	Metadata objectMeta `json:"metadata"`
 	Spec     struct {
 		TargetRef       *istioTargetRef  `json:"targetRef,omitempty"`
@@ -116,9 +154,25 @@ func (p *wasmPlugin) moduleKey() string {
 	return key
 }
 
+func (p *wasmPlugin) kind() string {
+	if p.extension {
+		return "TrafficExtension"
+	}
+	return "WasmPlugin"
+}
+
+// key tells p from the others, a WasmPlugin and a TrafficExtension of one
+// name too.
+func (p *wasmPlugin) key() string {
+	if p.extension {
+		return "extension/" + p.Metadata.key()
+	}
+	return p.Metadata.key()
+}
+
 // warnWasm keeps a problem of a WasmPlugin for its Event.
 func (b *builder) warnWasm(p *wasmPlugin, msg string) {
-	key := p.Metadata.key()
+	key := p.key()
 	if !strings.Contains(b.wasmProblems[key], msg) {
 		b.wasmProblems[key] = strings.Trim(b.wasmProblems[key]+"; "+msg, "; ")
 	}
@@ -165,9 +219,15 @@ func (b *builder) wasmPolicies(g *gateway, svc service, port int32) []string {
 // wasmPolicy is the policy that runs p. Without its module, requests are
 // denied, or pass when p fails open: then it is "".
 func (b *builder) wasmPolicy(p *wasmPlugin) string {
-	key := p.Metadata.key()
+	key := p.key()
 	name := p.Metadata.Namespace + "-" + p.Metadata.Name
+	if p.extension {
+		name = "extension-" + name
+	}
 	spec := b.wasmSpec(p)
+	if p.lua != nil {
+		return b.luaExtension(p, name, spec.Phase)
+	}
 	w, err := b.wasmModule(p, spec)
 	if err != nil {
 		b.warnWasm(p, err.Error())
@@ -191,6 +251,32 @@ func (b *builder) wasmPolicy(p *wasmPlugin) string {
 			Type: model.PolicyAuthorization, Authorization: &model.AuthorizationPolicy{Deny: []string{"true"}},
 		}}
 	}
+	b.policies[pol.ID] = pol
+	return pol.ID
+}
+
+// luaExtension is the policy that runs p's script. As with an EnvoyFilter,
+// one that does not compile is left out.
+func (b *builder) luaExtension(p *wasmPlugin, name, phase string) string {
+	code, names, err := envoyLua(map[string]any{"inline_code": *p.lua})
+	if err == nil && code == "" {
+		return ""
+	}
+	var sha string
+	if err == nil {
+		sha, err = b.luaModule()
+	}
+	if err != nil {
+		b.warnWasm(p, err.Error())
+		return ""
+	}
+	ups, problems := b.envoyUpstreams(names, nil, p.Metadata.Namespace)
+	for _, problem := range problems {
+		b.warnWasm(p, "lua: "+problem)
+	}
+	w := luaPolicy(sha, code, ups)
+	w.Phase = phase
+	pol := &model.Policy{Meta: meta(model.PolicyKind, "mesh-wasm-"+name, "policy/wasm/"+p.key()), Spec: model.PolicySpec{Type: model.PolicyWasm, Wasm: w}}
 	b.policies[pol.ID] = pol
 	return pol.ID
 }

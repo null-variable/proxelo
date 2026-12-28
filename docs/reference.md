@@ -770,6 +770,8 @@ How Kubernetes objects map to Proxelo:
     `type: NETWORK`, `valueFrom: HOST` and `verificationKey` are not
     supported and become a `NotConverted` Event; with a `verificationKey` the
     plugin runs unverified.
+  - TrafficExtensions, which take the place of WasmPlugins, run among them in
+    the same order: `wasm` as above, `lua` as in an EnvoyFilter below.
   - EnvoyFilters with `targetRefs` are converted where there is an equivalent,
     as there is no Envoy: `request_headers_to_add`, `response_headers_to_add`
     and their `_to_remove` merged into a `ROUTE_CONFIGURATION`, `VIRTUAL_HOST`

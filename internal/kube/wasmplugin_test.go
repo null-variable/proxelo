@@ -352,3 +352,35 @@ func TestWasmModules(t *testing.T) {
 		t.Errorf("left over: %v %v", m.entries, m.last)
 	}
 }
+
+func TestTrafficExtensions(t *testing.T) {
+	b, g, svc := wasmBuilder(t,
+		`{"metadata":{"namespace":"shop","name":"p"},"spec":{`+toAPI+`,"priority":5}}`)
+	b.luaModule = func() (string, error) { return strings.Repeat("cd", 32), nil }
+	for _, s := range []string{
+		`{"metadata":{"namespace":"shop","name":"p"},"spec":{` + toAPI + `,"priority":9,"wasm":{"url":"oci://r/m:1","pluginName":"root","failStrategy":"FAIL_OPEN","pluginConfig":{"a":1}}}}`,
+		`{"metadata":{"namespace":"shop","name":"l"},"spec":{` + toAPI + `,"phase":"AUTHN","lua":{"inlineCode":"function envoy_on_response(h) h:body() end"}}}`,
+		`{"metadata":{"namespace":"shop","name":"port"},"spec":{` + toAPI + `,"match":[{"ports":[{"number":81}]}],"lua":{"inlineCode":"x = 1"}}}`,
+		`{"metadata":{"namespace":"shop","name":"bad"},"spec":{` + toAPI + `,"lua":{"inlineCode":"function ("}}}`,
+	} {
+		var e trafficExtension
+		if err := json.Unmarshal([]byte(s), &e); err != nil {
+			t.Fatal(err)
+		}
+		b.w.wasmPlugins = append(b.w.wasmPlugins, e.wasmPlugin)
+	}
+	ids := b.wasmPolicies(g, svc, 80)
+	if len(ids) != 3 {
+		t.Fatalf("policies = %v, problems %v", ids, b.wasmProblems)
+	}
+	if w := b.policies[ids[0]].Spec.Wasm; w.Phase != model.WasmAuthn || w.Module != strings.Repeat("cd", 32) || !w.ResponseBody {
+		t.Errorf("lua = %+v", w)
+	}
+	if w := b.policies[ids[1]].Spec.Wasm; w.PluginName != "root" || !w.FailOpen || w.Configuration != `{"a":1}` {
+		t.Errorf("wasm = %+v", w)
+	}
+	if len(b.wasmProblems) != 1 || !strings.Contains(b.wasmProblems["extension/shop/bad"], "lua") {
+		t.Errorf("problems = %v", b.wasmProblems)
+	}
+	checkPolicies(t, b)
+}
