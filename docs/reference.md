@@ -789,7 +789,10 @@ How Kubernetes objects map to Proxelo:
     (headers, not trailers or query parameters), `buffer` (the smallest
     `max_request_bytes`; without one, request bodies have no limit),
     `basic_auth` (inline `{SHA}` users; refuses every request when it cannot be
-    converted; without `realm` it is the Service's address), `rbac` (`rules` with
+    converted; without `realm` it is the Service's address), `jwt_authn` (one rule for
+    the prefix `/`, asking for one provider, for all of several, or for any of them
+    with `allow_missing`; keys are fetched from their `uri` directly; not next to a
+    RequestAuthentication; refuses every request when it cannot be converted), `rbac` (`rules` with
     headers, paths, ports, addresses, the SNI and `io.istio.peer_principal`;
     refuses every request when they cannot be converted; shadow rules are
     ignored) and `cors` (a route's

@@ -699,3 +699,62 @@ func TestEnvoyRBAC(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvoyJWT(t *testing.T) {
+	const (
+		one = `"one":{"issuer":"a","remote_jwks":{"http_uri":{"uri":"https://a.example/jwks","cluster":"x","timeout":"5s"}},"fromHeaders":[{"name":"x-t","valuePrefix":"T "}],"payload_in_metadata":"p"}`
+		two = `"two":{"issuer":"b","audiences":["w"],"forward":true,"clock_skew_seconds":5,"remote_jwks":{"http_uri":{"uri":"https://b.example/jwks"},"cache_duration":"60s"}}`
+	)
+	conf := func(requires string) string {
+		return `,"providers":{` + one + `,` + two + `},"rules":[{"match":{"prefix":"/"},"requires":` + requires + `}]`
+	}
+	for _, c := range []struct {
+		name, conf string
+		// Issuers, each with "!" when required.
+		want      string
+		preflight bool
+		problem   string
+	}{
+		{"one", conf(`{"provider_name":"one"}`), "a!", true, ""},
+		{"bypass", conf(`{"provider_name":"one"}`) + `,"bypass_cors_preflight":true`, "a!", false, ""},
+		{"all", conf(`{"requires_all":{"requirements":[{"provider_name":"one"},{"provider_name":"two"}]}}`), "a! b!", true, ""},
+		{"any or none", conf(`{"requires_any":{"requirements":[{"provider_name":"two"},{"allow_missing":{}}]}}`), "b", false, ""},
+		{"allow missing", conf(`{"allow_missing":{}}`), "a b", false, ""},
+		{"named", `,"providers":{` + one + `},"requirement_map":{"r":{"provider_name":"one"}},"rules":[{"match":{"prefix":"/"},"requirement_name":"r"}]`, "a!", true, ""},
+		{"no rules", `,"providers":{` + one + `}`, "", false, ""},
+		{"either", conf(`{"requires_any":{"requirements":[{"provider_name":"one"},{"provider_name":"two"}]}}`), "deny", false, "needs allow_missing"},
+		{"failed", conf(`{"allow_missing_or_failed":{}}`), "deny", false, "allow_missing_or_failed] is not supported"},
+		{"unknown", conf(`{"provider_name":"three"}`), "deny", false, "there is no provider three"},
+		{"path", strings.Replace(conf(`{"provider_name":"one"}`), `"prefix":"/"`, `"prefix":"/a"`, 1), "deny", false, "only one rule"},
+		{"subjects", strings.Replace(conf(`{"provider_name":"one"}`), `"issuer":"a"`, `"issuer":"a","subjects":{}`, 1), "deny", false, "subjects not supported"},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(jwtFilterType, c.conf))
+		var got []string
+		preflight := false
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			p := b.policies[id].Spec
+			if z := p.Authorization; z != nil {
+				if preflight = z.Deny[0] == preflightExpr; !preflight {
+					got = append(got, "deny")
+				}
+				continue
+			}
+			for _, r := range p.JWT.Rules {
+				if r.Required {
+					r.Issuer += "!"
+				}
+				got = append(got, r.Issuer)
+			}
+		}
+		if strings.Join(got, " ") != c.want || preflight != c.preflight {
+			t.Errorf("%s: %v, preflight %t", c.name, got, preflight)
+		}
+		if got := b.efProblems["shop/f"]; !strings.Contains(got, c.problem) || (c.problem == "") != (got == "") {
+			t.Errorf("%s: problems %q", c.name, got)
+		}
+	}
+	r, _, err := envoyJWT(map[string]any{})
+	if r != nil || err != nil {
+		t.Errorf("empty: %v, %v", r, err)
+	}
+}

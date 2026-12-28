@@ -40,6 +40,7 @@ const (
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
+	jwtFilterType    = "envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication"
 	rbacFilterType   = "envoy.extensions.filters.http.rbac.v3.RBAC"
 	corsFilterType   = "envoy.extensions.filters.http.cors.v3.Cors"
 	corsPolicyType   = "envoy.extensions.filters.http.cors.v3.CorsPolicy"
@@ -177,8 +178,10 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		pol  *model.AuthorizationPolicy
 	}
 	var rbacs []rbac
-	// An ext_authz, basic_auth or rbac filter that cannot run refuses every
-	// request.
+	var jwt *model.JWTPolicy
+	var jwtFrom *envoyFilter
+	// An ext_authz, basic_auth, jwt_authn or rbac filter that cannot run
+	// refuses every request.
 	authDeny := false
 	var compress *model.CompressionPolicy
 	var compressFrom *envoyFilter
@@ -334,6 +337,24 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				basicFrom = e.from
 			}
 			authDeny = authDeny || err != nil
+		case jwtFilterType:
+			var j *model.JWTPolicy
+			var preflight bool
+			switch {
+			case jwt != nil:
+				err = fmt.Errorf("a second jwt_authn filter is not supported")
+			case b.authentication(g, svc) != nil:
+				err = fmt.Errorf("jwt_authn next to a RequestAuthentication is not supported")
+			default:
+				j, preflight, err = envoyJWT(e.conf)
+			}
+			if err == nil && j != nil {
+				jwt, jwtFrom = j, e.from
+				if preflight {
+					rbacs = append(rbacs, rbac{e.from, &model.AuthorizationPolicy{Deny: []string{preflightExpr}}})
+				}
+			}
+			authDeny = authDeny || err != nil
 		case rbacFilterType:
 			var z *model.AuthorizationPolicy
 			if z, err = envoyRBAC(e.conf); err == nil && z != nil {
@@ -399,6 +420,12 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			if err := add("basic-auth-user", model.PolicySpec{Type: model.PolicyHeaders, Headers: h}); err != nil {
 				b.warnEnvoy(basicFrom, "basic_auth: forward_username_header: "+err.Error())
 			}
+		}
+	}
+	if jwt != nil {
+		if err := add("jwt", model.PolicySpec{Type: model.PolicyJWT, JWT: jwt}); err != nil {
+			b.warnEnvoy(jwtFrom, "jwt_authn: "+err.Error())
+			authDeny = true
 		}
 	}
 	for i, r := range rbacs {
