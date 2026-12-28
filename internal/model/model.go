@@ -8,6 +8,8 @@ package model
 
 import (
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -2733,6 +2735,8 @@ type WasmPolicy struct {
 	Timeout string `json:"timeout,omitempty"`
 	// When the plugin fails, pass the request on instead of answering 500.
 	FailOpen bool `json:"failOpen,omitempty"`
+	// Upstreams the plugin may call over HTTP, by the name it calls them.
+	Upstreams map[string]string `json:"upstreams,omitempty"`
 }
 
 // WAFPolicy filters requests with the Coraza web application firewall,
@@ -3339,6 +3343,11 @@ func Refs(r Resource) []Ref {
 		}
 		if g := r.Spec.GlobalRateLimit; g != nil {
 			add(UpstreamKind, "spec.globalRateLimit.upstream", g.Upstream)
+		}
+		if w := r.Spec.Wasm; w != nil {
+			for _, name := range slices.Sorted(maps.Keys(w.Upstreams)) {
+				add(UpstreamKind, fmt.Sprintf("spec.wasm.upstreams[%s]", name), w.Upstreams[name])
+			}
 		}
 	}
 	return out

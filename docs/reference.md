@@ -225,7 +225,9 @@ the OWASP Core Rule Set (paranoia level, anomaly threshold, extra SecLang
 rules, rule exceptions everywhere or under a path), in `detect` mode,
 which only logs, or `block`, which answers 403; `wasm` runs any proxy-wasm
 plugin on the request and response headers and, when asked, the request
-body. Both name an uploaded module by its SHA-256 and can fail open. `bandwidth` throttles response bodies (limit_rate,
+body. `upstreams` maps the names the plugin calls over HTTP
+(`proxy_http_call`) to upstreams; it reaches nothing else. An answer may have
+1 MiB. Both name an uploaded module by its SHA-256 and can fail open. `bandwidth` throttles response bodies (limit_rate,
 limit_rate_after), and `realIp`, on sites, takes the client address from a
 header set by trusted proxies. Refusals go through the error pages.
 
@@ -759,7 +761,9 @@ How Kubernetes objects map to Proxelo:
     because it refuses its configuration, answers 500 or passes requests, and
     the reason is in the proxy's log. Plugins see request bodies only with the
     annotation `proxelo.io/wasm-request-body: 1m`, which sets the largest body
-    accepted. `type: NETWORK`, `valueFrom: HOST` and `verificationKey` are not
+    accepted. They can call the clusters of istiod's their `pluginConfig` names
+    in full, such as `outbound|80||auth.default.svc.cluster.local`.
+    `type: NETWORK`, `valueFrom: HOST` and `verificationKey` are not
     supported and become a `NotConverted` Event; with a `verificationKey` the
     plugin runs unverified.
   - EnvoyFilters with `targetRefs` are converted where there is an equivalent,
@@ -774,8 +778,9 @@ How Kubernetes objects map to Proxelo:
     asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
     or one a `CLUSTER` patch adds with a single endpoint; other `CLUSTER`
     operations do nothing on a waypoint in Istio either. Lua 5.1 scripts have headers, `respond`, the request body (1 MiB at
-    most, read only), logging, `streamInfo` and dynamic metadata, but not
-    `httpCall`, response bodies or LuaJIT's `ffi`. One that fails is logged and
+    most, read only), logging, `streamInfo`, dynamic metadata and `httpCall` to
+    the same clusters, whose names must be in the script as whole strings, but
+    not response bodies or LuaJIT's `ffi`. One that fails is logged and
     the request goes on, as in Envoy; one that runs over a second gets 500.
     Anything else is left out and becomes a `NotConverted` Event.
 - **Conflicts**: the oldest object keeps a host and path that several claim.

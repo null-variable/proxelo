@@ -2,6 +2,7 @@ package kube
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -284,5 +285,40 @@ func TestEnvoyFilterGlobalRateLimit(t *testing.T) {
 			t.Errorf("%+v: %+v", c, l)
 		}
 		checkPolicies(t, b)
+	}
+}
+
+func TestEnvoyFilterLuaCalls(t *testing.T) {
+	cluster := `{"applyTo":"CLUSTER","match":{"context":"SIDECAR_OUTBOUND"},"patch":{"operation":"ADD","value":{
+		"name":"auth","type":"STRICT_DNS",
+		"load_assignment":{"cluster_name":"auth","endpoints":[{"lb_endpoints":[{"endpoint":{"address":{"socket_address":{"address":"auth.example.com","port_value":80}}}}]}]}}}}`
+	code, _ := json.Marshal(`
+local istio = "outbound|80||api.shop.svc.cluster.local"
+function envoy_on_request(h)
+  h:httpCall("auth", {}, "", 1)
+  h:httpCall(istio, {}, "", 1)
+  h:httpCall("outbound|80||gone.shop.svc.cluster.local", {}, "", 1)
+end`)
+	b, g, svc := envoyBuilder(t, envoyHTTPFilter(luaFilterType, `,"inlineCode":`+string(code)), cluster)
+	b.luaModule = func() (string, error) { return strings.Repeat("a", 64), nil }
+	r := b.envoyFilters(g, svc, 80)
+	if len(r.policies) != 1 {
+		t.Fatalf("policies = %v, problems %v", r.policies, b.efProblems)
+	}
+	ups := b.policies[r.policies[0]].Spec.Wasm.Upstreams
+	if len(ups) != 2 || b.upstreams[ups["auth"]] == nil || b.upstreams[ups["outbound|80||api.shop.svc.cluster.local"]] == nil {
+		t.Errorf("upstreams = %v", ups)
+	}
+	if p := b.efProblems["shop/f"]; !strings.Contains(p, "gone.shop") {
+		t.Errorf("problems = %q", p)
+	}
+	checkPolicies(t, b)
+}
+
+func TestJSONStrings(t *testing.T) {
+	got := jsonStrings([]byte(`{"a":["x",{"b":"y"}],"n":1}`))
+	slices.Sort(got)
+	if !slices.Equal(got, []string{"x", "y"}) {
+		t.Errorf("strings = %v", got)
 	}
 }

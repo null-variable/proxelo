@@ -97,8 +97,32 @@ func (p *plugin) load(script string) error {
 		l.Call(1, 3)
 		return 3
 	}))
+	if err := p.l.DoString(protected); err != nil {
+		return err
+	}
 	return p.l.DoString(script)
 }
+
+// protected replaces pcall and xpcall with ones a script may wait for an
+// httpCall in, as LuaJIT's allow.
+const protected = `
+local create, resume, status, yield = coroutine.create, coroutine.resume, coroutine.status, coroutine.yield
+local function finish(co, ok, ...)
+  if not ok then return false, ... end
+  if status(co) == "dead" then return true, ... end
+  return finish(co, resume(co, yield(...)))
+end
+function pcall(f, ...)
+  local co = create(function(...) return f(...) end)
+  return finish(co, resume(co, ...))
+end
+local function handled(handler, ok, ...)
+  if ok then return true, ... end
+  return false, handler(...)
+end
+local pcall = pcall
+function xpcall(f, handler) return handled(handler, pcall(f)) end
+`
 
 func (p *plugin) class(methods map[string]lua.LGFunction) *lua.LTable {
 	mt := p.l.NewTable()
@@ -138,7 +162,10 @@ type stream struct {
 	inBody    bool
 	bodySize  int
 	responded bool
-	metadata  *lua.LTable
+	// waiting: the script stopped for the answer to an httpCall.
+	waiting  bool
+	next     func(answer ...lua.LValue) types.Action
+	metadata *lua.LTable
 }
 
 func (s *stream) OnHttpRequestHeaders(_ int, end bool) types.Action {
@@ -174,15 +201,114 @@ func (s *stream) run(name string) types.Action {
 		return types.ActionContinue
 	}
 	s.responded = false
-	err := l.CallByParam(lua.P{Fn: fn, Protect: true}, object(l, s, s.p.handle))
-	l.SetTop(0)
-	if s.responded {
+	th, _ := l.NewThread()
+	return s.resume(name, th, fn, object(l, s, s.p.handle))
+}
+
+// resume runs the script in th until it ends or waits for an httpCall.
+func (s *stream) resume(name string, th *lua.LState, fn *lua.LFunction, args ...lua.LValue) types.Action {
+	s.waiting = false
+	state, err, _ := s.p.l.Resume(th, fn, args...)
+	s.p.l.SetTop(0)
+	switch {
+	case s.responded:
 		return types.ActionPause
-	}
-	if err != nil {
+	case state == lua.ResumeYield && s.waiting:
+		s.next = func(answer ...lua.LValue) types.Action { return s.resume(name, th, fn, answer...) }
+		return types.ActionPause
+	case state == lua.ResumeYield:
+		proxywasm.LogErrorf("%s: script performed an unexpected yield", name)
+	case err != nil:
 		proxywasm.LogErrorf("%s: %v", name, err)
 	}
 	return types.ActionContinue
+}
+
+// call is httpCall(cluster, headers, body, timeout_ms, asynchronous), or with
+// a table of options as the last argument.
+func call(l *lua.LState) int {
+	s := self[*stream](l)
+	cluster, given, body := l.CheckString(2), l.CheckTable(3), l.OptString(4, "")
+	timeout := l.CheckInt(5)
+	if timeout < 0 {
+		l.ArgError(5, "http call timeout must be >= 0")
+	}
+	async, duplicates := lua.LVAsBool(l.Get(6)), false
+	if o, ok := l.Get(6).(*lua.LTable); ok {
+		async = lua.LVAsBool(o.RawGetString("asynchronous"))
+		duplicates = lua.LVAsBool(o.RawGetString("return_duplicate_headers"))
+	}
+	var headers [][2]string
+	required := map[string]bool{":method": true, ":path": true, ":authority": true}
+	given.ForEach(func(k, v lua.LValue) {
+		delete(required, k.String())
+		if t, ok := v.(*lua.LTable); ok {
+			t.ForEach(func(_, v lua.LValue) { headers = append(headers, [2]string{k.String(), v.String()}) })
+			return
+		}
+		headers = append(headers, [2]string{k.String(), v.String()})
+	})
+	if len(required) > 0 {
+		l.RaiseError("http call headers must include ':method', ':path', and ':authority'")
+	}
+	_, err := proxywasm.DispatchHttpCall(cluster, headers, []byte(body), nil, uint32(timeout), func(_, size, _ int) {
+		if !async {
+			s.answered(size, duplicates)
+		}
+	})
+	if err != nil {
+		l.RaiseError("http call to cluster %q: %v", cluster, err)
+	}
+	if async {
+		return 0
+	}
+	s.waiting = true
+	return l.Yield()
+}
+
+// answered goes on with the script after its httpCall. A call that failed
+// is a 503, as in Envoy.
+func (s *stream) answered(size int, duplicates bool) {
+	next := s.next
+	if next == nil {
+		return
+	}
+	s.next = nil
+	list, _ := proxywasm.GetHttpCallResponseHeaders()
+	var body []byte
+	if len(list) == 0 {
+		list, body = [][2]string{{":status", "503"}}, []byte("upstream failure")
+	} else if size > 0 {
+		var err error
+		if body, err = proxywasm.GetHttpCallResponseBody(0, size); err != nil {
+			proxywasm.LogErrorf("http call: %v", err)
+		}
+	}
+	headers := s.p.l.NewTable()
+	for _, h := range list {
+		value := lua.LValue(lua.LString(h[1]))
+		if old := headers.RawGetString(h[0]); duplicates && old != lua.LNil {
+			t, ok := old.(*lua.LTable)
+			if !ok {
+				t = s.p.l.NewTable()
+				t.Append(old)
+			}
+			t.Append(value)
+			value = t
+		}
+		headers.RawSetString(h[0], value)
+	}
+	response := s.response
+	if next(headers, lua.LString(body)) == types.ActionPause {
+		return
+	}
+	resume := proxywasm.ResumeHttpRequest
+	if response {
+		resume = proxywasm.ResumeHttpResponse
+	}
+	if err := resume(); err != nil {
+		proxywasm.LogErrorf("http call: %v", err)
+	}
 }
 
 func logs(log func(string)) lua.LGFunction {
@@ -265,7 +391,7 @@ var streamMethods = map[string]lua.LGFunction{
 		l.Push(lua.LNumber(time.Now().UnixMilli()))
 		return 1
 	},
-	"httpCall":        unsupported("httpCall"),
+	"httpCall":        call,
 	"bodyChunks":      unsupported("bodyChunks"),
 	"trailers":        unsupported("trailers"),
 	"metadata":        unsupported("metadata"),

@@ -130,8 +130,9 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	var limits []limit
 	var routeLimit *limit
 	type script struct {
-		from *envoyFilter
-		code string
+		from      *envoyFilter
+		code      string
+		upstreams map[string]string
 	}
 	var scripts []script
 	chain := envoyChain{{name: routerFilter}}
@@ -215,8 +216,13 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			}
 		case luaFilterType:
 			var code string
-			if code, err = envoyLua(e.conf); err == nil && code != "" {
-				scripts = append(scripts, script{e.from, code})
+			var names []string
+			if code, names, err = envoyLua(e.conf); err == nil && code != "" {
+				ups, problems := b.envoyUpstreams(names, clusters, g.Metadata.Namespace)
+				for _, p := range problems {
+					b.warnEnvoy(e.from, fmt.Sprintf("configPatches[%d]: lua: %s", e.patch, p))
+				}
+				scripts = append(scripts, script{e.from, code, ups})
 			}
 		case faultFilterType:
 			var fault *model.Fault
@@ -270,6 +276,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		if err == nil {
 			err = add("lua"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{
 				Module: sha, Configuration: s.code, FailLate: true, RequestBody: strings.Contains(s.code, "body"),
+				Upstreams: s.upstreams,
 			}})
 		}
 		if err != nil {
@@ -723,6 +730,29 @@ func (b *builder) envoyUpstream(name string, clusters map[string]envoyAddress, n
 	return u.ID, nil
 }
 
+// envoyUpstreams are the upstreams of those names that are clusters, for a
+// plugin to call, and what is wrong with the others of istiod's form.
+func (b *builder) envoyUpstreams(names []string, clusters map[string]envoyAddress, ns string) (map[string]string, []string) {
+	var out map[string]string
+	var problems []string
+	slices.Sort(names)
+	for _, name := range slices.Compact(names) {
+		if _, ok := clusters[name]; !ok && !strings.HasPrefix(name, "outbound|") {
+			continue
+		}
+		id, err := b.envoyUpstream(name, clusters, ns)
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		if out == nil {
+			out = map[string]string{}
+		}
+		out[name] = id
+	}
+	return out, problems
+}
+
 // envoyRate is one of a route's rate_limits: the entries of a descriptor.
 type envoyRate []model.RateLimitEntry
 
@@ -1022,11 +1052,12 @@ func envoyFault(conf map[string]any) (*model.Fault, error) {
 	return &out, nil
 }
 
-// envoyLua is the script of a Lua filter. One that does not compile is left
-// out: Envoy would refuse it too.
-func envoyLua(conf map[string]any) (string, error) {
+// envoyLua is the script of a Lua filter with the strings in it, among which
+// are the clusters it calls. One that does not compile is left out: Envoy
+// would refuse it too.
+func envoyLua(conf map[string]any) (string, []string, error) {
 	if err := only(conf, "inline_code", "default_source_code", "stat_prefix"); err != nil {
-		return "", fmt.Errorf("lua: %w", err)
+		return "", nil, fmt.Errorf("lua: %w", err)
 	}
 	var c struct {
 		Inline  string `json:"inline_code"`
@@ -1036,21 +1067,35 @@ func envoyLua(conf map[string]any) (string, error) {
 		} `json:"default_source_code"`
 	}
 	if err := decode(conf, &c); err != nil {
-		return "", fmt.Errorf("lua: %w", err)
+		return "", nil, fmt.Errorf("lua: %w", err)
 	}
 	code := cmp.Or(c.Default.Inline, string(c.Default.Bytes), c.Inline)
 	if code == "" {
 		if len(conf) > 0 && conf["default_source_code"] != nil {
-			return "", fmt.Errorf("lua: default_source_code is only supported inline")
+			return "", nil, fmt.Errorf("lua: default_source_code is only supported inline")
 		}
-		return "", nil
+		return "", nil, nil
 	}
+	var proto *lua.FunctionProto
 	tree, err := parse.Parse(strings.NewReader(code), "script")
 	if err == nil {
-		_, err = lua.Compile(tree, "script")
+		proto, err = lua.Compile(tree, "script")
 	}
 	if err != nil {
-		return "", fmt.Errorf("lua: %w", err)
+		return "", nil, fmt.Errorf("lua: %w", err)
 	}
-	return code, nil
+	var names []string
+	var walk func(*lua.FunctionProto)
+	walk = func(p *lua.FunctionProto) {
+		for _, c := range p.Constants {
+			if s, ok := c.(lua.LString); ok {
+				names = append(names, string(s))
+			}
+		}
+		for _, f := range p.FunctionPrototypes {
+			walk(f)
+		}
+	}
+	walk(proto)
+	return code, names, nil
 }

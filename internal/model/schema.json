@@ -6245,6 +6245,13 @@
           "type": "string",
           "description": "Time one callback may run. Default \"1s\"."
         },
+        "upstreams": {
+          "type": "object",
+          "description": "Upstreams the plugin may call over HTTP, by the name it calls them.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
         "vmConfiguration": {
           "type": "string",
           "description": "VM configuration."
@@ -6262,7 +6269,8 @@
         "maxBody",
         "maxMemory",
         "timeout",
-        "failOpen"
+        "failOpen",
+        "upstreams"
       ],
       "required": [
         "module"

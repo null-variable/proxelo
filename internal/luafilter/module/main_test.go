@@ -110,7 +110,7 @@ end`)
 	if a := host.CallOnRequestHeaders(id, [][2]string{{"x-bad", "1"}}, true); a != types.ActionContinue {
 		t.Errorf("action = %v", a)
 	}
-	if logs := strings.Join(host.GetErrorLogs(), " "); !strings.Contains(logs, "httpCall is not supported") {
+	if logs := strings.Join(host.GetErrorLogs(), " "); !strings.Contains(logs, "must include ':method'") {
 		t.Errorf("logs = %q", logs)
 	}
 	id = host.InitializeHttpContext()
@@ -125,5 +125,86 @@ func TestBadScript(t *testing.T) {
 	defer reset()
 	if s := host.StartPlugin(); s != types.OnPluginStartStatusFailed {
 		t.Errorf("start: %v", s)
+	}
+}
+
+func TestHTTPCall(t *testing.T) {
+	host := start(t, `
+local to = {[":method"] = "POST", [":path"] = "/check", [":authority"] = "auth", ["x-two"] = {"a", "b"}}
+function envoy_on_request(h)
+  local hs, b = h:httpCall("auth", to, "ask", 500)
+  h:headers():add("x-first", hs[":status"] .. hs["x-dup"] .. b)
+  -- An error after the wait is caught too, and one call may follow another.
+  local ok, err = pcall(function(n)
+    local hs, b = h:httpCall("auth", to, nil, 500, {return_duplicate_headers = true})
+    h:headers():add("x-second", n .. hs["x-dup"][1] .. hs["x-dup"][2] .. #b)
+    error("late", 0)
+  end, "n")
+  h:headers():add("x-caught", tostring(ok) .. err)
+  h:httpCall("auth", to, "log", 500, true)
+  h:headers():add("x-args", tostring(select(2, pcall(h.httpCall, h, "auth", {}, "", 1))))
+end
+function envoy_on_response(h)
+  local hs, b = h:httpCall("auth", to, "", 500)
+  if hs[":status"] == "503" then h:respond({[":status"] = 418}, b) end
+end`)
+	id := host.InitializeHttpContext()
+	if a := host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true); a != types.ActionPause {
+		t.Fatalf("action = %v", a)
+	}
+	last := func(n int) proxytest.HttpCalloutAttribute {
+		t.Helper()
+		cs := host.GetCalloutAttributesFromContext(id)
+		if len(cs) != n {
+			t.Fatalf("%d calls, want %d: %v", len(cs), n, host.GetErrorLogs())
+		}
+		return cs[n-1]
+	}
+	c := last(1)
+	if c.Upstream != "auth" || string(c.Body) != "ask" || values(c.Headers, "x-two") != "a|b" || values(c.Headers, ":path") != "/check" {
+		t.Errorf("call = %+v", c)
+	}
+	answer := [][2]string{{":status", "200"}, {"x-dup", "1"}, {"x-dup", "2"}}
+	host.CallOnHttpCallResponse(c.CalloutID, answer, nil, []byte("yes"))
+	if a := host.GetCurrentHttpStreamAction(id); a != types.ActionPause {
+		t.Errorf("action between the calls = %v", a)
+	}
+	host.CallOnHttpCallResponse(last(2).CalloutID, answer, nil, []byte("four"))
+	if a := host.GetCurrentHttpStreamAction(id); a != types.ActionContinue {
+		t.Errorf("action = %v", a)
+	}
+	hs := host.GetCurrentRequestHeaders(id)
+	for name, want := range map[string]string{"x-first": "2002yes", "x-second": "n124", "x-caught": "falselate"} {
+		if got := values(hs, name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	if got := values(hs, "x-args"); !strings.Contains(got, "must include ':method'") {
+		t.Errorf("x-args = %q", got)
+	}
+	if c := last(3); string(c.Body) != "log" {
+		t.Errorf("asynchronous call = %+v", c)
+	}
+
+	if a := host.CallOnResponseHeaders(id, [][2]string{{":status", "200"}}, true); a != types.ActionPause {
+		t.Fatalf("response action = %v", a)
+	}
+	host.CallOnHttpCallResponse(last(4).CalloutID, nil, nil, nil)
+	if r := host.GetSentLocalResponse(id); r == nil || r.StatusCode != 418 || string(r.Data) != "upstream failure" {
+		t.Errorf("response = %+v", r)
+	}
+	if logs := host.GetErrorLogs(); len(logs) != 0 {
+		t.Errorf("logs = %v", logs)
+	}
+}
+
+func TestUnexpectedYield(t *testing.T) {
+	host := start(t, `function envoy_on_request(h) coroutine.yield() end`)
+	id := host.InitializeHttpContext()
+	if a := host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true); a != types.ActionContinue {
+		t.Errorf("action = %v", a)
+	}
+	if logs := host.GetErrorLogs(); len(logs) != 1 || !strings.Contains(logs[0], "unexpected yield") {
+		t.Errorf("logs = %v", logs)
 	}
 }

@@ -578,12 +578,19 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 		case model.WasmAuthz:
 			phase = snapshotv1.WasmFilter_PHASE_AUTHZ
 		}
+		var clusters []*snapshotv1.WasmFilter_Cluster
+		for _, name := range slices.Sorted(maps.Keys(w.Upstreams)) {
+			at := fmt.Sprintf("policies[%s].spec.wasm.upstreams[%s]", p.ID, name)
+			if ui, ok := st.upstreams.resolve(st.c, at, "upstream", w.Upstreams[name]); ok {
+				clusters = append(clusters, &snapshotv1.WasmFilter_Cluster{Name: name, Upstream: ui})
+			}
+		}
 		return &snapshotv1.WasmFilter{
 			Module: st.wasmModule(w.Module), Name: cmp.Or(w.PluginName, p.Name),
 			RootId: w.PluginName, Environment: env, Phase: phase, FailLate: w.FailLate,
 			Configuration: []byte(w.Configuration), VmConfiguration: []byte(w.VMConfiguration),
 			FailOpen: w.FailOpen, RequestBody: w.RequestBody, MaxBody: size(w.MaxBody),
-			MaxMemory: size(w.MaxMemory), TimeoutMs: millis(w.Timeout),
+			MaxMemory: size(w.MaxMemory), TimeoutMs: millis(w.Timeout), Clusters: clusters,
 		}
 	}
 	if w := p.Spec.WAF; p.Spec.Type == model.PolicyWAF && w != nil {

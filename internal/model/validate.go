@@ -883,6 +883,11 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		if w.Phase != "" && w.Phase != WasmAuthn && w.Phase != WasmAuthz {
 			es.add("spec.wasm.phase", "must be %q or %q", WasmAuthn, WasmAuthz)
 		}
+		for name, id := range w.Upstreams {
+			if name == "" || id == "" {
+				es.add("spec.wasm.upstreams", "%q: needs a name and an upstream", name)
+			}
+		}
 		for name, v := range w.Env {
 			if name == "" || strings.ContainsAny(name, "=\x00") || strings.Contains(v, "\x00") {
 				es.add("spec.wasm.env", "%q: a name must not be empty or contain =, and neither it nor the value a NUL", name)

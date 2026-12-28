@@ -171,6 +171,14 @@ func (b *builder) wasmPolicy(p *wasmPlugin) string {
 	var pol *model.Policy
 	switch {
 	case w != nil:
+		// Not from w: it may be the last that ran, and its upstreams gone.
+		run := *w
+		var problems []string
+		run.Upstreams, problems = b.envoyUpstreams(jsonStrings(p.Spec.PluginConfig), nil, p.Metadata.Namespace)
+		for _, problem := range problems {
+			b.warnWasm(p, "pluginConfig: "+problem)
+		}
+		w = &run
 		pol = &model.Policy{Meta: meta(model.PolicyKind, "mesh-wasm-"+name, "policy/wasm/"+key), Spec: model.PolicySpec{Type: model.PolicyWasm, Wasm: w}}
 	case spec.FailOpen:
 		return ""
@@ -181,6 +189,32 @@ func (b *builder) wasmPolicy(p *wasmPlugin) string {
 	}
 	b.policies[pol.ID] = pol
 	return pol.ID
+}
+
+// jsonStrings are the string values in raw.
+func jsonStrings(raw []byte) []string {
+	var v any
+	if json.Unmarshal(raw, &v) != nil {
+		return nil
+	}
+	var out []string
+	var walk func(any)
+	walk = func(v any) {
+		switch v := v.(type) {
+		case string:
+			out = append(out, v)
+		case []any:
+			for _, e := range v {
+				walk(e)
+			}
+		case map[string]any:
+			for _, e := range v {
+				walk(e)
+			}
+		}
+	}
+	walk(v)
+	return out
 }
 
 // wasmSpec is p's policy, but for the module.
