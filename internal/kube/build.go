@@ -659,6 +659,32 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 	return u.ID, ""
 }
 
+// maxBodyAnnotation on an HTTPRoute, GRPCRoute, Ingress or Gateway is the
+// size of its request bodies at most, "0" for no limit. A route's goes
+// before its Gateway's.
+const maxBodyAnnotation = "proxelo.io/max-body-size"
+
+// limitBody sets the first size the objects' annotations give on spec.
+func limitBody(spec *model.RouteSpec, objects ...objectMeta) problem {
+	for _, m := range objects {
+		v := m.Annotations[maxBodyAnnotation]
+		if v == "" {
+			continue
+		}
+		if _, err := model.ParseSize(v); err != nil {
+			return problem{"UnsupportedValue", fmt.Sprintf("annotation %s of %s: %q is not a size", maxBodyAnnotation, m.key(), v)}
+		}
+		h := model.HTTPSettings{}
+		if spec.HTTP != nil {
+			h = *spec.HTTP
+		}
+		h.MaxBodySize = v
+		spec.HTTP = &h
+		return problem{}
+	}
+	return problem{}
+}
+
 // serviceUpstreamAnnotation set to "true" on a Service sends to its
 // cluster IP rather than its endpoints (ingress-nginx service-upstream).
 const serviceUpstreamAnnotation = "proxelo.io/service-upstream"

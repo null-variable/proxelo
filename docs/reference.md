@@ -899,6 +899,10 @@ changed.
     Gateway `Accepted` (reason `ListenersNotValid`) and `Programmed`; the
     other listeners serve. Routes still attach to a listener whose
     certificate is missing and are counted, but nothing serves there.
+- **Request bodies** are limited to 1 MiB, as in nginx. The annotation
+  `proxelo.io/max-body-size: 50m` on an Ingress, HTTPRoute or GRPCRoute, or on
+  a Gateway for its routes without one, sets another size; `"0"` is no limit.
+  Waypoints have none.
 - **Status**: Ingress `status.loadBalancer` and Gateway `status.addresses`
   carry the proxy Service's load balancer address.
 - **Proxies per Gateway** (`kubernetes.gatewayProxies.enabled`): the

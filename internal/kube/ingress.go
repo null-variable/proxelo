@@ -68,6 +68,10 @@ func (b *builder) ingress(in ingress, httpPort, httpsPort int32) []string {
 	source := "Ingress/" + in.Metadata.key()
 	var problems []string
 	note := func(f string, a ...any) { problems = append(problems, fmt.Sprintf(f, a...)) }
+	// The size is for the routes below; a wrong one is told once.
+	if p := limitBody(&model.RouteSpec{}, in.Metadata); !p.ok() {
+		note("%s", p.message)
+	}
 
 	// TLS hosts and the Secret each takes.
 	tlsCert := map[string]*model.Certificate{}
@@ -163,6 +167,7 @@ func (b *builder) ingress(in ingress, httpPort, httpsPort int32) []string {
 			s := b.site(l, p.host)
 			for _, m := range pathMatches(p.kind, cmpOr(p.value, "/")) {
 				spec := model.RouteSpec{Action: model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: up}}}
+				limitBody(&spec, in.Metadata)
 				if !b.route(s, model.Match{Path: m}, spec, specificity(p.host), source, source) {
 					note("%s %s on %s is served by an older Ingress", p.kind, cmpOr(p.value, "/"), hostOrAll(p.host))
 				}

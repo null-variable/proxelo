@@ -703,7 +703,7 @@ func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]
 				if a.cert != nil {
 					b.addCert(a.l, s, a.cert)
 				}
-				if p := b.rules(s, hr, redirectPort(a.spec), originRank(hr.Spec.Hostnames, h), source); !p.ok() && first.ok() {
+				if p := b.rules(s, hr, a.gw.Metadata, redirectPort(a.spec), originRank(hr.Spec.Hostnames, h), source); !p.ok() && first.ok() {
 					first = p
 				}
 			}
@@ -731,6 +731,9 @@ func (b *builder) grpcRoutes(listeners []acceptedListener, results map[string][]
 				for ri, rule := range gr.Spec.Rules {
 					spec, p := b.grpcRuleSpec(gr.Metadata, rule.Filters, rule.BackendRefs, source)
 					if !p.ok() && first.ok() {
+						first = p
+					}
+					if p := limitBody(&spec, gr.Metadata, a.gw.Metadata); !p.ok() && first.ok() {
 						first = p
 					}
 					matches := rule.Matches
@@ -852,12 +855,16 @@ func (b *builder) ourParent(kind, ns, name string) bool {
 	return slices.ContainsFunc(gws, func(g *gateway) bool { return g.Metadata.Namespace == ns && g.Metadata.Name == name })
 }
 
-// rules adds the rules of hr to s and returns the first backend problem.
-func (b *builder) rules(s *siteBuild, hr *httpRoute, port int32, rank int, source string) problem {
+// rules adds the rules of hr, attached to gw, to s and returns the first
+// problem.
+func (b *builder) rules(s *siteBuild, hr *httpRoute, gw objectMeta, port int32, rank int, source string) problem {
 	var first problem
 	for ri, rule := range hr.Spec.Rules {
 		spec, p := b.ruleSpec(hr.Metadata, "HTTPRoute", rule, port, source)
 		if !p.ok() && first.ok() {
+			first = p
+		}
+		if p := limitBody(&spec, hr.Metadata, gw); !p.ok() && first.ok() {
 			first = p
 		}
 		matches := rule.Matches

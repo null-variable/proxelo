@@ -1729,7 +1729,7 @@ func TestBackendURLRewrite(t *testing.T) {
 		}
 		hr.Spec.Rules = []httpRouteRule{r}
 		s := &siteBuild{site: &model.Site{Meta: meta(model.SiteKind, "s", "s")}, routes: map[string]bool{}}
-		p := b.rules(s, &hr, 0, 0, "test")
+		p := b.rules(s, &hr, objectMeta{}, 0, 0, "test")
 		var out []*model.Route
 		for _, r := range b.routes {
 			if slices.Contains(s.site.Spec.Routes, r.ID) {
@@ -1922,6 +1922,33 @@ func TestInvalidBackendShare(t *testing.T) {
 		}
 		if s := strings.Join(got, " "); s != c.want {
 			t.Errorf("%s: %s, want %s", c.refs, s, c.want)
+		}
+	}
+}
+
+func TestLimitBody(t *testing.T) {
+	with := func(name, size string) objectMeta {
+		m := objectMeta{Namespace: "shop", Name: name}
+		if size != "" {
+			m.Annotations = map[string]string{"proxelo.io/max-body-size": size}
+		}
+		return m
+	}
+	for _, c := range []struct{ route, gw, want, problem string }{
+		{"", "", "", ""},
+		{"", "50m", "50m", ""},
+		{"0", "50m", "0", ""},
+		{"big", "50m", "", "shop/r"},
+		{"", "big", "", "shop/g"},
+	} {
+		shared := &model.HTTPSettings{SendTimeout: "5s"}
+		spec := model.RouteSpec{HTTP: shared}
+		p := limitBody(&spec, with("r", c.route), with("g", c.gw))
+		if spec.HTTP.MaxBodySize != c.want || spec.HTTP.SendTimeout != "5s" || shared.MaxBodySize != "" {
+			t.Errorf("%+v: HTTP %+v, shared %+v", c, spec.HTTP, shared)
+		}
+		if p.ok() != (c.problem == "") || !strings.Contains(p.message, c.problem) {
+			t.Errorf("%+v: problem %+v", c, p)
 		}
 	}
 }
