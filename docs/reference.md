@@ -802,6 +802,9 @@ How Kubernetes objects map to Proxelo:
     `grpc_json_transcoder` (for gRPC ports; `proto_descriptor_bin` only, and
     `reject_unknown_method` and `reject_unknown_query_parameters` only
     together unless unknown parameters are ignored),
+    `csrf`, `api_key_auth` (with a route's own settings; inline keys only) and
+    `health_check` (without `pass_through_mode`, which does nothing here), where
+    `csrf` and `api_key_auth` refuse every request when they cannot be converted,
     `basic_auth` (inline `{SHA}` users; refuses every request when it cannot be
     converted; without `realm` it is the Service's address), `wasm` (modules at a
     remote `uri`, fetched directly, and otherwise as WasmPlugins, the annotations

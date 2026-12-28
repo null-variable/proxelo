@@ -922,3 +922,38 @@ func TestSiteTranscoder(t *testing.T) {
 		t.Errorf("proxy action %+v", a)
 	}
 }
+
+// The scripts of csrf, api_key_auth and health_check, or why there are none.
+func TestEnvoyFilterScripts(t *testing.T) {
+	for _, c := range []struct{ name, typ, conf, want, problem string }{
+		{"csrf", csrfFilterType, `,"filter_enabled":` + allRequests + `,"additional_origins":[{"suffix":".example.com"}]`, `string.sub(origin, -12) == ".example.com"`, ""},
+		{"csrf off", csrfFilterType, `,"filter_enabled":{"default_value":{"numerator":0}}`, "", ""},
+		{"csrf unknown", csrfFilterType, `,"additional_origins":[{"custom":{}}]`, "deny", "additional_origins"},
+		{"keys", apiKeyType, `,"credentials":[{"key":"k\"1","client":"one"}],"key_sources":[{"header":"Authorization"},{"query":"key"}]`, `["k\0341"] = "one"`, ""},
+		{"keys without a source", apiKeyType, `,"credentials":[{"key":"k","client":"one"}]`, "deny", "key_sources is empty"},
+		{"keys twice", apiKeyType, `,"credentials":[{"key":"k","client":"a"},{"key":"k","client":"b"}],"key_sources":[{"query":"key"}]`, "deny", "given twice"},
+		{"health", healthFilterType, `,"pass_through_mode":false,"headers":[{"name":":path","string_match":{"exact":"/healthz"}}]`, `hs:get(":path") == "/healthz"`, ""},
+		{"health passes", healthFilterType, `,"pass_through_mode":true`, "", ""},
+		{"health clusters", healthFilterType, `,"pass_through_mode":false,"cluster_min_healthy_percentages":{}`, "", "cluster_min_healthy_percentages"},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(c.typ, c.conf))
+		b.luaModule = func() (string, error) { return strings.Repeat("a", 64), nil }
+		got := ""
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			if p := b.policies[id].Spec; p.Wasm != nil {
+				got = p.Wasm.Configuration
+				if _, _, err := envoyLua(map[string]any{"inline_code": got}); err != nil {
+					t.Errorf("%s: %v", c.name, err)
+				}
+			} else {
+				got = "deny"
+			}
+		}
+		if !strings.Contains(got, c.want) || (c.want == "") != (got == "") {
+			t.Errorf("%s: %s", c.name, got)
+		}
+		if p := b.efProblems["shop/f"]; !strings.Contains(p, c.problem) || (c.problem == "") != (p == "") {
+			t.Errorf("%s: problems %q", c.name, p)
+		}
+	}
+}

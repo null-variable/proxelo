@@ -159,8 +159,11 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		upstreams map[string]string
 		// wasm is a plugin of the user's instead of a script.
 		wasm *model.WasmPolicy
+		// guard refuses every request when the script cannot run.
+		guard bool
 	}
 	var scripts []script
+	var routeKeys map[string]any
 	// The routes' metadata by the name of the filter it is for.
 	metadata := map[string]map[string]any{}
 	chain := envoyChain{{name: routerFilter}}
@@ -240,6 +243,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 						switch typ, conf := typedConfig(v); typ {
 						case localLimitType:
 							routeLimit = &limit{f, conf}
+						case apiKeyRouteType:
+							routeKeys = conf
 						case corsPolicyType:
 							c, err := envoyCORS(conf)
 							warn(err)
@@ -296,6 +301,20 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				}
 				scripts = append(scripts, script{from: e.from, name: e.name, code: code, upstreams: ups})
 			}
+		case csrfFilterType, apiKeyType, healthFilterType:
+			var code string
+			switch e.typ {
+			case csrfFilterType:
+				code, err = envoyCSRF(e.conf)
+			case apiKeyType:
+				code, err = envoyAPIKeys(e.conf, routeKeys)
+			default:
+				code, err = envoyHealth(e.conf)
+			}
+			if code != "" {
+				scripts = append(scripts, script{from: e.from, name: e.name, code: code, guard: e.typ != healthFilterType})
+			}
+			authDeny = authDeny || err != nil && e.typ != healthFilterType
 		case wasmFilterType:
 			w, open, problem := b.envoyWasm(e, clusters, g.Metadata.Namespace)
 			if err = problem; w != nil {
@@ -488,6 +507,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 		if err != nil {
 			b.warnEnvoy(s.from, "lua: "+err.Error())
+			authDeny = authDeny || s.guard
 		}
 	}
 	if authDeny {

@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -93,6 +94,21 @@ func (p *plugin) load(script string) error {
 		clock.RawSetString(name, os.RawGetString(name))
 	}
 	p.l.SetGlobal("os", clock)
+	// For the scripts the control plane writes.
+	regexps := map[string]*regexp.Regexp{}
+	p.l.SetGlobal("regexFullMatch", p.l.NewFunction(func(l *lua.LState) int {
+		s, expr := l.CheckString(1), l.CheckString(2)
+		re := regexps[expr]
+		if re == nil {
+			var err error
+			if re, err = regexp.Compile(expr); err != nil {
+				l.RaiseError("%v", err)
+			}
+			regexps[expr] = re
+		}
+		l.Push(lua.LBool(re.MatchString(s)))
+		return 1
+	}))
 	p.l.SetGlobal("print", p.l.NewFunction(func(l *lua.LState) int {
 		var out []string
 		for i := 1; i <= l.GetTop(); i++ {
