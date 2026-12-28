@@ -808,7 +808,8 @@ How Kubernetes objects map to Proxelo:
     `csrf`, `api_key_auth` (with a route's own settings; inline keys only) and
     `health_check` (without `pass_through_mode`, which does nothing here), where
     `csrf` and `api_key_auth` refuse every request when they cannot be converted,
-    `header_to_metadata` (strings and numbers, for the `lua` filters after it;
+    `header_to_metadata` (strings and numbers, for the `lua` filters after it,
+    or on responses, which pass the filters in reverse, before it;
     a route's rules replace the filter's), `json_to_metadata` (likewise; the
     body is buffered, whatever its type), `set_metadata` (not `typed_value`),
     `cdn_loop`, `ip_tagging` (inline `ip_tags` for `request_type: BOTH`; an
