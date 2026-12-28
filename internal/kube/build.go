@@ -599,6 +599,14 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		return u.ID, ""
 	}
 	u := &model.Upstream{Meta: m}
+	if b.meshed() {
+		// As Envoy: connections are used again, and only outlierDetection
+		// takes targets out. With "Connection: close" a server that answers
+		// before it read the body closes at once, and ztunnel then loses the
+		// answer.
+		u.Spec.Keepalive.Idle = 32
+		u.Spec.PassiveHealth.MaxFails = new(uint32)
+	}
 	if p := bs[0].policy; p != "" {
 		tls := *b.policyUses[p].tls
 		tls.Certificate = cert

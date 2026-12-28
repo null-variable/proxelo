@@ -42,6 +42,9 @@ func TestTrafficPolicy(t *testing.T) {
 	if u.Keepalive.MaxRequests != 3 || u.Keepalive.Timeout != "9s" || u.Keepalive.MaxAge != "1m0s" {
 		t.Errorf("keepalive %+v", u.Keepalive)
 	}
+	if f := u.PassiveHealth.MaxFails; u.Keepalive.Idle == 0 || f == nil || *f != 0 {
+		t.Errorf("idle connections %d, max fails %v", u.Keepalive.Idle, f)
+	}
 	if u.Balancing.Algorithm != model.HashConsistent || u.Balancing.Key != "$http_x_user" {
 		t.Errorf("balancing %+v", u.Balancing)
 	}
