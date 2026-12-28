@@ -52,6 +52,20 @@ func TestEnvoyFilterHeaders(t *testing.T) {
 	checkPolicies(t, b)
 }
 
+func TestEnvoyFilterHeaderVariables(t *testing.T) {
+	b, g, svc := envoyBuilder(t, `{"applyTo":"VIRTUAL_HOST","patch":{"operation":"MERGE","value":{"request_headers_to_add":[
+		{"header":{"key":"x-a","value":"100%% %REQ(X-User-Id)% %PROTOCOL% %DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT%"}}]}}}`)
+	r := b.envoyFilters(g, svc, 80)
+	if len(r.policies) != 1 || len(b.efProblems) != 0 {
+		t.Fatalf("policies = %v, problems %v", r.policies, b.efProblems)
+	}
+	want := "100% ${http_x_user_id} ${server_protocol} ${remote_addr}"
+	if got := b.policies[r.policies[0]].Spec.Headers.Request.Add[0].Value; got != want {
+		t.Errorf("value = %q, want %q", got, want)
+	}
+	checkPolicies(t, b)
+}
+
 func TestEnvoyFilterRateLimit(t *testing.T) {
 	bucket := func(max, fill, every string) string {
 		return `"token_bucket":{"max_tokens":` + max + `,"tokens_per_fill":` + fill + `,"fill_interval":"` + every + `"}`
@@ -68,7 +82,7 @@ func TestEnvoyFilterRateLimit(t *testing.T) {
 		{"not enforced", bucket("5", "5", "1s") + on, "5r/s", 4, true, ""},
 		{"not enabled", bucket("5", "5", "1s"), "", 0, false, ""},
 		{"too slow", bucket("1", "1", "3600s") + on, "", 0, false, "no whole number"},
-		{"descriptors", bucket("5", "5", "1s") + on + `,"descriptors":[]`, "", 0, false, "descriptors not supported"},
+		{"no entries", bucket("5", "5", "1s") + on + `,"descriptors":[{}]`, "", 0, false, "needs entries"},
 	} {
 		b, g, svc := envoyBuilder(t, envoyHTTPFilter(localLimitType, `,"stat_prefix":"x",`+c.conf))
 		r := b.envoyFilters(g, svc, 80)
@@ -130,12 +144,14 @@ func TestEnvoyFilterFault(t *testing.T) {
 
 func TestEnvoyFilterProblems(t *testing.T) {
 	for want, patch := range map[string]string{
-		"applyTo CLUSTER":      `{"applyTo":"CLUSTER","patch":{"operation":"MERGE","value":{}}}`,
-		"filters.http.x.v3.X":  envoyHTTPFilter("envoy.extensions.filters.http.x.v3.X", ""),
-		"% or $":               `{"applyTo":"VIRTUAL_HOST","patch":{"operation":"MERGE","value":{"request_headers_to_add":[{"header":{"key":"a","value":"%PROTOCOL%"}}]}}}`,
-		"match.proxy":          `{"applyTo":"VIRTUAL_HOST","match":{"proxy":{"proxyVersion":"^1"}},"patch":{"operation":"MERGE","value":{}}}`,
-		"operation REMOVE":     `{"applyTo":"HTTP_FILTER","patch":{"operation":"REMOVE"}}`,
-		"retry_policy not sup": `{"applyTo":"VIRTUAL_HOST","patch":{"operation":"MERGE","value":{"retry_policy":{}}}}`,
+		"does nothing on a waypoint": `{"applyTo":"CLUSTER","patch":{"operation":"MERGE","value":{}}}`,
+		"filters.http.x.v3.X":        envoyHTTPFilter("envoy.extensions.filters.http.x.v3.X", ""),
+		"%NOPE% is not":              `{"applyTo":"VIRTUAL_HOST","patch":{"operation":"MERGE","value":{"request_headers_to_add":[{"header":{"key":"a","value":"%NOPE%"}}]}}}`,
+		"%REQ(a):3% is not":          `{"applyTo":"VIRTUAL_HOST","patch":{"operation":"MERGE","value":{"request_headers_to_add":[{"header":{"key":"a","value":"%REQ(a):3%"}}]}}}`,
+		"match.proxy":                `{"applyTo":"VIRTUAL_HOST","match":{"proxy":{"proxyVersion":"^1"}},"patch":{"operation":"MERGE","value":{}}}`,
+		"REMOVE needs":               `{"applyTo":"HTTP_FILTER","patch":{"operation":"REMOVE"}}`,
+		"no HTTP filter a.b":         `{"applyTo":"HTTP_FILTER","match":{"listener":{"filterChain":{"filter":{"subFilter":{"name":"a.b"}}}}},"patch":{"operation":"REMOVE"}}`,
+		"retry_policy not sup":       `{"applyTo":"VIRTUAL_HOST","patch":{"operation":"MERGE","value":{"retry_policy":{}}}}`,
 	} {
 		b, g, svc := envoyBuilder(t, patch)
 		if r := b.envoyFilters(g, svc, 80); len(r.policies) != 0 || !strings.Contains(b.efProblems["shop/f"], want) {
@@ -169,4 +185,104 @@ func TestEnvoyFilterLua(t *testing.T) {
 		t.Errorf("problems = %q", p)
 	}
 	checkPolicies(t, b)
+}
+
+func TestEnvoyFilterOperations(t *testing.T) {
+	op := func(op, sub, name, code string) string {
+		value := ""
+		if name != "" {
+			c, _ := json.Marshal(code)
+			value = `,"value":{"name":"` + name + `","typed_config":{"@type":"type.googleapis.com/` + luaFilterType + `","inline_code":` + string(c) + `}}`
+		}
+		return `{"applyTo":"HTTP_FILTER","match":{"listener":{"name":"main_internal","filterChain":{"filter":{"subFilter":{"name":"` + sub + `"}}}}},"patch":{"operation":"` + op + `"` + value + `}}`
+	}
+	b, g, svc := envoyBuilder(t,
+		op("MERGE", "c", "c", "-- merged"),
+		op("INSERT_BEFORE", routerFilter, "a", "-- a"),
+		op("INSERT_BEFORE", routerFilter, "b", "-- b"),
+		op("INSERT_AFTER", "a", "c", "-- c"),
+		op("INSERT_BEFORE", "a", "d", "-- d"),
+		op("REPLACE", "b", "e", "-- e"),
+		op("REMOVE", "d", "", ""))
+	b.luaModule = func() (string, error) { return strings.Repeat("a", 64), nil }
+	r := b.envoyFilters(g, svc, 80)
+	var got []string
+	for _, id := range r.policies {
+		got = append(got, b.policies[id].Spec.Wasm.Configuration)
+	}
+	if s := strings.Join(got, ","); s != "-- a,-- merged,-- e" || len(b.efProblems) != 0 {
+		t.Errorf("scripts = %q, problems %v", s, b.efProblems)
+	}
+
+	other := strings.Replace(op("ADD", "", "a", "-- a"), "main_internal", "virtualInbound", 1)
+	b, g, svc = envoyBuilder(t, other)
+	if r := b.envoyFilters(g, svc, 80); len(r.policies) != 0 || len(b.efProblems) != 0 {
+		t.Errorf("another listener: %v, problems %v", r.policies, b.efProblems)
+	}
+}
+
+const testRates = `{"applyTo":"VIRTUAL_HOST","patch":{"operation":"MERGE","value":{"rate_limits":[{"actions":[
+	{"request_headers":{"header_name":":path","descriptor_key":"PATH"}},{"remote_address":{}}]}]}}}`
+
+func TestEnvoyFilterDescriptors(t *testing.T) {
+	bucket := `"token_bucket":{"max_tokens":3,"tokens_per_fill":3,"fill_interval":"1s"}`
+	b, g, svc := envoyBuilder(t, testRates, envoyHTTPFilter(localLimitType, `,`+bucket+`,"filter_enabled":`+allRequests+`,"filter_enforced":`+allRequests+`,
+		"descriptors":[{"entries":[{"key":"PATH","value":"/a.b"},{"key":"remote_address"}],`+bucket+`},{"entries":[{"key":"other","value":"x"}],`+bucket+`}]`))
+	r := b.envoyFilters(g, svc, 80)
+	if len(r.policies) != 2 || len(b.efProblems) != 0 {
+		t.Fatalf("policies = %v, problems %v", r.policies, b.efProblems)
+	}
+	if k := b.policies[r.policies[0]].Spec.RateLimit.Key; k != "all" {
+		t.Errorf("key of the site = %q", k)
+	}
+	key := b.policies[r.policies[1]].Spec.RateLimit.Key
+	tables := map[string]*model.Lookup{}
+	for _, l := range b.lookups {
+		tables["${"+l.Spec.Variable+"}"] = l
+	}
+	last := tables[key]
+	if last == nil || last.Spec.Map.Default != "" || last.Spec.Map.Entries[0].Value != "all/${remote_addr}" {
+		t.Fatalf("key %q = %+v", key, last)
+	}
+	for v, l := range tables {
+		if l.Spec.Source == "${request_uri}" && (!strings.Contains(last.Spec.Source, v) || l.Spec.Map.Entries[0].Key != `^/a\.b$`) {
+			t.Errorf("path = %+v", l.Spec)
+		}
+	}
+	checkPolicies(t, b)
+}
+
+func TestEnvoyFilterGlobalRateLimit(t *testing.T) {
+	cluster := `{"applyTo":"CLUSTER","match":{"context":"SIDECAR_OUTBOUND","cluster":{"service":"x"}},"patch":{"operation":"ADD","value":{
+		"name":"limits","type":"STRICT_DNS","connect_timeout":"10s","lb_policy":"ROUND_ROBIN","http2_protocol_options":{},
+		"load_assignment":{"cluster_name":"limits","endpoints":[{"lb_endpoints":[{"endpoint":{"address":{"socket_address":{"address":"HOST","port_value":80}}}}]}]}}}}`
+	filter := func(name string) string {
+		return envoyHTTPFilter(globalLimitType, `,"domain":"d","failure_mode_deny":true,"timeout":"0.25s",
+			"rate_limit_service":{"grpc_service":{"envoy_grpc":{"cluster_name":"`+name+`"}},"transport_api_version":"V3"}`)
+	}
+	for _, c := range []struct{ host, name, problem string }{
+		{"api.shop.svc.cluster.local", "limits", ""},
+		{"limits.example.com", "limits", ""},
+		{"x.example.com", "outbound|80||api.shop.svc.cluster.local", ""},
+		{"x.example.com", "nope", "no cluster nope"},
+	} {
+		b, g, svc := envoyBuilder(t, filter(c.name), strings.Replace(cluster, "HOST", c.host, 1), testRates)
+		r := b.envoyFilters(g, svc, 80)
+		if c.problem != "" {
+			if len(r.policies) != 0 || !strings.Contains(b.efProblems["shop/f"], c.problem) {
+				t.Errorf("%+v: %v, problems %v", c, r.policies, b.efProblems)
+			}
+			continue
+		}
+		if len(r.policies) != 1 || len(b.efProblems) != 0 {
+			t.Errorf("%+v: %v, problems %v", c, r.policies, b.efProblems)
+			continue
+		}
+		l := b.policies[r.policies[0]].Spec.GlobalRateLimit
+		if b.upstreams[l.Upstream] == nil || l.Domain != "d" || l.Timeout != "250ms" || !l.FailureModeDeny || len(l.Descriptors) != 1 || len(l.Descriptors[0]) != 2 ||
+			l.Descriptors[0][0] != (model.RateLimitEntry{Key: "PATH", Value: "${request_uri}"}) {
+			t.Errorf("%+v: %+v", c, l)
+		}
+		checkPolicies(t, b)
+	}
 }

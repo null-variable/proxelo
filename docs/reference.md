@@ -766,8 +766,14 @@ How Kubernetes objects map to Proxelo:
     as there is no Envoy: `request_headers_to_add`, `response_headers_to_add`
     and their `_to_remove` merged into a `ROUTE_CONFIGURATION`, `VIRTUAL_HOST`
     or `HTTP_ROUTE` (all routes of the Service's port), and the HTTP filters
-    `local_ratelimit` (one bucket per proxy, without descriptors), `fault` and
-    `lua`. Lua 5.1 scripts have headers, `respond`, the request body (1 MiB at
+    `local_ratelimit` (buckets per proxy, with descriptors), `ratelimit`,
+    `fault` and `lua`. Filters can be added, inserted, replaced, removed and
+    merged by the name of another patch's filter or the router's; the filters
+    istiod adds itself are not there to name. `rate_limits` of routes take the
+    actions `request_headers`, `remote_address` and `generic_key`. `ratelimit`
+    asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
+    or one a `CLUSTER` patch adds with a single endpoint; other `CLUSTER`
+    operations do nothing on a waypoint in Istio either. Lua 5.1 scripts have headers, `respond`, the request body (1 MiB at
     most, read only), logging, `streamInfo` and dynamic metadata, but not
     `httpCall`, response bodies or LuaJIT's `ffi`. One that fails is logged and
     the request goes on, as in Envoy; one that runs over a second gets 500.

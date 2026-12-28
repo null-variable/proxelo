@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -22,11 +23,14 @@ import (
 const envoyFiltersPath = "/apis/networking.istio.io/v1alpha3/envoyfilters"
 
 const (
-	hcmFilter       = "envoy.filters.network.http_connection_manager"
-	routerFilter    = "envoy.filters.http.router"
-	localLimitType  = "envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit"
-	faultFilterType = "envoy.extensions.filters.http.fault.v3.HTTPFault"
-	luaFilterType   = "envoy.extensions.filters.http.lua.v3.Lua"
+	hcmFilter    = "envoy.filters.network.http_connection_manager"
+	routerFilter = "envoy.filters.http.router"
+	// waypointListener is the name istiod gives a waypoint's listener.
+	waypointListener = "main_internal"
+	localLimitType   = "envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit"
+	globalLimitType  = "envoy.extensions.filters.http.ratelimit.v3.RateLimit"
+	faultFilterType  = "envoy.extensions.filters.http.fault.v3.HTTPFault"
+	luaFilterType    = "envoy.extensions.filters.http.lua.v3.Lua"
 )
 
 type envoyFilter struct {
@@ -130,10 +134,16 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		code string
 	}
 	var scripts []script
+	chain := envoyChain{{name: routerFilter}}
+	var merges []envoyMerge
+	clusters := map[string]envoyAddress{}
+	var rates []envoyRate
+	var global *model.GlobalRateLimitPolicy
+	var globalFrom *envoyFilter
 	for _, f := range fs {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
-			on, err := p.matches(port)
+			on, err := p.matches(svc, port)
 			if err != nil {
 				b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: %v", i, err))
 				continue
@@ -147,7 +157,18 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 					b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: %v", i, err))
 				}
 			}
+			if p.ApplyTo == "CLUSTER" {
+				name, addr, err := envoyCluster(value)
+				warn(err)
+				if err == nil {
+					clusters[name] = addr
+				}
+				continue
+			}
 			if p.ApplyTo != "HTTP_FILTER" {
+				rs, err := envoyRates(value["rate_limits"])
+				warn(err)
+				rates = append(rates, rs...)
 				if c, ok := value["typed_per_filter_config"].(map[string]any); ok {
 					for name, v := range c {
 						if typ, conf := typedConfig(v); typ == localLimitType {
@@ -157,32 +178,56 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 						}
 					}
 				}
-				warn(envoyHeaders(value, &headers))
+				warn(b.envoyHeaders(value, &headers))
 				continue
 			}
-			switch typ, conf := typedConfig(value["typed_config"]); typ {
-			case localLimitType:
-				limits = append(limits, limit{f, conf})
-			case luaFilterType:
-				code, err := envoyLua(conf)
-				warn(err)
-				if err == nil && code != "" {
-					// Without a filter to go before, it goes first.
-					at := 0
-					if p.Patch.Operation == "ADD" || p.subFilter() == routerFilter {
-						at = len(scripts)
-					}
-					scripts = slices.Insert(scripts, at, script{f, code})
-				}
-			case faultFilterType:
-				fault, err := envoyFault(conf)
-				warn(err)
-				if err == nil && fault != nil {
-					out.fault = fault
-				}
-			default:
-				warn(fmt.Errorf("HTTP filter %s is not supported", cmp.Or(typ, fmt.Sprint(value["name"]))))
+			typ, conf := typedConfig(value["typed_config"])
+			name, _ := value["name"].(string)
+			e := envoyEntry{name: name, typ: typ, conf: conf, from: f, patch: i}
+			if op := p.Patch.Operation; op == "MERGE" || op == "MERGE_AND_REPLACE_LIST" {
+				merges = append(merges, envoyMerge{e, p.subFilter(), op != "MERGE"})
+				continue
 			}
+			warn(chain.apply(p.Patch.Operation, p.subFilter(), e))
+		}
+	}
+	// As in istiod, merges come after every other operation.
+	for _, m := range merges {
+		if err := chain.merge(m); err != nil {
+			b.warnEnvoy(m.from, fmt.Sprintf("configPatches[%d]: %v", m.patch, err))
+		}
+	}
+	for _, e := range chain {
+		if e.from == nil {
+			continue
+		}
+		var err error
+		switch e.typ {
+		case localLimitType:
+			limits = append(limits, limit{e.from, e.conf})
+		case globalLimitType:
+			if global != nil {
+				err = fmt.Errorf("a second ratelimit filter is not supported")
+				break
+			}
+			if global, err = b.envoyGlobalLimit(e.conf, clusters, g.Metadata.Namespace); err == nil {
+				globalFrom = e.from
+			}
+		case luaFilterType:
+			var code string
+			if code, err = envoyLua(e.conf); err == nil && code != "" {
+				scripts = append(scripts, script{e.from, code})
+			}
+		case faultFilterType:
+			var fault *model.Fault
+			if fault, err = envoyFault(e.conf); err == nil && fault != nil {
+				out.fault = fault
+			}
+		default:
+			err = fmt.Errorf("HTTP filter %s is not supported", cmp.Or(e.typ, e.name))
+		}
+		if err != nil {
+			b.warnEnvoy(e.from, fmt.Sprintf("configPatches[%d]: %v", e.patch, err))
 		}
 	}
 
@@ -201,12 +246,23 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		if routeLimit != nil {
 			l = *routeLimit
 		}
-		r, err := envoyRateLimit(l.conf)
-		if err == nil && r != nil {
-			err = add("limit"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyRateLimit, RateLimit: r})
+		rs, err := b.envoyRateLimits(l.conf, rates)
+		for j, r := range rs {
+			if err == nil {
+				err = add(fmt.Sprintf("limit%d-%d", i, j), model.PolicySpec{Type: model.PolicyRateLimit, RateLimit: r})
+			}
 		}
 		if err != nil {
 			b.warnEnvoy(l.from, "local_ratelimit: "+err.Error())
+		}
+	}
+	// Without rate_limits the filter has nothing to ask about.
+	if global != nil && len(rates) > 0 {
+		for _, r := range rates {
+			global.Descriptors = append(global.Descriptors, r)
+		}
+		if err := add("ratelimit", model.PolicySpec{Type: model.PolicyGlobalRateLimit, GlobalRateLimit: global}); err != nil {
+			b.warnEnvoy(globalFrom, "ratelimit: "+err.Error())
 		}
 	}
 	for i, s := range scripts {
@@ -232,8 +288,17 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 
 // matches reports whether p applies to a waypoint's HTTP traffic to port.
 // An error says what of p has no equivalent.
-func (p *envoyPatch) matches(port int32) (bool, error) {
+func (p *envoyPatch) matches(svc service, port int32) (bool, error) {
 	m := &p.Match
+	if p.ApplyTo == "CLUSTER" {
+		if m.Context == "GATEWAY" {
+			return false, nil
+		}
+		if p.Patch.Operation != "ADD" {
+			return false, fmt.Errorf("operation %s of CLUSTER does nothing on a waypoint, as in Istio", p.Patch.Operation)
+		}
+		return true, nil
+	}
 	// A waypoint is patched as an inbound sidecar.
 	switch m.Context {
 	case "", "ANY", "SIDECAR_INBOUND":
@@ -246,32 +311,26 @@ func (p *envoyPatch) matches(port int32) (bool, error) {
 	op := p.Patch.Operation
 	switch p.ApplyTo {
 	case "HTTP_FILTER":
-		sub := ""
 		if l := m.Listener; l != nil {
-			if l.Name != "" || l.PortNumber != 0 {
-				return false, fmt.Errorf("a listener match by name or port is not supported")
+			if l.Name != "" && l.Name != waypointListener {
+				return false, nil
+			}
+			if l.PortNumber != 0 {
+				return false, fmt.Errorf("a listener match by port is not supported")
 			}
 			if c := l.FilterChain; c != nil {
-				if c.Name != "" || c.SNI != "" || c.TransportProtocol != "" || c.ApplicationProtocols != "" || c.DestinationPort != 0 {
-					return false, fmt.Errorf("a filterChain match is only supported by filter")
+				if c.SNI != "" || c.TransportProtocol != "" || c.ApplicationProtocols != "" || c.DestinationPort != 0 {
+					return false, fmt.Errorf("a filterChain match is only supported by name and filter")
 				}
-				if c.Filter != nil {
-					if c.Filter.Name != "" && c.Filter.Name != hcmFilter {
-						return false, nil
-					}
-					if c.Filter.SubFilter != nil {
-						sub = c.Filter.SubFilter.Name
-					}
+				if c.Name != "" && c.Name != fmt.Sprintf("inbound-vip|%d|http|%s.%s.svc.cluster.local", port, svc.Metadata.Name, svc.Metadata.Namespace) {
+					return false, nil
+				}
+				if c.Filter != nil && c.Filter.Name != "" && c.Filter.Name != hcmFilter {
+					return false, nil
 				}
 			}
 		}
-		switch {
-		case op == "ADD", op == "INSERT_FIRST", op == "INSERT_BEFORE" && (sub == "" || sub == routerFilter):
-			return true, nil
-		case op == "INSERT_BEFORE", op == "INSERT_AFTER":
-			return false, fmt.Errorf("%s is only supported as INSERT_BEFORE %s", op, routerFilter)
-		}
-		return false, fmt.Errorf("operation %s of HTTP_FILTER is not supported", op)
+		return true, nil
 	case "ROUTE_CONFIGURATION", "VIRTUAL_HOST", "HTTP_ROUTE":
 		if op != "MERGE" {
 			return false, fmt.Errorf("operation %s of %s is not supported", op, p.ApplyTo)
@@ -292,6 +351,116 @@ func (p *envoyPatch) matches(port int32) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("applyTo %s is not supported", p.ApplyTo)
+}
+
+// envoyEntry is an HTTP filter of a chain and the patch it is from; the
+// router is from none.
+type envoyEntry struct {
+	name  string
+	typ   string
+	conf  map[string]any
+	from  *envoyFilter
+	patch int
+}
+
+// envoyMerge is a patch of the filters named sub, all of them when empty.
+type envoyMerge struct {
+	envoyEntry
+	sub          string
+	replaceLists bool
+}
+
+// envoyChain are the HTTP filters of a site in order. Those istiod adds
+// itself, other than the router, are not in it.
+type envoyChain []envoyEntry
+
+func (c *envoyChain) find(sub string) int {
+	return slices.IndexFunc(*c, func(e envoyEntry) bool { return e.name == sub })
+}
+
+// apply does op with e at the first filter named sub, as istiod does.
+func (c *envoyChain) apply(op, sub string, e envoyEntry) error {
+	at := c.find(sub)
+	switch op {
+	case "ADD":
+		at = len(*c)
+	case "INSERT_FIRST":
+		at = 0
+	case "INSERT_BEFORE":
+		if sub == "" {
+			at = 0
+		}
+	case "INSERT_AFTER":
+		if sub == "" {
+			at = len(*c)
+		} else if at >= 0 {
+			at++
+		}
+	case "REMOVE", "REPLACE":
+		if sub == "" {
+			return fmt.Errorf("%s needs a subFilter", op)
+		}
+		if sub == routerFilter {
+			return fmt.Errorf("%s of %s is not supported", op, routerFilter)
+		}
+	default:
+		return fmt.Errorf("operation %s of HTTP_FILTER is not supported", op)
+	}
+	if at < 0 {
+		return fmt.Errorf("%s: there is no HTTP filter %s", op, sub)
+	}
+	switch op {
+	case "REMOVE":
+		*c = slices.DeleteFunc(*c, func(e envoyEntry) bool { return e.name == sub })
+	case "REPLACE":
+		(*c)[at] = e
+	default:
+		*c = slices.Insert(*c, at, e)
+	}
+	return nil
+}
+
+// merge puts the settings of m into the filters of its type it names.
+func (c envoyChain) merge(m envoyMerge) error {
+	found := false
+	for i := range c {
+		e := &c[i]
+		if e.from == nil || m.sub != "" && e.name != m.sub || m.typ != "" && e.typ != m.typ {
+			continue
+		}
+		found = true
+		e.name = cmp.Or(m.name, e.name)
+		e.conf = mergeFields(e.conf, m.conf, m.replaceLists)
+	}
+	if !found {
+		return fmt.Errorf("MERGE: there is no HTTP filter %s", cmp.Or(m.sub, m.typ))
+	}
+	return nil
+}
+
+// mergeFields is a with the fields of b, merged as protobuf does: messages
+// field by field, lists one after the other unless they are replaced.
+func mergeFields(a, b map[string]any, replaceLists bool) map[string]any {
+	out := maps.Clone(a)
+	if out == nil {
+		out = map[string]any{}
+	}
+	for k, v := range b {
+		switch v := v.(type) {
+		case map[string]any:
+			if old, ok := out[k].(map[string]any); ok {
+				out[k] = mergeFields(old, v, replaceLists)
+				continue
+			}
+		case []any:
+			if old, ok := out[k].([]any); ok && !replaceLists {
+				out[k] = slices.Concat(old, v)
+				continue
+			}
+		}
+		out[k] = v
+	}
+	return out
 }
 
 // subFilter is the HTTP filter p is placed by.
@@ -381,8 +550,8 @@ type envoyHeader struct {
 }
 
 // envoyHeaders adds the header changes of a route patch to h.
-func envoyHeaders(value map[string]any, h *model.HeadersPolicy) error {
-	if err := only(value, "typed_per_filter_config", "request_headers_to_add", "request_headers_to_remove",
+func (b *builder) envoyHeaders(value map[string]any, h *model.HeadersPolicy) error {
+	if err := only(value, "typed_per_filter_config", "rate_limits", "request_headers_to_add", "request_headers_to_remove",
 		"response_headers_to_add", "response_headers_to_remove"); err != nil {
 		return err
 	}
@@ -401,12 +570,12 @@ func envoyHeaders(value map[string]any, h *model.HeadersPolicy) error {
 		}
 		for _, a := range add {
 			k, v := a.Header.Key, a.Header.Value
-			// Neither Envoy's %VARIABLES% nor a literal '$' has a template.
-			if strings.ContainsAny(v, "%$") {
-				return fmt.Errorf("header %s: values with %% or $ are not supported", k)
-			}
 			if v == "" {
 				continue // Envoy leaves out empty values
+			}
+			v, err := b.envoyValue(v)
+			if err != nil {
+				return fmt.Errorf("header %s: %w", k, err)
 			}
 			action := a.AppendAction
 			if a.Append != nil && !*a.Append {
@@ -430,6 +599,31 @@ func envoyHeaders(value map[string]any, h *model.HeadersPolicy) error {
 	return nil
 }
 
+// envoyValue is a header value with Envoy's %OPERATORS% as a template.
+func (b *builder) envoyValue(v string) (string, error) {
+	if strings.Contains(v, "$") {
+		return "", fmt.Errorf("a value with $ is not supported")
+	}
+	var err error
+	out := logOperator.ReplaceAllStringFunc(v, func(op string) string {
+		if op == "%%" {
+			return "%"
+		}
+		m := logOperator.FindStringSubmatch(op)
+		t := b.logVariable(m[1], m[2])
+		// The variables have neither a length limit nor a time format.
+		whole := "%" + m[1] + "%"
+		if m[2] != "" {
+			whole = "%" + m[1] + "(" + m[2] + ")%"
+		}
+		if t == "" || op != whole || m[1] == "START_TIME" && m[2] != "" {
+			err = fmt.Errorf("%s is not supported", op)
+		}
+		return t
+	})
+	return out, err
+}
+
 type envoyFraction struct {
 	Numerator   uint32 `json:"numerator"`
 	Denominator string `json:"denominator"`
@@ -450,8 +644,276 @@ func (f *envoyFraction) percent() float64 {
 	return min(float64(f.Numerator)*100/per, 100)
 }
 
-// envoyRateLimit is a local_ratelimit filter: one bucket for the site. Nil
-// when the filter is not enabled, which is its default.
+// envoyAddress is where an added cluster sends.
+type envoyAddress struct {
+	host string
+	port int32
+}
+
+// envoyCluster is a CLUSTER to add: a name for one host.
+func envoyCluster(value map[string]any) (string, envoyAddress, error) {
+	// How it is resolved, balanced and spoken to follows from its use.
+	if err := only(value, "name", "type", "connect_timeout", "lb_policy", "http2_protocol_options",
+		"typed_extension_protocol_options", "dns_lookup_family", "load_assignment"); err != nil {
+		return "", envoyAddress{}, err
+	}
+	var c struct {
+		Name       string `json:"name"`
+		Assignment struct {
+			Endpoints []struct {
+				LB []struct {
+					Endpoint struct {
+						Address struct {
+							Socket struct {
+								Address string `json:"address"`
+								Port    int32  `json:"port_value"`
+							} `json:"socket_address"`
+						} `json:"address"`
+					} `json:"endpoint"`
+				} `json:"lb_endpoints"`
+			} `json:"endpoints"`
+		} `json:"load_assignment"`
+	}
+	if err := decode(value, &c); err != nil {
+		return "", envoyAddress{}, err
+	}
+	var out []envoyAddress
+	for _, e := range c.Assignment.Endpoints {
+		for _, l := range e.LB {
+			a := l.Endpoint.Address.Socket
+			out = append(out, envoyAddress{a.Address, a.Port})
+		}
+	}
+	if c.Name == "" || len(out) != 1 || out[0].host == "" || out[0].port == 0 {
+		return "", envoyAddress{}, fmt.Errorf("a cluster needs a name and one endpoint with a socket_address")
+	}
+	return c.Name, out[0], nil
+}
+
+// envoyUpstream is the upstream of a cluster: an added one, or one of
+// istiod's, such as "outbound|8081||ratelimit.default.svc.cluster.local".
+func (b *builder) envoyUpstream(name string, clusters map[string]envoyAddress, ns string) (string, error) {
+	addr, ok := clusters[name]
+	subset := ""
+	if parts := strings.Split(name, "|"); !ok && len(parts) == 4 && parts[0] == "outbound" {
+		port, err := strconv.ParseInt(parts[1], 10, 32)
+		addr, subset, ok = envoyAddress{parts[3], int32(port)}, parts[2], err == nil
+	}
+	if !ok {
+		return "", fmt.Errorf("there is no cluster %s", name)
+	}
+	source := "EnvoyFilter cluster " + name
+	if key, ok := istioHost(addr.host, ns); ok {
+		sns, svc, _ := strings.Cut(key, "/")
+		id, problem := b.upstream([]backend{{ns: sns, name: svc, port: addr.port, weight: 1, subset: subset}}, source)
+		if problem != "" {
+			return "", fmt.Errorf("cluster %s: %s", name, problem)
+		}
+		return id, nil
+	}
+	at := netJoin(addr.host, addr.port)
+	u := &model.Upstream{Meta: meta(model.UpstreamKind, "envoy-"+addr.host, "upstream/envoy/"+at), Spec: model.UpstreamSpec{
+		Targets: []model.Target{{Address: at, Weight: 1}},
+	}}
+	if es := model.Validate(u); len(es) > 0 {
+		return "", fmt.Errorf("cluster %s: %w", name, es.Err())
+	}
+	b.upstreams[u.ID] = u
+	b.from(u.ID, source)
+	return u.ID, nil
+}
+
+// envoyRate is one of a route's rate_limits: the entries of a descriptor.
+type envoyRate []model.RateLimitEntry
+
+func envoyRates(v any) ([]envoyRate, error) {
+	var list []map[string]any
+	if err := decode(v, &list); err != nil {
+		return nil, fmt.Errorf("rate_limits: %w", err)
+	}
+	var out []envoyRate
+	for _, m := range list {
+		if err := only(m, "actions"); err != nil {
+			return nil, fmt.Errorf("rate_limits: %w", err)
+		}
+		var actions []map[string]any
+		if err := decode(m["actions"], &actions); err != nil {
+			return nil, fmt.Errorf("rate_limits: %w", err)
+		}
+		var r envoyRate
+		for _, a := range actions {
+			e, err := envoyAction(a)
+			if err != nil {
+				return nil, fmt.Errorf("rate_limits: %w", err)
+			}
+			r = append(r, e)
+		}
+		if len(r) > 0 {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func envoyAction(a map[string]any) (model.RateLimitEntry, error) {
+	var none model.RateLimitEntry
+	if err := only(a, "request_headers", "remote_address", "generic_key"); err != nil {
+		return none, err
+	}
+	var c struct {
+		Header *struct {
+			Name string `json:"header_name"`
+			Key  string `json:"descriptor_key"`
+			Skip bool   `json:"skip_if_absent"`
+		} `json:"request_headers"`
+		Remote  *struct{} `json:"remote_address"`
+		Generic *struct {
+			Key   string `json:"descriptor_key"`
+			Value string `json:"descriptor_value"`
+		} `json:"generic_key"`
+	}
+	if err := decode(a, &c); err != nil {
+		return none, err
+	}
+	switch {
+	case c.Header != nil:
+		v := requestVariable(c.Header.Name)
+		if v == "" || c.Header.Key == "" || c.Header.Skip {
+			return none, fmt.Errorf("request_headers needs header_name and descriptor_key, without skip_if_absent")
+		}
+		return model.RateLimitEntry{Key: c.Header.Key, Value: v}, nil
+	case c.Remote != nil:
+		return model.RateLimitEntry{Key: "remote_address", Value: "${remote_addr}"}, nil
+	case c.Generic != nil:
+		if c.Generic.Value == "" || strings.Contains(c.Generic.Value, "$") {
+			return none, fmt.Errorf("generic_key needs a descriptor_value without $")
+		}
+		return model.RateLimitEntry{Key: cmp.Or(c.Generic.Key, "generic_key"), Value: c.Generic.Value}, nil
+	}
+	return none, fmt.Errorf("an action is empty")
+}
+
+// envoyGlobalLimit is a ratelimit filter without its descriptors, which are
+// the routes'.
+func (b *builder) envoyGlobalLimit(conf map[string]any, clusters map[string]envoyAddress, ns string) (*model.GlobalRateLimitPolicy, error) {
+	if err := only(conf, "domain", "timeout", "failure_mode_deny", "rate_limited_status", "rate_limit_service"); err != nil {
+		return nil, fmt.Errorf("ratelimit: %w", err)
+	}
+	var c struct {
+		Domain  string `json:"domain"`
+		Timeout string `json:"timeout"`
+		Deny    bool   `json:"failure_mode_deny"`
+		Status  struct {
+			Code uint32 `json:"code"`
+		} `json:"rate_limited_status"`
+		Service struct {
+			GRPC struct {
+				Envoy struct {
+					Cluster string `json:"cluster_name"`
+				} `json:"envoy_grpc"`
+			} `json:"grpc_service"`
+		} `json:"rate_limit_service"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return nil, fmt.Errorf("ratelimit: %w", err)
+	}
+	if c.Service.GRPC.Envoy.Cluster == "" {
+		return nil, fmt.Errorf("ratelimit: rate_limit_service needs envoy_grpc with a cluster_name")
+	}
+	r := &model.GlobalRateLimitPolicy{Domain: c.Domain, FailureModeDeny: c.Deny}
+	// Envoy raises statuses below 400 to 429.
+	if c.Status.Code >= 400 {
+		r.Status = c.Status.Code
+	}
+	if c.Timeout != "" {
+		d, err := time.ParseDuration(c.Timeout)
+		if err != nil || d < time.Millisecond {
+			return nil, fmt.Errorf("ratelimit: timeout %q is not supported", c.Timeout)
+		}
+		r.Timeout = fmt.Sprintf("%dms", d.Milliseconds())
+	}
+	var err error
+	if r.Upstream, err = b.envoyUpstream(c.Service.GRPC.Envoy.Cluster, clusters, ns); err != nil {
+		return nil, fmt.Errorf("ratelimit: %w", err)
+	}
+	return r, nil
+}
+
+// envoyRateLimits is a local_ratelimit filter: a bucket for the site and one
+// for each of its descriptors that a route's rates make. As in Envoy, a
+// request takes a token from every bucket that applies to it.
+func (b *builder) envoyRateLimits(conf map[string]any, rates []envoyRate) ([]*model.RateLimitPolicy, error) {
+	conf = maps.Clone(conf)
+	var descriptors []struct {
+		Entries []model.RateLimitEntry `json:"entries"`
+		Bucket  map[string]any         `json:"token_bucket"`
+	}
+	if err := decode(conf["descriptors"], &descriptors); err != nil {
+		return nil, fmt.Errorf("descriptors: %w", err)
+	}
+	if own, ok := conf["rate_limits"]; ok {
+		var err error
+		if rates, err = envoyRates(own); err != nil {
+			return nil, err
+		}
+	}
+	if always, ok := conf["always_consume_default_token_bucket"].(bool); ok && !always && len(descriptors) > 0 {
+		return nil, fmt.Errorf("always_consume_default_token_bucket: false is not supported")
+	}
+	for _, k := range []string{"descriptors", "rate_limits", "always_consume_default_token_bucket"} {
+		delete(conf, k)
+	}
+	all, err := envoyRateLimit(conf)
+	if err != nil || all == nil {
+		return nil, err
+	}
+	out := []*model.RateLimitPolicy{all}
+	for i, d := range descriptors {
+		if len(d.Entries) == 0 || d.Bucket == nil {
+			return nil, fmt.Errorf("descriptors[%d] needs entries and a token_bucket", i)
+		}
+		conf["token_bucket"] = d.Bucket
+		for _, r := range rates {
+			key := b.envoyDescriptorKey(r, d.Entries)
+			if key == "" {
+				continue
+			}
+			l, err := envoyRateLimit(conf)
+			if err != nil {
+				return nil, fmt.Errorf("descriptors[%d]: %w", i, err)
+			}
+			l.Key = key
+			out = append(out, l)
+		}
+	}
+	return out, nil
+}
+
+// envoyDescriptorKey is a key that is empty unless r makes the descriptor
+// want; "" when it never does. An entry wanted without a value takes any,
+// each with a bucket of its own.
+func (b *builder) envoyDescriptorKey(r envoyRate, want []model.RateLimitEntry) string {
+	if len(r) != len(want) {
+		return ""
+	}
+	var each, values, yes string
+	for i, w := range want {
+		if r[i].Key != w.Key {
+			return ""
+		}
+		re := "^" + regexp.QuoteMeta(w.Value) + "$"
+		if w.Value == "" {
+			re = "."
+			values += "/" + r[i].Value
+		}
+		each += b.logLookup(r[i].Value, model.MapTable{Entries: []model.MapEntry{{Match: model.MapRegex, Key: re, Value: "1"}}, Default: "0"})
+		yes += "1"
+	}
+	return b.logLookup(each, model.MapTable{Entries: []model.MapEntry{{Key: yes, Value: "all" + values}}})
+}
+
+// envoyRateLimit is a bucket of a local_ratelimit filter. Nil when the
+// filter is not enabled, which is its default.
 func envoyRateLimit(conf map[string]any) (*model.RateLimitPolicy, error) {
 	if err := only(conf, "stat_prefix", "token_bucket", "filter_enabled", "filter_enforced", "status"); err != nil {
 		return nil, err
