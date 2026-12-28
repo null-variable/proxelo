@@ -107,6 +107,11 @@ type envoyResult struct {
 	fault    *model.Fault
 	// JSON for the methods of a gRPC port.
 	transcoder *model.GrpcTranscoder
+	// gRPC ports take gRPC-Web too.
+	grpcWeb bool
+	// The cookie that keeps a client on one endpoint.
+	sticky     *model.Sticky
+	stickyFrom *envoyFilter
 	// Request bodies at most, in bytes. Zero: no limit.
 	maxBody uint32
 	// How long connections of clients last.
@@ -164,7 +169,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		guard bool
 	}
 	var scripts []script
-	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeBandwidth map[string]any
+	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeSession, routeBandwidth map[string]any
 	tagged := false
 	type bandwidth struct {
 		from *envoyFilter
@@ -258,6 +263,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 							routeSetMetadata = conf
 						case jsonMetadataType:
 							routeJSONMetadata = conf
+						case sessionRouteType:
+							routeSession = conf
 						case bandwidthType:
 							routeBandwidth = conf
 						case corsPolicyType:
@@ -407,6 +414,16 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			var n uint32
 			if n, err = envoyBuffer(e.conf); err == nil && (out.maxBody == 0 || n < out.maxBody) {
 				out.maxBody = n
+			}
+		case grpcWebType:
+			if err = only(e.conf); err == nil {
+				out.grpcWeb = true
+			}
+		case sessionType:
+			if out.stickyFrom != nil {
+				err = fmt.Errorf("a second stateful_session filter is not supported")
+			} else if out.sticky, err = envoySession(e.conf, routeSession); err == nil {
+				out.stickyFrom = e.from
 			}
 		case transcoderType:
 			if out.transcoder != nil {

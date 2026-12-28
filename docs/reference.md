@@ -812,7 +812,9 @@ How Kubernetes objects map to Proxelo:
     or on responses, which pass the filters in reverse, before it;
     a route's rules replace the filter's), `json_to_metadata` (likewise; the
     body is buffered, whatever its type), `set_metadata` (not `typed_value`),
-    `cdn_loop`, `ip_tagging` (inline `ip_tags` for `request_type: BOTH`; an
+    `grpc_web` (for gRPC ports), `stateful_session` (cookies for the path `/`,
+    not `strict`; the cookie's value is the proxy's own, and weighted backends
+    get none), `cdn_loop`, `ip_tagging` (inline `ip_tags` for `request_type: BOTH`; an
     `x-envoy-ip-tags` of the client's is always dropped),
     `basic_auth` (inline `{SHA}` users; refuses every request when it cannot be
     converted; without `realm` it is the Service's address), `wasm` (modules at a

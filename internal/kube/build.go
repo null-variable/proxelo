@@ -146,13 +146,18 @@ type siteBuild struct {
 	fault *model.Fault
 	// transcoder is for the gRPC routes, from EnvoyFilters.
 	transcoder *model.GrpcTranscoder
+	// grpcWeb has the gRPC routes take gRPC-Web, from EnvoyFilters.
+	grpcWeb bool
+	// sticky is the session cookie stickyFrom asks for.
+	sticky     *model.Sticky
+	stickyFrom *envoyFilter
 }
 
-// transcode gives a gRPC action the site's transcoder.
+// transcode gives a gRPC action the site's transcoder and gRPC-Web.
 func (s *siteBuild) transcode(a *model.Action) {
-	if s.transcoder != nil && a.Type == model.ActionGrpc {
+	if (s.transcoder != nil || s.grpcWeb) && a.Type == model.ActionGrpc {
 		g := *a.Grpc
-		g.Transcoder = s.transcoder
+		g.Transcoder, g.Web = s.transcoder, g.Web || s.grpcWeb
 		a.Grpc = &g
 	}
 }
@@ -769,6 +774,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 		spec.Fault = s.fault
 	}
 	s.transcode(&spec.Action)
+	b.stick(s, &spec.Action, source)
 	rkey := "route/" + s.site.ID + "/" + sig + "/" + key
 	// An if block's route belongs to one route: each gets its own copy.
 	if slices.ContainsFunc(spec.Rewrite, func(rw model.Rewrite) bool { return rw.If != nil && b.pending[rw.If.Route].Action.Type != "" }) {
@@ -785,6 +791,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 				branch.Fault = s.fault
 			}
 			s.transcode(&branch.Action)
+			b.stick(s, &branch.Action, source)
 			id, p := b.extraRoute(strings.TrimPrefix(s.site.Name, "k8s-")+"-branch", rw.If.Route+"/"+rkey, branch, source)
 			if !p.ok() {
 				return false
