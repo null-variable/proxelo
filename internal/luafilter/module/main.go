@@ -185,9 +185,13 @@ type stream struct {
 	bodySize  int
 	responded bool
 	// waiting: the script stopped for the answer to an httpCall.
-	waiting  bool
-	next     func(answer ...lua.LValue) types.Action
-	metadata *lua.LTable
+	waiting bool
+	next    func(answer ...lua.LValue) types.Action
+	// untilTrailers: it stopped for the response's trailers instead, which
+	// does not hold the response up.
+	untilTrailers bool
+	trailers      lua.LValue
+	metadata      *lua.LTable
 }
 
 func (s *stream) OnHttpRequestHeaders(_ int, end bool) types.Action {
@@ -228,6 +232,24 @@ func (s *stream) OnHttpResponseBody(size int, end bool) types.Action {
 	return s.run("envoy_on_response")
 }
 
+func (s *stream) OnHttpResponseTrailers(int) types.Action {
+	return s.gotTrailers(object(s.p.l, &headerMap{response: true, trailers: true}, s.p.headers))
+}
+
+// OnHttpStreamDone: a response that ended without trailers has none.
+func (s *stream) OnHttpStreamDone() { s.gotTrailers(lua.LNil) }
+
+// gotTrailers goes on with a script that waits for the trailers.
+func (s *stream) gotTrailers(t lua.LValue) types.Action {
+	s.trailers = t
+	if !s.untilTrailers {
+		return types.ActionContinue
+	}
+	next := s.next
+	s.untilTrailers, s.next = false, nil
+	return next(t)
+}
+
 // run calls the script's function name. As in Envoy, one that fails is
 // logged and the request goes on.
 func (s *stream) run(name string) types.Action {
@@ -251,6 +273,9 @@ func (s *stream) resume(name string, th *lua.LState, fn *lua.LFunction, args ...
 		return types.ActionPause
 	case state == lua.ResumeYield && s.waiting:
 		s.next = func(answer ...lua.LValue) types.Action { return s.resume(name, th, fn, answer...) }
+		if s.untilTrailers {
+			return types.ActionContinue
+		}
 		return types.ActionPause
 	case state == lua.ResumeYield:
 		proxywasm.LogErrorf("%s: script performed an unexpected yield", name)
@@ -433,7 +458,20 @@ var streamMethods = map[string]lua.LGFunction{
 		return 1
 	},
 	"httpCall": call,
-	"trailers": unsupported("trailers"),
+	// The proxy sends no request trailers on, so requests have none.
+	"trailers": func(l *lua.LState) int {
+		s := self[*stream](l)
+		switch {
+		case !s.response:
+			l.Push(lua.LNil)
+			return 1
+		case s.trailers != nil:
+			l.Push(s.trailers)
+			return 1
+		}
+		s.waiting, s.untilTrailers = true, true
+		return l.Yield()
+	},
 	"metadata": func(l *lua.LState) int {
 		s := self[*stream](l)
 		l.Push(object(l, s.p.metadata, s.p.class(routeMetadataMethods)))
@@ -656,12 +694,15 @@ func value(l *lua.LState, v any) lua.LValue {
 }
 
 // headerMap is the live header map of the request or the response.
-type headerMap struct{ response bool }
+type headerMap struct{ response, trailers bool }
 
 func (h *headerMap) all(l *lua.LState) [][2]string {
 	get := proxywasm.GetHttpRequestHeaders
 	if h.response {
 		get = proxywasm.GetHttpResponseHeaders
+	}
+	if h.trailers {
+		get = proxywasm.GetHttpResponseTrailers
 	}
 	hs, err := get()
 	check(l, err)
@@ -693,11 +734,13 @@ func (h *headerMap) pairs(l *lua.LState) int {
 	return 1
 }
 
-// change is a method that calls one of two functions with a name and value.
-func change(request, response func(k, v string) error) lua.LGFunction {
+// change is a method that calls one of three functions with a name and value.
+func change(request, response, trailer func(k, v string) error) lua.LGFunction {
 	return func(l *lua.LState) int {
 		h, k, v := self[*headerMap](l), l.CheckString(2), l.CheckString(3)
-		if h.response {
+		if h.trailers {
+			check(l, trailer(k, v))
+		} else if h.response {
 			check(l, response(k, v))
 		} else {
 			check(l, request(k, v))
@@ -729,14 +772,16 @@ var headerMethods = map[string]lua.LGFunction{
 		l.Push(lua.LNumber(len(self[*headerMap](l).values(l, l.CheckString(2)))))
 		return 1
 	},
-	"add":     change(proxywasm.AddHttpRequestHeader, proxywasm.AddHttpResponseHeader),
-	"replace": change(proxywasm.ReplaceHttpRequestHeader, proxywasm.ReplaceHttpResponseHeader),
+	"add":     change(proxywasm.AddHttpRequestHeader, proxywasm.AddHttpResponseHeader, proxywasm.AddHttpResponseTrailer),
+	"replace": change(proxywasm.ReplaceHttpRequestHeader, proxywasm.ReplaceHttpResponseHeader, proxywasm.ReplaceHttpResponseTrailer),
 	"remove": func(l *lua.LState) int {
 		h, k := self[*headerMap](l), l.CheckString(2)
 		if len(h.values(l, k)) == 0 {
 			return 0
 		}
-		if h.response {
+		if h.trailers {
+			check(l, proxywasm.RemoveHttpResponseTrailer(k))
+		} else if h.response {
 			check(l, proxywasm.RemoveHttpResponseHeader(k))
 		} else {
 			check(l, proxywasm.RemoveHttpRequestHeader(k))
@@ -746,7 +791,7 @@ var headerMethods = map[string]lua.LGFunction{
 	// Requests have none, and an empty one leaves the usual.
 	"setHttp1ReasonPhrase": func(l *lua.LState) int {
 		h, phrase := self[*headerMap](l), l.CheckString(2)
-		if h.response && phrase != "" {
+		if h.response && !h.trailers && phrase != "" {
 			check(l, proxywasm.SetProperty([]string{"response", "reason"}, []byte(phrase)))
 		}
 		return 0

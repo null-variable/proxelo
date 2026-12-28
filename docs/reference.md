@@ -801,7 +801,8 @@ How Kubernetes objects map to Proxelo:
     operations do nothing on a waypoint in Istio either. Lua 5.1 scripts have headers, `respond`, the request and
     response body with `setBytes` (1 MiB at most), logging, `streamInfo`, dynamic metadata and `httpCall` to
     the same clusters, whose names must be in the script as whole strings, but
-    not `trailers` or LuaJIT's `ffi`; `metadata` is the `filter_metadata`
+    not LuaJIT's `ffi`; `trailers` are those of gRPC responses, as the proxy
+    sends no request trailers on; `metadata` is the `filter_metadata`
     merged into `HTTP_ROUTE`, and `bodyChunks` gives the whole body as one
     chunk. One that fails is logged and
     the request goes on, as in Envoy; one that runs over a second gets 500.

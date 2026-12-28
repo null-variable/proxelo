@@ -100,6 +100,47 @@ end`
 	}
 }
 
+func TestTrailers(t *testing.T) {
+	host := start(t, `
+function envoy_on_request(h) h:logInfo("request " .. tostring(h:trailers())) end
+function envoy_on_response(h)
+  h:headers():add("x-before", "1")
+  local t = h:trailers()
+  if t == nil then h:logInfo("none") return end
+  t:replace("grpc-status", t:get("grpc-status") .. "3")
+  t:add("x-new", "a")
+  t:remove("x-gone")
+  t:setHttp1ReasonPhrase("no")
+  t = h:trailers()
+  h:logInfo("again " .. t:get("grpc-status") .. t:get("x-new") .. tostring(t:get("x-gone")))
+end`)
+	open := func() uint32 {
+		id := host.InitializeHttpContext()
+		host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+		if a := host.CallOnResponseHeaders(id, [][2]string{{":status", "200"}}, false); a != types.ActionContinue {
+			t.Errorf("the response waits for its trailers: %v", a)
+		}
+		if got := values(host.GetCurrentResponseHeaders(id), "x-before"); got != "1" {
+			t.Errorf("x-before = %q", got)
+		}
+		return id
+	}
+	id := open()
+	if a := host.CallOnResponseTrailers(id, [][2]string{{"grpc-status", "1"}, {"x-gone", "1"}}); a != types.ActionContinue {
+		t.Errorf("action %v", a)
+	}
+	host.CompleteHttpContext(id)
+	if logs := strings.Join(host.GetInfoLogs(), " "); !strings.Contains(logs, "request nil") ||
+		!strings.Contains(logs, "again 13anil") || strings.Contains(logs, "none") {
+		t.Errorf("logs: %s; %v", logs, host.GetErrorLogs())
+	}
+
+	host.CompleteHttpContext(open())
+	if logs := strings.Join(host.GetInfoLogs(), " "); !strings.Contains(logs, "none") {
+		t.Errorf("without trailers: %s; %v", logs, host.GetErrorLogs())
+	}
+}
+
 func TestReasonPhrase(t *testing.T) {
 	host := start(t, `
 function envoy_on_request(h) h:headers():setHttp1ReasonPhrase("no") end
