@@ -93,6 +93,7 @@ var collections = []string{
 	listenerSetsPath,
 	authorizationPoliciesPath,
 	requestAuthenticationsPath,
+	telemetriesPath,
 	virtualServicesPath,
 	destinationRulesPath,
 	headlessSlicesPath,
@@ -247,6 +248,16 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if w.destinationRules, err = list[destinationRule](ctx, k.c, destinationRulesPath); err != nil {
 		return nil, err
 	}
+	if w.telemetries, err = list[telemetry](ctx, k.c, telemetriesPath); err != nil {
+		return nil, err
+	}
+	var istio configMap
+	if err := k.c.get(ctx, istioConfigPath, &istio); err != nil && !errors.Is(err, errNotFound) {
+		return nil, err
+	}
+	if w.mesh, err = parseMeshConfig(istio.Data["mesh"]); err != nil {
+		k.log.Warn("istiod's configuration cannot be read", "err", err)
+	}
 	if w.headless, err = list[endpointSlice](ctx, k.c, headlessSlicesPath); err != nil {
 		return nil, err
 	}
@@ -336,7 +347,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, b.telProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -499,7 +510,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, tels map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -547,6 +558,13 @@ func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras ma
 		if problems := ras[r.Metadata.key()]; problems != "" {
 			seen[fmt.Sprintf("%s/%d", r.Metadata.UID, r.Metadata.Generation)] = true
 			k.event(ctx, r.Metadata, "RequestAuthentication", "security.istio.io/v1", problems)
+		}
+	}
+
+	for _, t := range w.telemetries {
+		if problems := tels[t.Metadata.key()]; problems != "" {
+			seen[fmt.Sprintf("%s/%d", t.Metadata.UID, t.Metadata.Generation)] = true
+			k.event(ctx, t.Metadata, "Telemetry", "telemetry.istio.io/v1", problems)
 		}
 	}
 

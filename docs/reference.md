@@ -148,7 +148,9 @@ Policies attach to sites and routes and are inherited down the route tree:
 `headers` sets, adds or removes response headers and headers
 sent upstream, merged by name with the closest policy winning; `accessLog`
 picks the log for its routes (`combined`, `main`, `json` or a template). A
-route with `"inheritPolicies": false` starts over.
+route with `"inheritPolicies": false` starts over. An access log's `expr`, a
+CEL expression over `request` and `response` (`code` and `size`), such as
+`response.code >= 400`, picks the requests it logs.
 
 `tracing` records an OpenTelemetry span per request and sends spans to a
 collector over OTLP/HTTP as JSON (`endpoint`, such as
@@ -159,6 +161,7 @@ are recorded at the `sampling` share (`100%`). The request sent upstream,
 HTTP or gRPC, carries `traceparent` with the proxy's span as its parent.
 Spans name the method and route and carry the path, host, client address,
 status, site, route and upstream address; 5xx responses are errors.
+`attributes` adds others, each a `name`, a `value` template and a `default`.
 `service.name` is `serviceName` (`proxelo`). Like `accessLog` the closest
 policy applies, and `"enabled": false` turns it off below. Spans wait in a
 queue of 2048 and go out every 5s; `proxelo_trace_spans_total` counts those
@@ -742,7 +745,12 @@ How Kubernetes objects map to Proxelo:
     through its issuer's discovery document. The proxy fetches keys itself;
     `timeout` is not read. A rule that cannot be used takes no token as valid
     and becomes a `NotConverted` Event.
-  - Telemetry, EnvoyFilter and WasmPlugin are not read.
+  - Telemetries set the access log and tracing of HTTP requests, with the
+    providers in the `istio` ConfigMap of `istio-system`: `envoyFileAccessLog`,
+    whose format becomes a template, and `opentelemetry` with `http`. A request
+    is logged once. What has no counterpart logs `-`, bytes received include
+    the request's head, and `metrics` does nothing.
+  - EnvoyFilter and WasmPlugin are not read.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Hostname precedence**: routes a listener narrows to the same name rank by
   their own hostnames first. On a listener for `abc.example.com`, a route for

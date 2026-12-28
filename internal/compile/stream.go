@@ -97,6 +97,9 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 				}
 			case model.PolicyAccessLog:
 				log = p.Spec.AccessLog
+				if log != nil && log.Expr != "" {
+					st.c.add(at, "accessLog policy %q: expr does not apply to streams", id)
+				}
 			default:
 				st.c.add(at, "%s policy %q does not apply to streams", p.Spec.Type, id)
 			}

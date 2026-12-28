@@ -35,10 +35,10 @@ var logFormats = map[string]string{
 }
 
 type logKey struct {
-	path, format, cond string
-	json, none         bool
-	buffer, flushMs    uint32
-	gzip               uint32
+	path, format, cond, expr string
+	json, none               bool
+	buffer, flushMs          uint32
+	gzip                     uint32
 }
 
 // resolvePolicies returns the enabled policies listed at path, in order.
@@ -276,6 +276,9 @@ func (st *site) tracer(t *model.TracingPolicy) uint32 {
 	for _, h := range t.Headers {
 		want.Headers = append(want.Headers, &snapshotv1.HeaderValue{Name: h.Name, Value: h.Value})
 	}
+	for _, a := range t.Attributes {
+		want.Attributes = append(want.Attributes, &snapshotv1.SpanAttribute{Name: a.Name, Value: a.Value, Default: a.Default})
+	}
 	for i, have := range st.snap.Tracers {
 		if proto.Equal(have, want) {
 			return uint32(i)
@@ -439,13 +442,13 @@ func (st *site) accessLog(l *model.AccessLogPolicy) uint32 {
 	if l.Buffer != "" {
 		buffer, _ = model.ParseSize(l.Buffer)
 	}
-	k := logKey{l.Path, format, l.If, l.EscapeJSON || l.Format == "json", l.EscapeNone, uint32(buffer), millis(l.Flush), l.Gzip}
+	k := logKey{l.Path, format, l.If, l.Expr, l.EscapeJSON || l.Format == "json", l.EscapeNone, uint32(buffer), millis(l.Flush), l.Gzip}
 	if i, ok := st.logs[k]; ok {
 		return i
 	}
 	i := uint32(len(st.snap.AccessLogs))
 	st.snap.AccessLogs = append(st.snap.AccessLogs, &snapshotv1.AccessLog{
-		Path: k.path, Format: k.format, EscapeJson: k.json, EscapeNone: k.none, Condition: k.cond,
+		Path: k.path, Format: k.format, EscapeJson: k.json, EscapeNone: k.none, Condition: k.cond, Expr: k.expr,
 		BufferSize: k.buffer, FlushMs: k.flushMs, GzipLevel: k.gzip,
 	})
 	st.logs[k] = i

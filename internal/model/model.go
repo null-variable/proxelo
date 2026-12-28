@@ -2069,8 +2069,20 @@ type TracingPolicy struct {
 	Sampling string `json:"sampling,omitempty"`
 	// Headers sent to the collector, such as an API key.
 	Headers []HeaderValue `json:"headers,omitempty"`
+	// Attributes added to every span.
+	Attributes []SpanAttribute `json:"attributes,omitempty"`
 	// False turns tracing off below a policy that turned it on. Nil: true.
 	Enabled *bool `json:"enabled,omitempty"`
+}
+
+// SpanAttribute is an attribute of a span, a string.
+type SpanAttribute struct {
+	Name string `json:"name"`
+	// Template, expanded when the request finished.
+	Value string `json:"value"`
+	// Value when the template expands to nothing. Empty: the attribute is
+	// left out.
+	Default string `json:"default,omitempty"`
 }
 
 // HeadersPolicy replaces nginx add_header, add_trailer, proxy_set_header
@@ -2125,6 +2137,10 @@ type AccessLogPolicy struct {
 	// Template; a request it expands to "" or "0" for is not logged (nginx
 	// access_log if=).
 	If string `json:"if,omitempty"`
+	// CEL expression over request, as in a route's expr, and response, with
+	// its code and size (body bytes sent), such as "response.code >= 400".
+	// Requests it is not true for are not logged. Not for streams.
+	Expr string `json:"expr,omitempty"`
 	// Lines collect in a buffer of this size per file, such as "32k", and
 	// are written when it is full, after flush, and on reopen and exit
 	// (nginx access_log buffer=). Empty: each line as its request

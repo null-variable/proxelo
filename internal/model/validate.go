@@ -719,6 +719,11 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 				es.add("spec.accessLog.flush", "needs buffer")
 			}
 		}
+		if l.Expr != "" {
+			if err := CheckLogExpr(l.Expr); err != nil {
+				es.add("spec.accessLog.expr", "%v", err)
+			}
+		}
 		if l.Gzip > 9 {
 			es.add("spec.accessLog.gzip", "must be 1 to 9")
 		}
@@ -987,6 +992,11 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		for i, h := range t.Headers {
 			if h.Name == "" || strings.ContainsAny(h.Name, ": \r\n") || strings.ContainsAny(h.Value, "\r\n") {
 				es.add(fmt.Sprintf("spec.tracing.headers[%d]", i), "must be a header name and a one-line value")
+			}
+		}
+		for i, a := range t.Attributes {
+			if a.Name == "" {
+				es.add(fmt.Sprintf("spec.tracing.attributes[%d].name", i), "must be set")
 			}
 		}
 	case PolicyCache:

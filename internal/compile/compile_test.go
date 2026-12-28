@@ -3006,7 +3006,8 @@ func TestTracing(t *testing.T) {
 	cfg := validConfig()
 	cfg.Policies = []*model.Policy{
 		tracing("pol_a", model.TracingPolicy{Endpoint: "http://otel:4318/v1/traces", Sampling: "12.5%", ServiceName: "edge",
-			Headers: []model.HeaderValue{{Name: "x-api-key", Value: "k"}}}),
+			Headers:    []model.HeaderValue{{Name: "x-api-key", Value: "k"}},
+			Attributes: []model.SpanAttribute{{Name: "team", Value: "$http_x_team", Default: "none"}}}),
 		tracing("pol_off", model.TracingPolicy{Endpoint: "http://otel:4318/v1/traces", Enabled: &off}),
 	}
 	for _, p := range cfg.Policies {
@@ -3026,6 +3027,9 @@ func TestTracing(t *testing.T) {
 	tr := snap.GetTracers()[0]
 	if tr.GetEndpoint() != "http://otel:4318/v1/traces" || tr.GetSampleBasisPoints() != 1250 || tr.GetServiceName() != "edge" || tr.GetHeaders()[0].GetName() != "x-api-key" {
 		t.Errorf("tracer = %v", tr)
+	}
+	if a := tr.GetAttributes(); len(a) != 1 || a[0].GetName() != "team" || a[0].GetValue() != "$http_x_team" || a[0].GetDefault() != "none" {
+		t.Errorf("attributes = %v", a)
 	}
 	site := snap.GetSites()[0]
 	if site.Tracer == nil || site.GetTracer() != 0 {

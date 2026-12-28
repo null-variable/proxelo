@@ -183,6 +183,7 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	if s.Spec.Destinations = []string{p.pod}; p.pod == "" {
 		s.Spec.Destinations = b.destinations(p.svc, p.port)
 	}
+	s.Spec.Policies = append(s.Spec.Policies, b.telemetryPolicies(b.gateway, p.svc, s.Name, key)...)
 	if j := b.authentication(b.gateway, p.svc); j != nil {
 		pol := &model.Policy{Meta: meta(model.PolicyKind, "mesh-jwt-"+s.Name, "policy/jwt/"+key), Spec: model.PolicySpec{Type: model.PolicyJWT, JWT: j}}
 		b.policies[pol.ID] = pol

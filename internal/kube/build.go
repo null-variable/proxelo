@@ -44,6 +44,9 @@ type world struct {
 	// Istio's, which waypoints apply.
 	virtualServices  []virtualService
 	destinationRules []destinationRule
+	telemetries      []telemetry
+	// mesh is istiod's configuration, empty without it.
+	mesh meshConfig
 	// headless are the endpoints of headless Services.
 	headless []endpointSlice
 	// configMaps are those the policies and our Gateways name.
@@ -104,6 +107,8 @@ type builder struct {
 	drProblems map[string]string
 	// raProblems are the same of each RequestAuthentication.
 	raProblems map[string]string
+	// telProblems are the same of each Telemetry.
+	telProblems map[string]string
 
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
@@ -132,7 +137,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, raProblems: map[string]string{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,

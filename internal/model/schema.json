@@ -112,6 +112,10 @@
           "type": "boolean",
           "description": "Values go in as they are (nginx escape=none). Not with escapeJson."
         },
+        "expr": {
+          "type": "string",
+          "description": "CEL expression over request, as in a route's expr, and response, with its code and size (body bytes sent), such as \"response.code >= 400\". Requests it is not true for are not logged. Not for streams."
+        },
         "flush": {
           "type": "string",
           "description": "Longest time a buffered line waits, such as \"5s\" (nginx flush=). Needs buffer."
@@ -140,6 +144,7 @@
         "escapeJson",
         "escapeNone",
         "if",
+        "expr",
         "buffer",
         "flush",
         "gzip",
@@ -5013,6 +5018,32 @@
         "sndbuf"
       ]
     },
+    "SpanAttribute": {
+      "type": "object",
+      "description": "SpanAttribute is an attribute of a span, a string.",
+      "properties": {
+        "default": {
+          "type": "string",
+          "description": "Value when the template expands to nothing. Empty: the attribute is left out."
+        },
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "description": "Template, expanded when the request finished."
+        }
+      },
+      "x-order": [
+        "name",
+        "value",
+        "default"
+      ],
+      "required": [
+        "name",
+        "value"
+      ]
+    },
     "SplitBucket": {
       "type": "object",
       "properties": {
@@ -5645,6 +5676,13 @@
       "type": "object",
       "description": "TracingPolicy records an OpenTelemetry span for each request and sends the spans to a collector over OTLP/HTTP (JSON). A request with a W3C traceparent header continues its trace; the request sent upstream carries traceparent with the proxy's span as the parent. One applies: the closest to the route.",
       "properties": {
+        "attributes": {
+          "type": "array",
+          "description": "Attributes added to every span.",
+          "items": {
+            "$ref": "#/$defs/SpanAttribute"
+          }
+        },
         "enabled": {
           "type": "boolean",
           "description": "False turns tracing off below a policy that turned it on. Nil: true.",
@@ -5675,6 +5713,7 @@
         "serviceName",
         "sampling",
         "headers",
+        "attributes",
         "enabled"
       ],
       "required": [
