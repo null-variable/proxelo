@@ -164,7 +164,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		guard bool
 	}
 	var scripts []script
-	var routeKeys, routeToMetadata, routeBandwidth map[string]any
+	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeBandwidth map[string]any
+	tagged := false
 	type bandwidth struct {
 		from *envoyFilter
 		pol  *model.BandwidthPolicy
@@ -253,6 +254,10 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 							routeKeys = conf
 						case toMetadataType:
 							routeToMetadata = conf
+						case setMetadataType:
+							routeSetMetadata = conf
+						case jsonMetadataType:
+							routeJSONMetadata = conf
 						case bandwidthType:
 							routeBandwidth = conf
 						case corsPolicyType:
@@ -311,7 +316,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				}
 				scripts = append(scripts, script{from: e.from, name: e.name, code: code, upstreams: ups})
 			}
-		case csrfFilterType, apiKeyType, healthFilterType, toMetadataType:
+		case csrfFilterType, apiKeyType, healthFilterType, toMetadataType,
+			setMetadataType, jsonMetadataType, cdnLoopType, ipTaggingType:
 			var code string
 			guard := e.typ == csrfFilterType || e.typ == apiKeyType
 			switch e.typ {
@@ -326,6 +332,19 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 					conf = routeToMetadata
 				}
 				code, err = envoyToMetadata(conf)
+			case setMetadataType:
+				code, err = envoySetMetadata(e.conf, routeSetMetadata)
+			case jsonMetadataType:
+				conf := e.conf
+				if routeJSONMetadata != nil {
+					conf = routeJSONMetadata
+				}
+				code, err = envoyJSONMetadata(conf)
+			case cdnLoopType:
+				code, err = envoyCDNLoop(e.conf)
+			case ipTaggingType:
+				code, err = envoyIPTagging(e.conf, !tagged)
+				tagged = tagged || err == nil
 			default:
 				code, err = envoyHealth(e.conf)
 			}
@@ -1710,7 +1729,7 @@ func luaPolicy(sha, code string, upstreams map[string]string) *model.WasmPolicy 
 	body := strings.Contains(code, "body")
 	return &model.WasmPolicy{
 		Module: sha, Configuration: code, FailLate: true, Upstreams: upstreams,
-		RequestBody: body, ResponseBody: body && strings.Contains(code, "envoy_on_response"),
+		RequestBody: body && strings.Contains(code, "envoy_on_request"), ResponseBody: body && strings.Contains(code, "envoy_on_response"),
 	}
 }
 

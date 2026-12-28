@@ -363,7 +363,7 @@ func TestEnvoyFilterLuaBodies(t *testing.T) {
 	for code, want := range map[string][2]bool{
 		"function envoy_on_request(h) h:headers() end":  {false, false},
 		"function envoy_on_request(h) h:body() end":     {true, false},
-		"function envoy_on_response(h) h:body() end":    {true, true},
+		"function envoy_on_response(h) h:body() end":    {false, true},
 		"function envoy_on_response(h) h:headers() end": {false, false},
 	} {
 		inline, _ := json.Marshal(code)
@@ -967,6 +967,21 @@ func TestEnvoyFilterScripts(t *testing.T) {
 		{"metadata without a value", toMetadataType, `,"request_rules":[{"header":"a","on_header_missing":{"key":"k"}}]`, "", "on_header_missing needs a value"},
 		{"metadata of protobuf", toMetadataType, `,"request_rules":[{"header":"a","on_header_present":{"key":"k","type":"PROTOBUF_VALUE"}}]`, "", "PROTOBUF_VALUE"},
 		{"metadata group", toMetadataType, `,"request_rules":[{"header":"a","on_header_present":{"key":"k","regex_value_rewrite":{"pattern":{"regex":"a"},"substitution":"\\1"}}}]`, "", "substitution"},
+		{"set metadata", setMetadataType, `,"metadata_namespace":"a","value":{"k":1},"metadata":[{"metadata_namespace":"b","value":{"x":["y"]}}]`,
+			`setMetadata("[{\034ns\034:\034a\034,\034overwrite\034:true,\034value\034:{\034k\034:1}},{\034ns\034:\034b\034,\034overwrite\034:false,\034value\034:{\034x\034:[\034y\034]}}]")`, ""},
+		{"set nothing", setMetadataType, ``, "", ""},
+		{"set typed", setMetadataType, `,"metadata":[{"metadata_namespace":"b","typed_value":{}}]`, "", "typed_value"},
+		{"json", jsonMetadataType, `,"response_rules":{"rules":[{"selectors":[{"key":"a"}],"on_present":{"key":"k","type":"STRING"},"on_error":{"key":"k","value":null}}],"allow_empty_content_type":true,"allow_content_types_regex":{"regex":"a|b"}}`,
+			"local allowed = true\n  if t ~= \"\" then allowed = t == \"application/json\" or regexFullMatch(t, \"^(?:a|b)$\") end", ""},
+		{"json null", jsonMetadataType, `,"request_rules":{"rules":[{"selectors":[{"key":"a"}],"on_missing":{"key":"k","value":null}}]}`, `\034value\034:null`, ""},
+		{"json without a value", jsonMetadataType, `,"request_rules":{"rules":[{"selectors":[{"key":"a"}],"on_missing":{"key":"k"}}]}`, "", "on_missing needs a value"},
+		{"json without selectors", jsonMetadataType, `,"request_rules":{"rules":[{"on_present":{"key":"k"}}]}`, "", "needs selectors"},
+		{"cdn", cdnLoopType, `,"cdn_id":"cdn.example:80","max_allowed_occurrences":2`, `local id, max = "cdn.example:80", 2`, ""},
+		{"cdn id", cdnLoopType, `,"cdn_id":"a b"`, "", "cdn_id"},
+		{"tags", ipTaggingType, `,"ip_tags":[{"ip_tag_name":"a","ip_list":[{"address_prefix":"10.1.2.3","prefix_len":8}]}],"ip_tag_header":{"header":"X-Tags"}`,
+			`[\03410.0.0.0/8\034]}]"), "x-tags", false, true`, ""},
+		{"tags of internal requests", ipTaggingType, `,"request_type":"INTERNAL","ip_tags":[{"ip_tag_name":"a"}]`, "", "request_type INTERNAL"},
+		{"tags with a bad prefix", ipTaggingType, `,"ip_tags":[{"ip_tag_name":"a","ip_list":[{"address_prefix":"10.0.0.0","prefix_len":33}]}]`, "", "prefix"},
 		{"health clusters", healthFilterType, `,"pass_through_mode":false,"cluster_min_healthy_percentages":{}`, "", "cluster_min_healthy_percentages"},
 	} {
 		b, g, svc := envoyBuilder(t, envoyHTTPFilter(c.typ, c.conf))

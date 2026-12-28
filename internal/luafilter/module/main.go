@@ -124,6 +124,9 @@ func (p *plugin) load(script string) error {
 		}
 		return 1
 	}))
+	for name, f := range filterFuncs {
+		p.l.SetGlobal(name, p.l.NewFunction(f))
+	}
 	p.l.SetGlobal("print", p.l.NewFunction(func(l *lua.LState) int {
 		var out []string
 		for i := 1; i <= l.GetTop(); i++ {
@@ -669,6 +672,12 @@ func readMetadata(l *lua.LState) map[string]map[string]any {
 	return m
 }
 
+func writeMetadata(l *lua.LState, m map[string]map[string]any) {
+	conf, err := json.Marshal(m)
+	check(l, err)
+	check(l, proxywasm.SetProperty(dynamicMetadata, conf))
+}
+
 // metadataMethods keep values from the request to the response, and for the
 // filters that follow.
 var metadataMethods = map[string]lua.LGFunction{
@@ -688,9 +697,7 @@ var metadataMethods = map[string]lua.LGFunction{
 		v, err := plain(l.CheckAny(4), 0)
 		check(l, err)
 		m[name][l.CheckString(3)] = v
-		conf, err := json.Marshal(m)
-		check(l, err)
-		check(l, proxywasm.SetProperty(dynamicMetadata, conf))
+		writeMetadata(l, m)
 		return 0
 	},
 }
