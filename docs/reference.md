@@ -780,7 +780,10 @@ How Kubernetes objects map to Proxelo:
     (every `append_action`) and their `_to_remove` merged into a `ROUTE_CONFIGURATION`, `VIRTUAL_HOST`
     or `HTTP_ROUTE` (all routes of the Service's port), and the HTTP filters
     `local_ratelimit` (buckets per proxy, with descriptors), `ratelimit`,
-    `fault` and `lua`. Filters can be added, inserted, replaced, removed and
+    `fault`, `lua`, `ext_authz` (gRPC or HTTP; exact header names; one that
+    cannot be converted refuses every request unless `failure_mode_allow`),
+    `compressor` (gzip, brotli, zstd; responses only) and `cors` (a route's
+    `CorsPolicy` with exact origins). Filters can be added, inserted, replaced, removed and
     merged by the name of another patch's filter or the router's; the filters
     istiod adds itself are not there to name. `rate_limits` of routes take the
     actions `request_headers`, `remote_address` and `generic_key`. `ratelimit`

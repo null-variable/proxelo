@@ -31,6 +31,10 @@ const (
 	globalLimitType  = "envoy.extensions.filters.http.ratelimit.v3.RateLimit"
 	faultFilterType  = "envoy.extensions.filters.http.fault.v3.HTTPFault"
 	luaFilterType    = "envoy.extensions.filters.http.lua.v3.Lua"
+	extAuthzType     = "envoy.extensions.filters.http.ext_authz.v3.ExtAuthz"
+	compressorType   = "envoy.extensions.filters.http.compressor.v3.Compressor"
+	corsFilterType   = "envoy.extensions.filters.http.cors.v3.Cors"
+	corsPolicyType   = "envoy.extensions.filters.http.cors.v3.CorsPolicy"
 )
 
 type envoyFilter struct {
@@ -141,6 +145,14 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	var rates []envoyRate
 	var global *model.GlobalRateLimitPolicy
 	var globalFrom *envoyFilter
+	var auth *model.ForwardAuthPolicy
+	var authFrom *envoyFilter
+	// An ext_authz filter that cannot run refuses every request.
+	authDeny := false
+	var compress *model.CompressionPolicy
+	var compressFrom *envoyFilter
+	var cors *model.CORSPolicy
+	var corsFrom *envoyFilter
 	for _, f := range fs {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
@@ -172,9 +184,16 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				rates = append(rates, rs...)
 				if c, ok := value["typed_per_filter_config"].(map[string]any); ok {
 					for name, v := range c {
-						if typ, conf := typedConfig(v); typ == localLimitType {
+						switch typ, conf := typedConfig(v); typ {
+						case localLimitType:
 							routeLimit = &limit{f, conf}
-						} else {
+						case corsPolicyType:
+							c, err := envoyCORS(conf)
+							warn(err)
+							if err == nil {
+								cors, corsFrom = c, f
+							}
+						default:
 							warn(fmt.Errorf("typed_per_filter_config of %s is not supported", name))
 						}
 					}
@@ -229,6 +248,25 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			if fault, err = envoyFault(e.conf); err == nil && fault != nil {
 				out.fault = fault
 			}
+		case extAuthzType:
+			var a *model.ForwardAuthPolicy
+			if auth != nil {
+				err = fmt.Errorf("a second ext_authz filter is not supported")
+			} else {
+				a, err = b.envoyExtAuthz(e.conf, clusters, g.Metadata.Namespace)
+			}
+			if err == nil {
+				auth, authFrom = a, e.from
+			} else if open, _ := e.conf["failure_mode_allow"].(bool); !open {
+				authDeny = true
+			}
+		case compressorType:
+			var c *model.CompressionPolicy
+			if c, err = envoyCompressor(e.conf, compress); err == nil {
+				compress, compressFrom = c, e.from
+			}
+		case corsFilterType:
+			// istiod's chain has it already; routes hold the settings.
 		default:
 			err = fmt.Errorf("HTTP filter %s is not supported", cmp.Or(e.typ, e.name))
 		}
@@ -269,6 +307,26 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 		if err := add("ratelimit", model.PolicySpec{Type: model.PolicyGlobalRateLimit, GlobalRateLimit: global}); err != nil {
 			b.warnEnvoy(globalFrom, "ratelimit: "+err.Error())
+		}
+	}
+	if auth != nil {
+		if err := add("ext-authz", model.PolicySpec{Type: model.PolicyForwardAuth, ForwardAuth: auth}); err != nil {
+			b.warnEnvoy(authFrom, "ext_authz: "+err.Error())
+			authDeny = authDeny || !auth.FailureModeAllow
+		}
+	}
+	if authDeny {
+		// Always valid.
+		_ = add("ext-authz-deny", model.PolicySpec{Type: model.PolicyAuthorization, Authorization: &model.AuthorizationPolicy{Deny: []string{"true"}}})
+	}
+	if compress != nil {
+		if err := add("compressor", model.PolicySpec{Type: model.PolicyCompression, Compression: compress}); err != nil {
+			b.warnEnvoy(compressFrom, "compressor: "+err.Error())
+		}
+	}
+	if cors != nil {
+		if err := add("cors", model.PolicySpec{Type: model.PolicyCORS, CORS: cors}); err != nil {
+			b.warnEnvoy(corsFrom, "cors: "+err.Error())
 		}
 	}
 	for i, s := range scripts {
@@ -1143,4 +1201,248 @@ func envoyLua(conf map[string]any) (string, []string, error) {
 	}
 	walk(proto)
 	return code, names, nil
+}
+
+// envoyMatchers are the strings of matchers, which must be exact.
+type envoyMatchers struct {
+	Patterns []map[string]any `json:"patterns"`
+}
+
+func (m *envoyMatchers) exact(what string) ([]string, error) {
+	if m == nil {
+		return nil, nil
+	}
+	return exactStrings(m.Patterns, what)
+}
+
+func exactStrings(patterns []map[string]any, what string) ([]string, error) {
+	var out []string
+	for _, p := range patterns {
+		v, _ := p["exact"].(string)
+		if err := only(p, "exact", "ignore_case"); err != nil || v == "" {
+			return nil, fmt.Errorf("%s takes exact matches only", what)
+		}
+		out = append(out, v)
+	}
+	return out, nil
+}
+
+// envoyExtAuthz is the forwardAuth policy of an ext_authz filter.
+func (b *builder) envoyExtAuthz(conf map[string]any, clusters map[string]envoyAdded, ns string) (*model.ForwardAuthPolicy, error) {
+	fail := func(err error) (*model.ForwardAuthPolicy, error) { return nil, fmt.Errorf("ext_authz: %w", err) }
+	if err := only(conf, "grpc_service", "http_service", "transport_api_version", "failure_mode_allow", "with_request_body",
+		"allowed_headers", "stat_prefix", "clear_route_cache"); err != nil {
+		return fail(err)
+	}
+	for field, names := range map[string][]string{
+		"grpc_service":      {"envoy_grpc", "timeout"},
+		"http_service":      {"server_uri", "path_prefix", "authorization_request", "authorization_response"},
+		"with_request_body": {"max_request_bytes", "pack_as_bytes"},
+	} {
+		m, _ := conf[field].(map[string]any)
+		if err := only(m, names...); err != nil {
+			return fail(fmt.Errorf("%s: %w", field, err))
+		}
+	}
+	if h, ok := conf["http_service"].(map[string]any); ok {
+		req, _ := h["authorization_request"].(map[string]any)
+		resp, _ := h["authorization_response"].(map[string]any)
+		if err := cmp.Or(only(req, "allowed_headers"), only(resp, "allowed_upstream_headers")); err != nil {
+			return fail(fmt.Errorf("http_service: %w", err))
+		}
+	}
+	var c struct {
+		GRPC *struct {
+			Timeout string `json:"timeout"`
+			Envoy   struct {
+				Cluster string `json:"cluster_name"`
+			} `json:"envoy_grpc"`
+		} `json:"grpc_service"`
+		HTTP *struct {
+			Server struct {
+				Cluster string `json:"cluster"`
+				Timeout string `json:"timeout"`
+			} `json:"server_uri"`
+			Prefix  string `json:"path_prefix"`
+			Request struct {
+				Allowed *envoyMatchers `json:"allowed_headers"`
+			} `json:"authorization_request"`
+			Response struct {
+				Upstream *envoyMatchers `json:"allowed_upstream_headers"`
+			} `json:"authorization_response"`
+		} `json:"http_service"`
+		Open    bool           `json:"failure_mode_allow"`
+		Allowed *envoyMatchers `json:"allowed_headers"`
+		Body    *struct {
+			Max uint32 `json:"max_request_bytes"`
+		} `json:"with_request_body"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return fail(err)
+	}
+	if (c.GRPC == nil) == (c.HTTP == nil) {
+		return fail(fmt.Errorf("one of grpc_service and http_service is needed"))
+	}
+	f := &model.ForwardAuthPolicy{FailureModeAllow: c.Open}
+	var cluster, timeout string
+	allowed := c.Allowed
+	if c.GRPC != nil {
+		f.GRPC, cluster, timeout = true, c.GRPC.Envoy.Cluster, c.GRPC.Timeout
+		f.LimitHeaders = allowed != nil
+	} else {
+		cluster, timeout = c.HTTP.Server.Cluster, c.HTTP.Server.Timeout
+		f.LimitHeaders, f.Original, f.PassDenial = true, true, true
+		// The prefix may hold "$", which would start a variable.
+		f.URI = strings.ReplaceAll(c.HTTP.Prefix, "$", "%24") + "$request_uri"
+		if allowed == nil {
+			allowed = c.HTTP.Request.Allowed
+		}
+		var err error
+		if f.CopyHeaders, err = c.HTTP.Response.Upstream.exact("allowed_upstream_headers"); err != nil {
+			return fail(err)
+		}
+		for _, h := range f.CopyHeaders {
+			if slices.Contains(authControlHeaders, strings.ToLower(h)) {
+				return fail(fmt.Errorf("allowed_upstream_headers must not have %q", h))
+			}
+		}
+	}
+	var err error
+	if f.RequestHeaders, err = allowed.exact("allowed_headers"); err != nil {
+		return fail(err)
+	}
+	if c.Body != nil {
+		if c.Body.Max == 0 {
+			return fail(fmt.Errorf("with_request_body needs max_request_bytes"))
+		}
+		f.MaxBody = strconv.FormatUint(uint64(c.Body.Max), 10)
+	}
+	// Envoy's default is 200ms.
+	d, err := time.ParseDuration(cmp.Or(timeout, "200ms"))
+	if err != nil || d < time.Millisecond {
+		return fail(fmt.Errorf("timeout %q is not supported", timeout))
+	}
+	f.Timeout = fmt.Sprintf("%dms", d.Milliseconds())
+	if cluster == "" {
+		return fail(fmt.Errorf("the service needs a cluster"))
+	}
+	if f.Upstream, err = b.envoyUpstream(cluster, clusters, ns); err != nil {
+		return fail(err)
+	}
+	return f, nil
+}
+
+// envoyCompressor is the compression policy of a compressor filter, added to
+// prev, that of the filters before it.
+func envoyCompressor(conf map[string]any, prev *model.CompressionPolicy) (*model.CompressionPolicy, error) {
+	fail := func(err error) (*model.CompressionPolicy, error) { return nil, fmt.Errorf("compressor: %w", err) }
+	resp, _ := conf["response_direction_config"].(map[string]any)
+	common, _ := resp["common_config"].(map[string]any)
+	lib, _ := conf["compressor_library"].(map[string]any)
+	if err := cmp.Or(only(conf, "compressor_library", "response_direction_config"), only(resp, "common_config"),
+		only(common, "min_content_length", "content_type")); err != nil {
+		return fail(err)
+	}
+	var c struct {
+		Min   *uint32  `json:"min_content_length"`
+		Types []string `json:"content_type"`
+	}
+	if err := decode(common, &c); err != nil {
+		return fail(err)
+	}
+	// Envoy's defaults.
+	out := &model.CompressionPolicy{MinLength: "30", Types: c.Types, Vary: true, Proxied: []string{"any"}, HTTP10: true}
+	if c.Min != nil {
+		out.MinLength = strconv.FormatUint(uint64(*c.Min), 10)
+	}
+	if len(c.Types) == 0 {
+		out.Types = []string{"application/javascript", "application/json", "application/xhtml+xml", "image/svg+xml", "text/css", "text/plain", "text/xml"}
+	}
+	if prev != nil {
+		if prev.MinLength != out.MinLength || !slices.Equal(prev.Types, out.Types) {
+			return fail(fmt.Errorf("several compressors need the same min_content_length and content_type"))
+		}
+		next := *prev
+		next.Encodings = slices.Clone(prev.Encodings)
+		out = &next
+	}
+	typ, l := typedConfig(lib["typed_config"])
+	encoding := ""
+	switch typ {
+	case "envoy.extensions.compression.gzip.compressor.v3.Gzip":
+		// Memory and window sizes change no result but the size.
+		encoding, out.GzipLevel = "gzip", 6
+		switch level, _ := l["compression_level"].(string); level {
+		case "", "DEFAULT_COMPRESSION":
+		case "BEST_SPEED":
+			out.GzipLevel = 1
+		case "BEST_COMPRESSION":
+			out.GzipLevel = 9
+		default:
+			n, err := strconv.ParseUint(strings.TrimPrefix(level, "COMPRESSION_LEVEL_"), 10, 32)
+			if err != nil {
+				return fail(fmt.Errorf("compression_level %s is not supported", level))
+			}
+			out.GzipLevel = uint32(n)
+		}
+	case "envoy.extensions.compression.brotli.compressor.v3.Brotli":
+		b := struct {
+			Quality uint32 `json:"quality"`
+		}{3}
+		if err := decode(l, &b); err != nil {
+			return fail(err)
+		}
+		encoding, out.BrotliLevel = "br", &b.Quality
+	case "envoy.extensions.compression.zstd.compressor.v3.Zstd":
+		z := struct {
+			Level uint32 `json:"compression_level"`
+		}{3}
+		if err := decode(l, &z); err != nil {
+			return fail(err)
+		}
+		encoding, out.ZstdLevel = "zstd", z.Level
+	default:
+		return fail(fmt.Errorf("compressor_library %q is not supported", typ))
+	}
+	if slices.Contains(out.Encodings, encoding) {
+		return fail(fmt.Errorf("a second %s compressor is not supported", encoding))
+	}
+	out.Encodings = append(out.Encodings, encoding)
+	return out, nil
+}
+
+// envoyCORS is a route's CorsPolicy.
+func envoyCORS(conf map[string]any) (*model.CORSPolicy, error) {
+	fail := func(err error) (*model.CORSPolicy, error) { return nil, fmt.Errorf("cors: %w", err) }
+	if err := only(conf, "allow_origin_string_match", "allow_methods", "allow_headers", "expose_headers", "max_age", "allow_credentials"); err != nil {
+		return fail(err)
+	}
+	var c struct {
+		Origins     []map[string]any `json:"allow_origin_string_match"`
+		Methods     string           `json:"allow_methods"`
+		Headers     string           `json:"allow_headers"`
+		Expose      string           `json:"expose_headers"`
+		MaxAge      string           `json:"max_age"`
+		Credentials bool             `json:"allow_credentials"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return fail(err)
+	}
+	origins, err := exactStrings(c.Origins, "allow_origin_string_match")
+	if err != nil {
+		return fail(err)
+	}
+	list := func(v string) []string {
+		return strings.FieldsFunc(v, func(r rune) bool { return r == ',' || r == ' ' })
+	}
+	out := &model.CORSPolicy{AllowOrigins: origins, AllowMethods: list(c.Methods), AllowHeaders: list(c.Headers),
+		ExposeHeaders: list(c.Expose), AllowCredentials: c.Credentials}
+	if c.MaxAge != "" {
+		n, err := strconv.ParseUint(c.MaxAge, 10, 31)
+		if err != nil {
+			return fail(fmt.Errorf("max_age %q is not supported", c.MaxAge))
+		}
+		out.MaxAge = fmt.Sprintf("%ds", n)
+	}
+	return out, nil
 }

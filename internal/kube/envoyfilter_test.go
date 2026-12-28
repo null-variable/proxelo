@@ -401,3 +401,98 @@ func TestEnvoyClusterEndpoints(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvoyFilterExtAuthz(t *testing.T) {
+	const cluster = `"outbound|80||api.shop.svc.cluster.local"`
+	grpc := `"grpc_service":{"envoy_grpc":{"cluster_name":` + cluster + `},"timeout":"0.5s"}`
+	http := `"http_service":{"path_prefix":"/check","server_uri":{"uri":"http://x","cluster":` + cluster + `,"timeout":"1s"},
+		"authorization_request":{"allowed_headers":{"patterns":[{"exact":"cookie"}]}},
+		"authorization_response":{"allowed_upstream_headers":{"patterns":[{"exact":"x-user"}]}}}`
+	for _, c := range []struct {
+		name, conf string
+		want       *model.ForwardAuthPolicy
+		deny       bool
+	}{
+		{"grpc", grpc + `,"with_request_body":{"max_request_bytes":1024}`,
+			&model.ForwardAuthPolicy{GRPC: true, Timeout: "500ms", MaxBody: "1024"}, false},
+		{"http", http + `,"failure_mode_allow":true`,
+			&model.ForwardAuthPolicy{URI: "/check$request_uri", Timeout: "1000ms", LimitHeaders: true, Original: true, PassDenial: true,
+				RequestHeaders: []string{"cookie"}, CopyHeaders: []string{"x-user"}, FailureModeAllow: true}, false},
+		{"unknown field", grpc + `,"deny_at_disable":{}`, nil, true},
+		{"partial body", grpc + `,"with_request_body":{"max_request_bytes":9,"allow_partial_message":true}`, nil, true},
+		{"no cluster", `"grpc_service":{"envoy_grpc":{"cluster_name":"none"}}`, nil, true},
+		{"no cluster, open", `"grpc_service":{"envoy_grpc":{"cluster_name":"none"}},"failure_mode_allow":true`, nil, false},
+		{"no service", `"stat_prefix":"x"`, nil, true},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(extAuthzType, ","+c.conf))
+		var got *model.ForwardAuthPolicy
+		deny := false
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			switch p := b.policies[id].Spec; p.Type {
+			case model.PolicyForwardAuth:
+				got = p.ForwardAuth
+			case model.PolicyAuthorization:
+				deny = slices.Equal(p.Authorization.Deny, []string{"true"})
+			}
+		}
+		if got != nil {
+			if b.upstreams[got.Upstream] == nil {
+				t.Errorf("%s: no upstream", c.name)
+			}
+			got.Upstream = ""
+		}
+		if !reflect.DeepEqual(got, c.want) || deny != c.deny {
+			t.Errorf("%s: %+v, deny %t", c.name, got, deny)
+		}
+		if problem := b.efProblems["shop/f"]; (problem == "") != (c.want != nil) {
+			t.Errorf("%s: problem %q", c.name, problem)
+		}
+	}
+}
+
+func TestEnvoyFilterCompressor(t *testing.T) {
+	filter := func(lib, more, common string) string {
+		return envoyHTTPFilter(compressorType, `,"compressor_library":{"name":"l","typed_config":{"@type":"type.googleapis.com/envoy.extensions.compression.`+
+			lib+`"`+more+`}},"response_direction_config":{"common_config":{`+common+`}}`)
+	}
+	const common = `"min_content_length":100,"content_type":["text/plain"]`
+	b, g, svc := envoyBuilder(t,
+		filter("brotli.compressor.v3.Brotli", `,"quality":4`, common),
+		filter("gzip.compressor.v3.Gzip", `,"compression_level":"BEST_COMPRESSION"`, common),
+		filter("zstd.compressor.v3.Zstd", ``, `"min_content_length":5`))
+	var got *model.CompressionPolicy
+	for _, id := range b.envoyFilters(g, svc, 80).policies {
+		if c := b.policies[id].Spec.Compression; c != nil {
+			got = c
+		}
+	}
+	if got == nil || !slices.Equal(got.Encodings, []string{"br", "gzip"}) || got.GzipLevel != 9 || *got.BrotliLevel != 4 ||
+		got.MinLength != "100" || !slices.Equal(got.Types, []string{"text/plain"}) {
+		t.Errorf("compression = %+v", got)
+	}
+	if problem := b.efProblems["shop/f"]; !strings.Contains(problem, "configPatches[2]: compressor: several") {
+		t.Errorf("problem = %q", problem)
+	}
+}
+
+func TestEnvoyCORS(t *testing.T) {
+	conf := func(s string) map[string]any {
+		var v map[string]any
+		if err := json.Unmarshal([]byte(s), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	got, err := envoyCORS(conf(`{"allow_origin_string_match":[{"exact":"https://a.example.com"}],"allow_methods":"GET, PUT","allow_headers":"x-a,x-b","max_age":"600","allow_credentials":true}`))
+	want := &model.CORSPolicy{AllowOrigins: []string{"https://a.example.com"}, AllowMethods: []string{"GET", "PUT"},
+		AllowHeaders: []string{"x-a", "x-b"}, MaxAge: "600s", AllowCredentials: true}
+	if err != nil || got.MaxAge != want.MaxAge || !slices.Equal(got.AllowOrigins, want.AllowOrigins) ||
+		!slices.Equal(got.AllowMethods, want.AllowMethods) || !slices.Equal(got.AllowHeaders, want.AllowHeaders) || !got.AllowCredentials {
+		t.Errorf("cors = %+v, %v", got, err)
+	}
+	for _, bad := range []string{`{"allow_origin_string_match":[{"prefix":"https://"}]}`, `{"max_age":"x"}`, `{"shadow_enabled":{}}`} {
+		if _, err := envoyCORS(conf(bad)); err == nil {
+			t.Errorf("%s is accepted", bad)
+		}
+	}
+}
