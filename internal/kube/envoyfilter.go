@@ -137,7 +137,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	var scripts []script
 	chain := envoyChain{{name: routerFilter}}
 	var merges []envoyMerge
-	clusters := map[string]envoyAddress{}
+	clusters := map[string]envoyAdded{}
 	var rates []envoyRate
 	var global *model.GlobalRateLimitPolicy
 	var globalFrom *envoyFilter
@@ -649,24 +649,35 @@ func (f *envoyFraction) percent() float64 {
 	return min(float64(f.Numerator)*100/per, 100)
 }
 
-// envoyAddress is where an added cluster sends.
-type envoyAddress struct {
-	host string
-	port int32
+// envoyAdded is a cluster a patch adds.
+type envoyAdded struct {
+	targets []envoyTarget
+	balance model.Algorithm
 }
 
-// envoyCluster is a CLUSTER to add: a name for one host.
-func envoyCluster(value map[string]any) (string, envoyAddress, error) {
-	// How it is resolved, balanced and spoken to follows from its use.
+type envoyTarget struct {
+	host   string
+	port   int32
+	weight uint32
+	backup bool
+}
+
+// envoyCluster is a CLUSTER to add, with its name.
+func envoyCluster(value map[string]any) (string, envoyAdded, error) {
+	var out envoyAdded
+	// How it is resolved and spoken to follows from its use.
 	if err := only(value, "name", "type", "connect_timeout", "lb_policy", "http2_protocol_options",
 		"typed_extension_protocol_options", "dns_lookup_family", "load_assignment"); err != nil {
-		return "", envoyAddress{}, err
+		return "", out, err
 	}
 	var c struct {
 		Name       string `json:"name"`
+		Policy     string `json:"lb_policy"`
 		Assignment struct {
 			Endpoints []struct {
-				LB []struct {
+				Priority uint32 `json:"priority"`
+				LB       []struct {
+					Weight   *uint32 `json:"load_balancing_weight"`
 					Endpoint struct {
 						Address struct {
 							Socket struct {
@@ -680,46 +691,73 @@ func envoyCluster(value map[string]any) (string, envoyAddress, error) {
 		} `json:"load_assignment"`
 	}
 	if err := decode(value, &c); err != nil {
-		return "", envoyAddress{}, err
+		return "", out, err
 	}
-	var out []envoyAddress
+	primary := false
 	for _, e := range c.Assignment.Endpoints {
+		if e.Priority > 1 {
+			return "", out, fmt.Errorf("a cluster's priorities can be 0 and 1, not %d", e.Priority)
+		}
 		for _, l := range e.LB {
-			a := l.Endpoint.Address.Socket
-			out = append(out, envoyAddress{a.Address, a.Port})
+			a, weight := l.Endpoint.Address.Socket, uint32(1)
+			if a.Address == "" || a.Port == 0 {
+				return "", out, fmt.Errorf("a cluster's endpoints need a socket_address")
+			}
+			if l.Weight != nil {
+				weight = *l.Weight
+			}
+			primary = primary || e.Priority == 0
+			out.targets = append(out.targets, envoyTarget{a.Address, a.Port, weight, e.Priority == 1})
 		}
 	}
-	if c.Name == "" || len(out) != 1 || out[0].host == "" || out[0].port == 0 {
-		return "", envoyAddress{}, fmt.Errorf("a cluster needs a name and one endpoint with a socket_address")
+	if c.Name == "" || !primary {
+		return "", out, fmt.Errorf("a cluster needs a name and an endpoint of priority 0")
 	}
-	return c.Name, out[0], nil
+	if len(out.targets) > 1 {
+		switch c.Policy {
+		case "", "ROUND_ROBIN":
+		case "LEAST_REQUEST":
+			out.balance = model.LeastConn
+		case "RANDOM":
+			out.balance = model.Random
+		default:
+			return "", out, fmt.Errorf("a cluster's lb_policy %s is not supported", c.Policy)
+		}
+	}
+	return c.Name, out, nil
 }
 
 // envoyUpstream is the upstream of a cluster: an added one, or one of
 // istiod's, such as "outbound|8081||ratelimit.default.svc.cluster.local".
-func (b *builder) envoyUpstream(name string, clusters map[string]envoyAddress, ns string) (string, error) {
-	addr, ok := clusters[name]
+func (b *builder) envoyUpstream(name string, clusters map[string]envoyAdded, ns string) (string, error) {
+	c, ok := clusters[name]
 	subset := ""
 	if parts := strings.Split(name, "|"); !ok && len(parts) == 4 && parts[0] == "outbound" {
 		port, err := strconv.ParseInt(parts[1], 10, 32)
-		addr, subset, ok = envoyAddress{parts[3], int32(port)}, parts[2], err == nil
+		c, subset, ok = envoyAdded{targets: []envoyTarget{{host: parts[3], port: int32(port)}}}, parts[2], err == nil
 	}
 	if !ok {
 		return "", fmt.Errorf("there is no cluster %s", name)
 	}
 	source := "EnvoyFilter cluster " + name
-	if key, ok := istioHost(addr.host, ns); ok {
+	first := c.targets[0]
+	if key, ok := istioHost(first.host, ns); ok && len(c.targets) == 1 {
 		sns, svc, _ := strings.Cut(key, "/")
-		id, problem := b.upstream([]backend{{ns: sns, name: svc, port: addr.port, weight: 1, subset: subset}}, source)
+		id, problem := b.upstream([]backend{{ns: sns, name: svc, port: first.port, weight: 1, subset: subset}}, source)
 		if problem != "" {
 			return "", fmt.Errorf("cluster %s: %s", name, problem)
 		}
 		return id, nil
 	}
-	at := netJoin(addr.host, addr.port)
-	u := &model.Upstream{Meta: meta(model.UpstreamKind, "envoy-"+addr.host, "upstream/envoy/"+at), Spec: model.UpstreamSpec{
-		Targets: []model.Target{{Address: at, Weight: 1}},
-	}}
+	// Several are reached by their names, as Envoy would, Services too.
+	spec := model.UpstreamSpec{Balancing: model.Balancing{Algorithm: c.balance}}
+	at := string(c.balance)
+	for _, t := range c.targets {
+		addr := netJoin(t.host, t.port)
+		spec.Targets = append(spec.Targets, model.Target{Address: addr, Weight: max(t.weight, 1), Backup: t.backup})
+		at += fmt.Sprintf(" %s=%d/%t", addr, t.weight, t.backup)
+	}
+	u := &model.Upstream{Meta: meta(model.UpstreamKind, "envoy-"+first.host, "upstream/envoy/"+at), Spec: spec}
 	if es := model.Validate(u); len(es) > 0 {
 		return "", fmt.Errorf("cluster %s: %w", name, es.Err())
 	}
@@ -730,7 +768,7 @@ func (b *builder) envoyUpstream(name string, clusters map[string]envoyAddress, n
 
 // envoyUpstreams are the upstreams of those names that are clusters, for a
 // plugin to call, and what is wrong with the others of istiod's form.
-func (b *builder) envoyUpstreams(names []string, clusters map[string]envoyAddress, ns string) (map[string]string, []string) {
+func (b *builder) envoyUpstreams(names []string, clusters map[string]envoyAdded, ns string) (map[string]string, []string) {
 	var out map[string]string
 	var problems []string
 	slices.Sort(names)
@@ -823,7 +861,7 @@ func envoyAction(a map[string]any) (model.RateLimitEntry, error) {
 
 // envoyGlobalLimit is a ratelimit filter without its descriptors, which are
 // the routes'.
-func (b *builder) envoyGlobalLimit(conf map[string]any, clusters map[string]envoyAddress, ns string) (*model.GlobalRateLimitPolicy, error) {
+func (b *builder) envoyGlobalLimit(conf map[string]any, clusters map[string]envoyAdded, ns string) (*model.GlobalRateLimitPolicy, error) {
 	if err := only(conf, "domain", "timeout", "failure_mode_deny", "rate_limited_status", "rate_limit_service"); err != nil {
 		return nil, fmt.Errorf("ratelimit: %w", err)
 	}

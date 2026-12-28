@@ -785,7 +785,8 @@ How Kubernetes objects map to Proxelo:
     istiod adds itself are not there to name. `rate_limits` of routes take the
     actions `request_headers`, `remote_address` and `generic_key`. `ratelimit`
     asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
-    or one a `CLUSTER` patch adds with a single endpoint; other `CLUSTER`
+    or one a `CLUSTER` patch adds, with endpoints of priority 0 and 1
+    and `ROUND_ROBIN`, `LEAST_REQUEST` or `RANDOM` between several; other `CLUSTER`
     operations do nothing on a waypoint in Istio either. Lua 5.1 scripts have headers, `respond`, the request and
     response body with `setBytes` (1 MiB at most), logging, `streamInfo`, dynamic metadata and `httpCall` to
     the same clusters, whose names must be in the script as whole strings, but

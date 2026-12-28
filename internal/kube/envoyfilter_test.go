@@ -2,6 +2,7 @@ package kube
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -357,4 +358,46 @@ func TestEnvoyFilterAppendActions(t *testing.T) {
 		t.Errorf("add = %+v", got)
 	}
 	checkPolicies(t, b)
+}
+
+func TestEnvoyClusterEndpoints(t *testing.T) {
+	at := func(host, more string) string {
+		return `{"endpoint":{"address":{"socket_address":{"address":"` + host + `","port_value":80}}}` + more + `}`
+	}
+	cluster := func(policy, endpoints string) map[string]any {
+		var v map[string]any
+		if err := json.Unmarshal([]byte(`{"name":"c","lb_policy":"`+policy+`","load_assignment":{"endpoints":[`+endpoints+`]}}`), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	two := `{"lb_endpoints":[` + at("a.example.com", `,"load_balancing_weight":3`) + `,` + at("api.shop.svc.cluster.local", "") + `]}`
+	b, _, _ := envoyBuilder(t)
+	name, c, err := envoyCluster(cluster("LEAST_REQUEST", two+`,{"priority":1,"lb_endpoints":[`+at("b.example.com", "")+`]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := b.envoyUpstream(name, map[string]envoyAdded{name: c}, "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u := b.upstreams[id].Spec
+	want := []model.Target{
+		{Address: "a.example.com:80", Weight: 3},
+		{Address: "api.shop.svc.cluster.local:80", Weight: 1},
+		{Address: "b.example.com:80", Weight: 1, Backup: true},
+	}
+	if !reflect.DeepEqual(u.Targets, want) || u.Balancing.Algorithm != model.LeastConn {
+		t.Errorf("upstream = %+v", u)
+	}
+	for _, bad := range []map[string]any{
+		cluster("RING_HASH", two),
+		cluster("", `{"priority":1,"lb_endpoints":[`+at("a", "")+`]}`),
+		cluster("", `{"priority":2,"lb_endpoints":[`+at("a", "")+`]}`),
+		cluster("", ""),
+	} {
+		if _, _, err := envoyCluster(bad); err == nil {
+			t.Errorf("%v is accepted", bad)
+		}
+	}
 }
