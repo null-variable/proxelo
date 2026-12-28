@@ -70,14 +70,16 @@ type effect struct {
 	tracer    *uint32
 	access    *snapshotv1.Access
 	bandwidth *snapshotv1.Bandwidth
+	shared    []*snapshotv1.SharedBandwidth
 	cors      *snapshotv1.Cors
 }
 
 // zones are the limit zones of the snapshot, one per policy, by policy ID.
 type zones struct {
-	rate  map[string]uint32
-	conn  map[string]uint32
-	cache map[string]uint32
+	rate      map[string]uint32
+	conn      map[string]uint32
+	bandwidth map[string]uint32
+	cache     map[string]uint32
 	// Module index by SHA-256.
 	wasm map[string]uint32
 }
@@ -193,6 +195,15 @@ func (st *site) effective(all []*model.Policy) effect {
 		case model.PolicyBandwidth:
 			if b := p.Spec.Bandwidth; b != nil {
 				rate, _ := model.ParseSize(b.Rate)
+				if b.Shared != "" {
+					zone := st.bandwidthZone(p.ID, rate)
+					if !slices.ContainsFunc(e.shared, func(s *snapshotv1.SharedBandwidth) bool { return s.Zone == zone }) {
+						e.shared = append(e.shared, &snapshotv1.SharedBandwidth{
+							Zone: zone, Request: b.Shared != "response", Response: b.Shared != "request",
+						})
+					}
+					continue
+				}
 				after, _ := model.ParseSize(b.After)
 				e.bandwidth = &snapshotv1.Bandwidth{Rate: rate, After: after}
 			}
@@ -327,6 +338,18 @@ func (st *site) rateZone(p *model.Policy) (uint32, bool) {
 	st.snap.RateZones = append(st.snap.RateZones, z)
 	st.zones.rate[p.ID] = i
 	return i, true
+}
+
+// bandwidthZone returns the index of the shared rate of policy id, adding it
+// on first use.
+func (st *site) bandwidthZone(id string, rate uint64) uint32 {
+	if i, ok := st.zones.bandwidth[id]; ok {
+		return i
+	}
+	i := uint32(len(st.snap.BandwidthZones))
+	st.snap.BandwidthZones = append(st.snap.BandwidthZones, &snapshotv1.BandwidthZone{Id: id, Rate: rate})
+	st.zones.bandwidth[id] = i
+	return i
 }
 
 // connZone returns the index of p's connection zone, adding it on first use.

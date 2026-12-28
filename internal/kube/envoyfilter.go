@@ -38,6 +38,7 @@ const (
 	extAuthzType     = "envoy.extensions.filters.http.ext_authz.v3.ExtAuthz"
 	compressorType   = "envoy.extensions.filters.http.compressor.v3.Compressor"
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
+	bandwidthType    = "envoy.extensions.filters.http.bandwidth_limit.v3.BandwidthLimit"
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
 	transcoderType   = "envoy.extensions.filters.http.grpc_json_transcoder.v3.GrpcJsonTranscoder"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
@@ -163,7 +164,12 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		guard bool
 	}
 	var scripts []script
-	var routeKeys, routeToMetadata map[string]any
+	var routeKeys, routeToMetadata, routeBandwidth map[string]any
+	type bandwidth struct {
+		from *envoyFilter
+		pol  *model.BandwidthPolicy
+	}
+	var bandwidths []bandwidth
 	// The routes' metadata by the name of the filter it is for.
 	metadata := map[string]map[string]any{}
 	chain := envoyChain{{name: routerFilter}}
@@ -247,6 +253,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 							routeKeys = conf
 						case toMetadataType:
 							routeToMetadata = conf
+						case bandwidthType:
+							routeBandwidth = conf
 						case corsPolicyType:
 							c, err := envoyCORS(conf)
 							warn(err)
@@ -366,6 +374,16 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				ms = append(ms, mutation{e.from, model.HeadersPolicy{Response: o}})
 			}
 			after = append(ms, after...)
+		case bandwidthType:
+			// A route's settings replace the filter's.
+			conf := e.conf
+			if routeBandwidth != nil {
+				conf = routeBandwidth
+			}
+			var bw *model.BandwidthPolicy
+			if bw, err = envoyBandwidth(conf); bw != nil {
+				bandwidths = append(bandwidths, bandwidth{e.from, bw})
+			}
 		case bufferFilterType:
 			var n uint32
 			if n, err = envoyBuffer(e.conf); err == nil && (out.maxBody == 0 || n < out.maxBody) {
@@ -442,6 +460,11 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 		if err != nil {
 			b.warnEnvoy(l.from, "local_ratelimit: "+err.Error())
+		}
+	}
+	for i, l := range bandwidths {
+		if err := add("bandwidth"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: l.pol}); err != nil {
+			b.warnEnvoy(l.from, "bandwidth_limit: "+err.Error())
 		}
 	}
 	// Without rate_limits the filter has nothing to ask about.
@@ -1016,6 +1039,56 @@ func (b *builder) envoyMutations(v any, resp bool) ([]model.HeaderOps, error) {
 		}
 	}
 	return out, nil
+}
+
+// envoyBandwidth is the shared rate of a bandwidth_limit filter, nil when it
+// is off. An error beside a policy names a setting that was left out.
+func envoyBandwidth(conf map[string]any) (*model.BandwidthPolicy, error) {
+	fail := func(err error) (*model.BandwidthPolicy, error) {
+		return nil, fmt.Errorf("bandwidth_limit: %w", err)
+	}
+	var c struct {
+		Mode any `json:"enable_mode"`
+		// Protobuf JSON writes 64-bit numbers as strings too.
+		Kbps    json.Number `json:"limit_kbps"`
+		Enabled *struct {
+			Default *bool `json:"default_value"`
+		} `json:"runtime_enabled"`
+		Trailers bool `json:"enable_response_trailers"`
+	}
+	// How often waiting bodies go on does not change the rate.
+	if err := cmp.Or(only(conf, "stat_prefix", "enable_mode", "limit_kbps", "fill_interval", "runtime_enabled",
+		"enable_response_trailers", "response_trailer_prefix"), decode(conf, &c)); err != nil {
+		return fail(err)
+	}
+	var shared string
+	switch c.Mode {
+	case nil, "DISABLED", 0.0:
+		return nil, nil
+	case "REQUEST", 1.0:
+		shared = "request"
+	case "RESPONSE", 2.0:
+		shared = "response"
+	case "REQUEST_AND_RESPONSE", 3.0:
+		shared = "both"
+	default:
+		return fail(fmt.Errorf("enable_mode %v is not supported", c.Mode))
+	}
+	if c.Enabled != nil && c.Enabled.Default != nil && !*c.Enabled.Default {
+		return nil, nil
+	}
+	if c.Kbps == "" {
+		return fail(fmt.Errorf("limit_kbps is required"))
+	}
+	kbps, err := strconv.ParseUint(c.Kbps.String(), 10, 64)
+	if err != nil || kbps == 0 {
+		return fail(fmt.Errorf("limit_kbps %s is not a positive whole number", c.Kbps))
+	}
+	pol := &model.BandwidthPolicy{Rate: strconv.FormatUint(kbps, 10) + "k", Shared: shared}
+	if c.Trailers {
+		return pol, fmt.Errorf("bandwidth_limit: enable_response_trailers is not supported; the limit applies without them")
+	}
+	return pol, nil
 }
 
 // envoyBuffer is the request body limit of a buffer filter, in bytes.

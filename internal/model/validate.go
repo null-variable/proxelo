@@ -766,6 +766,15 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 				es.add("spec.bandwidth.after", "must be a size such as \"500k\"")
 			}
 		}
+		switch b.Shared {
+		case "":
+		case "request", "response", "both":
+			if b.After != "" {
+				es.add("spec.bandwidth.after", "must be empty with shared")
+			}
+		default:
+			es.add("spec.bandwidth.shared", "must be one of request, response, both")
+		}
 	case PolicyIPAccess:
 		if len(s.IPAccess.Rules) == 0 {
 			es.add("spec.ipAccess.rules", "at least one rule is required")

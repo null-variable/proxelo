@@ -567,6 +567,33 @@ func TestEnvoyHeaderMutation(t *testing.T) {
 	}
 }
 
+func TestEnvoyBandwidth(t *testing.T) {
+	for _, c := range []struct {
+		conf, rate, shared, problem string
+	}{
+		{`,"enable_mode":"REQUEST_AND_RESPONSE","limit_kbps":500,"fill_interval":"0.1s"`, "500k", "both", ""},
+		{`,"enable_mode":"REQUEST","limit_kbps":"64"`, "64k", "request", ""},
+		{`,"enable_mode":"RESPONSE","limit_kbps":1,"enable_response_trailers":true`, "1k", "response", "enable_response_trailers"},
+		{`,"limit_kbps":1`, "", "", ""},
+		{`,"enable_mode":"RESPONSE","limit_kbps":1,"runtime_enabled":{"default_value":false}`, "", "", ""},
+		{`,"enable_mode":"RESPONSE"`, "", "", "limit_kbps is required"},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(bandwidthType, c.conf))
+		var rate, shared string
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			if p := b.policies[id].Spec.Bandwidth; p != nil {
+				rate, shared = p.Rate, p.Shared
+			}
+		}
+		if rate != c.rate || shared != c.shared {
+			t.Errorf("%s: rate %q shared %q", c.conf, rate, shared)
+		}
+		if got := b.efProblems["shop/f"]; (got == "") != (c.problem == "") || !strings.Contains(got, c.problem) {
+			t.Errorf("%s: problem %q", c.conf, got)
+		}
+	}
+}
+
 func TestEnvoyBuffer(t *testing.T) {
 	b, g, svc := envoyBuilder(t, envoyHTTPFilter(bufferFilterType, `,"max_request_bytes":2048`), envoyHTTPFilter(bufferFilterType, `,"max_request_bytes":1024`))
 	if got := b.envoyFilters(g, svc, 80).maxBody; got != 1024 {

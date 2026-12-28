@@ -245,7 +245,8 @@ A response from the cache is served as the upstream sent it, without the
 plugin's changes. `upstreams` maps the names the plugin calls over HTTP
 (`proxy_http_call`) to upstreams; it reaches nothing else. An answer may have
 1 MiB. Both name an uploaded module by its SHA-256 and can fail open. `bandwidth` throttles response bodies (limit_rate,
-limit_rate_after), and `realIp`, on sites, takes the client address from a
+limit_rate_after), or with `shared` (`request`, `response` or `both`) divides
+one rate per proxy among all requests under the policy, and `realIp`, on sites, takes the client address from a
 header set by trusted proxies. Refusals go through the error pages.
 
 ### Caching
@@ -799,6 +800,8 @@ How Kubernetes objects map to Proxelo:
     `compressor` (gzip, brotli, zstd; responses only), `header_mutation`
     (headers, not trailers or query parameters), `buffer` (the smallest
     `max_request_bytes`; without one, request bodies have no limit),
+    `bandwidth_limit` (one rate per proxy for the Service's port; a route's
+    settings replace the filter's; no response trailers),
     `grpc_json_transcoder` (for gRPC ports; `proto_descriptor_bin` only, and
     `reject_unknown_method` and `reject_unknown_query_parameters` only
     together unless unknown parameters are ignored),

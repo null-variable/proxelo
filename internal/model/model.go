@@ -2206,12 +2206,17 @@ type ConnLimitPolicy struct {
 }
 
 // BandwidthPolicy is nginx limit_rate and limit_rate_after: the response
-// body rate of each request. The closest policy applies.
+// body rate of each request. The closest policy applies. With shared, all
+// requests under the policy divide one rate per proxy instead, and every
+// such policy applies.
 type BandwidthPolicy struct {
 	// Such as "100k" or "1m" bytes per second.
 	Rate string `json:"rate"`
-	// Sent at full speed first, such as "500k".
+	// Sent at full speed first, such as "500k". Not with shared.
 	After string `json:"after,omitempty"`
+	// The bodies that divide the rate: "request", "response" or "both".
+	// Empty: the rate is for each response.
+	Shared string `json:"shared,omitempty"`
 }
 
 // IPAccessPolicy is nginx allow and deny. Rules of all policies that apply

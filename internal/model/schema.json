@@ -381,20 +381,25 @@
     },
     "BandwidthPolicy": {
       "type": "object",
-      "description": "BandwidthPolicy is nginx limit_rate and limit_rate_after: the response body rate of each request. The closest policy applies.",
+      "description": "BandwidthPolicy is nginx limit_rate and limit_rate_after: the response body rate of each request. The closest policy applies. With shared, all requests under the policy divide one rate per proxy instead, and every such policy applies.",
       "properties": {
         "after": {
           "type": "string",
-          "description": "Sent at full speed first, such as \"500k\"."
+          "description": "Sent at full speed first, such as \"500k\". Not with shared."
         },
         "rate": {
           "type": "string",
           "description": "Such as \"100k\" or \"1m\" bytes per second."
+        },
+        "shared": {
+          "type": "string",
+          "description": "The bodies that divide the rate: \"request\", \"response\" or \"both\". Empty: the rate is for each response."
         }
       },
       "x-order": [
         "rate",
-        "after"
+        "after",
+        "shared"
       ],
       "required": [
         "rate"

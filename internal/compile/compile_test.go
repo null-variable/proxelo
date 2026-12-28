@@ -436,10 +436,11 @@ func TestCompileAccessPolicies(t *testing.T) {
 			LimitHeaders: true, RequestHeaders: []string{"X-Token"}, MaxBody: "1k", FailureModeAllow: true, Original: true, PassDenial: true,
 		}}),
 		pol("pol_bw", model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "100k", After: "1m"}}),
+		pol("pol_share", model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "1m", Shared: "request"}}),
 		pol("pol_real", model.PolicySpec{Type: model.PolicyRealIP, RealIP: &model.RealIPPolicy{From: []string{"10.0.0.0/8"}, Header: "X-Forwarded-For", Recursive: true}}),
 	}
 	cfg.Sites[0].Spec.Policies = []string{"pol_real", "pol_rate", "pol_deny"}
-	cfg.Routes[0].Spec.Policies = []string{"pol_rate", "pol_conn", "pol_auth", "pol_fwd", "pol_bw"}
+	cfg.Routes[0].Spec.Policies = []string{"pol_rate", "pol_conn", "pol_auth", "pol_fwd", "pol_bw", "pol_share"}
 	snap, err := Compile(cfg, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -480,6 +481,12 @@ func TestCompileAccessPolicies(t *testing.T) {
 	if b := api.GetBandwidth(); b.GetRate() != 100*1024 || b.GetAfter() != 1024*1024 {
 		t.Fatalf("bandwidth = %v", b)
 	}
+	if z := snap.GetBandwidthZones(); len(z) != 1 || z[0].GetId() != "pol_share" || z[0].GetRate() != 1024*1024 {
+		t.Fatalf("bandwidth zones = %v", z)
+	}
+	if s := api.GetSharedBandwidths(); len(s) != 1 || s[0].GetZone() != 0 || !s[0].GetRequest() || s[0].GetResponse() {
+		t.Fatalf("shared bandwidths = %v", s)
+	}
 	if ra := root.GetAccess(); len(ra.GetRules()) != 2 || ra.GetBasicAuth() != nil || root.GetBandwidth() != nil {
 		t.Fatalf("root access = %v", ra)
 	}
@@ -510,6 +517,8 @@ func TestValidateAccessPolicies(t *testing.T) {
 		{Type: model.PolicyRateLimit, RateLimit: &model.RateLimitPolicy{Rate: "10r/s", Burst: 1, Delay: 2}},
 		{Type: model.PolicyConnLimit, ConnLimit: &model.ConnLimitPolicy{}},
 		{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "0"}},
+		{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "1k", Shared: "all"}},
+		{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "1k", After: "1k", Shared: "both"}},
 		{Type: model.PolicyIPAccess, IPAccess: &model.IPAccessPolicy{Rules: []model.IPRule{{Action: "allow", From: "10.0.0.0/33"}}}},
 		{Type: model.PolicyBasicAuth, BasicAuth: &model.BasicAuthPolicy{Realm: "r", Users: []model.BasicUser{{Name: "a", Hash: "plain"}}}},
 		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", URI: "check"}},
