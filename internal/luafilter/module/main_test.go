@@ -70,6 +70,29 @@ end`)
 	}
 }
 
+func TestDynamicMetadata(t *testing.T) {
+	host := start(t, `
+function envoy_on_request(h)
+  local m = h:streamInfo():dynamicMetadata()
+  h:headers():add("x-none", tostring(m:get("nope")))
+  m:set("ns", "list", {"a", {b = true}})
+  m:set("ns", "n", 7)
+  local ns = m:get("ns")
+  h:headers():add("x-got", ns.list[1] .. tostring(ns.list[2].b) .. ns.n)
+  h:headers():add("x-bad", tostring(pcall(m.set, m, "ns", "f", print)))
+end`)
+	id := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+	hs := host.GetCurrentRequestHeaders(id)
+	if got := values(hs, "x-none") + " " + values(hs, "x-got") + " " + values(hs, "x-bad"); got != "nil atrue7 false" {
+		t.Errorf("got %q; %v", got, host.GetErrorLogs())
+	}
+	// Where the filters that follow find it.
+	if v, err := host.GetProperty(dynamicMetadata); string(v) != `{"ns":{"list":["a",{"b":true}],"n":7}}` {
+		t.Errorf("shared: %s, %v", v, err)
+	}
+}
+
 func TestRouteMetadata(t *testing.T) {
 	const script = `
 function envoy_on_request(h)

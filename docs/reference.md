@@ -805,6 +805,8 @@ How Kubernetes objects map to Proxelo:
     `csrf`, `api_key_auth` (with a route's own settings; inline keys only) and
     `health_check` (without `pass_through_mode`, which does nothing here), where
     `csrf` and `api_key_auth` refuse every request when they cannot be converted,
+    `header_to_metadata` (strings and numbers, for the `lua` filters after it;
+    a route's rules replace the filter's),
     `basic_auth` (inline `{SHA}` users; refuses every request when it cannot be
     converted; without `realm` it is the Service's address), `wasm` (modules at a
     remote `uri`, fetched directly, and otherwise as WasmPlugins, the annotations

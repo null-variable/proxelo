@@ -67,7 +67,7 @@ func (p *plugin) OnPluginStart(int) types.OnPluginStartStatus {
 }
 
 func (p *plugin) NewHttpContext(uint32) types.HttpContext {
-	return &stream{p: p, metadata: p.l.NewTable()}
+	return &stream{p: p}
 }
 
 // load runs the script, which defines its functions.
@@ -96,8 +96,7 @@ func (p *plugin) load(script string) error {
 	p.l.SetGlobal("os", clock)
 	// For the scripts the control plane writes.
 	regexps := map[string]*regexp.Regexp{}
-	p.l.SetGlobal("regexFullMatch", p.l.NewFunction(func(l *lua.LState) int {
-		s, expr := l.CheckString(1), l.CheckString(2)
+	compiled := func(l *lua.LState, expr string) *regexp.Regexp {
 		re := regexps[expr]
 		if re == nil {
 			var err error
@@ -106,7 +105,23 @@ func (p *plugin) load(script string) error {
 			}
 			regexps[expr] = re
 		}
-		l.Push(lua.LBool(re.MatchString(s)))
+		return re
+	}
+	p.l.SetGlobal("regexFullMatch", p.l.NewFunction(func(l *lua.LState) int {
+		l.Push(lua.LBool(compiled(l, l.CheckString(2)).MatchString(l.CheckString(1))))
+		return 1
+	}))
+	p.l.SetGlobal("regexReplace", p.l.NewFunction(func(l *lua.LState) int {
+		l.Push(lua.LString(compiled(l, l.CheckString(2)).ReplaceAllString(l.CheckString(1), l.CheckString(3))))
+		return 1
+	}))
+	// nil for what is not base64.
+	p.l.SetGlobal("base64Decode", p.l.NewFunction(func(l *lua.LState) int {
+		if v, err := base64.StdEncoding.DecodeString(l.CheckString(1)); err == nil {
+			l.Push(lua.LString(v))
+		} else {
+			l.Push(lua.LNil)
+		}
 		return 1
 	}))
 	p.l.SetGlobal("print", p.l.NewFunction(func(l *lua.LState) int {
@@ -207,7 +222,6 @@ type stream struct {
 	// does not hold the response up.
 	untilTrailers bool
 	trailers      lua.LValue
-	metadata      *lua.LTable
 }
 
 func (s *stream) OnHttpRequestHeaders(_ int, end bool) types.Action {
@@ -641,22 +655,80 @@ var infoMethods = map[string]lua.LGFunction{
 	},
 }
 
-// metadataMethods keep values from the request to the response.
+// dynamicMetadata is the property the filters of a request share, in JSON.
+var dynamicMetadata = []string{"dynamic_metadata"}
+
+func readMetadata(l *lua.LState) map[string]map[string]any {
+	m := map[string]map[string]any{}
+	v, err := proxywasm.GetProperty(dynamicMetadata)
+	if errors.Is(err, types.ErrorStatusNotFound) {
+		return m
+	}
+	check(l, err)
+	check(l, json.Unmarshal(v, &m))
+	return m
+}
+
+// metadataMethods keep values from the request to the response, and for the
+// filters that follow.
 var metadataMethods = map[string]lua.LGFunction{
 	"get": func(l *lua.LState) int {
-		l.Push(self[*stream](l).metadata.RawGetString(l.CheckString(2)))
+		if ns, ok := readMetadata(l)[l.CheckString(2)]; ok {
+			l.Push(value(l, ns))
+		} else {
+			l.Push(lua.LNil)
+		}
 		return 1
 	},
 	"set": func(l *lua.LState) int {
-		m, name := self[*stream](l).metadata, l.CheckString(2)
-		t, ok := m.RawGetString(name).(*lua.LTable)
-		if !ok {
-			t = l.NewTable()
-			m.RawSetString(name, t)
+		m, name := readMetadata(l), l.CheckString(2)
+		if m[name] == nil {
+			m[name] = map[string]any{}
 		}
-		t.RawSetString(l.CheckString(3), l.CheckAny(4))
+		v, err := plain(l.CheckAny(4), 0)
+		check(l, err)
+		m[name][l.CheckString(3)] = v
+		conf, err := json.Marshal(m)
+		check(l, err)
+		check(l, proxywasm.SetProperty(dynamicMetadata, conf))
 		return 0
 	},
+}
+
+// plain is v as JSON has it, the reverse of value.
+func plain(v lua.LValue, depth int) (any, error) {
+	if depth > 32 {
+		return nil, errors.New("metadata is nested too deeply")
+	}
+	switch v := v.(type) {
+	case *lua.LNilType:
+		return nil, nil
+	case lua.LString:
+		return string(v), nil
+	case lua.LNumber:
+		return float64(v), nil
+	case lua.LBool:
+		return bool(v), nil
+	case *lua.LTable:
+		var err error
+		if n := v.Len(); n > 0 {
+			list := make([]any, n)
+			for i := range list {
+				if list[i], err = plain(v.RawGetInt(i+1), depth+1); err != nil {
+					return nil, err
+				}
+			}
+			return list, nil
+		}
+		m := map[string]any{}
+		v.ForEach(func(k, e lua.LValue) {
+			if err == nil {
+				m[k.String()], err = plain(e, depth+1)
+			}
+		})
+		return m, err
+	}
+	return nil, errors.New("metadata cannot hold a " + v.Type().String())
 }
 
 // routeMetadata is what the route's metadata has for the filter.

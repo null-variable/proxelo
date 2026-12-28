@@ -25,3 +25,18 @@ end`)))
 		}
 	}
 }
+
+func TestRegexReplaceAndBase64(t *testing.T) {
+	host := start(t, `
+function envoy_on_request(h)
+  local hs = h:headers()
+  hs:add("x-got", regexReplace("/a/b", "^/([^/]+)/(.*)$", "${2}-${1}$$") .. regexReplace("no", "x", "y"))
+  hs:add("x-decoded", tostring(base64Decode("aGk=")) .. tostring(base64Decode("?")))
+end`)
+	id := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+	hs := host.GetCurrentRequestHeaders(id)
+	if got := values(hs, "x-got") + " " + values(hs, "x-decoded"); got != "b-a$no hinil" {
+		t.Errorf("got %q; %v", got, host.GetErrorLogs())
+	}
+}

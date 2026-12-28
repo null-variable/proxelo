@@ -934,6 +934,12 @@ func TestEnvoyFilterScripts(t *testing.T) {
 		{"keys twice", apiKeyType, `,"credentials":[{"key":"k","client":"a"},{"key":"k","client":"b"}],"key_sources":[{"query":"key"}]`, "deny", "given twice"},
 		{"health", healthFilterType, `,"pass_through_mode":false,"headers":[{"name":":path","string_match":{"exact":"/healthz"}}]`, `hs:get(":path") == "/healthz"`, ""},
 		{"health passes", healthFilterType, `,"pass_through_mode":true`, "", ""},
+		{"metadata", toMetadataType, `,"request_rules":[{"header":"X-Id","on_header_present":{"key":"id","regex_value_rewrite":{"pattern":{"regex":"^(a+)$"},"substitution":"\\1$"}},"remove":true}]`,
+			`{name = "x-id", cookie = false, remove = true, present = {ns = "envoy.filters.http.header_to_metadata", key = "id", value = "", number = false, base64 = false, regex = "^(a+)$", to = "${1}$$"}}`, ""},
+		{"metadata without rules", toMetadataType, `,"stat_prefix":"a"`, "", ""},
+		{"metadata without a value", toMetadataType, `,"request_rules":[{"header":"a","on_header_missing":{"key":"k"}}]`, "", "on_header_missing needs a value"},
+		{"metadata of protobuf", toMetadataType, `,"request_rules":[{"header":"a","on_header_present":{"key":"k","type":"PROTOBUF_VALUE"}}]`, "", "PROTOBUF_VALUE"},
+		{"metadata group", toMetadataType, `,"request_rules":[{"header":"a","on_header_present":{"key":"k","regex_value_rewrite":{"pattern":{"regex":"a"},"substitution":"\\1"}}}]`, "", "substitution"},
 		{"health clusters", healthFilterType, `,"pass_through_mode":false,"cluster_min_healthy_percentages":{}`, "", "cluster_min_healthy_percentages"},
 	} {
 		b, g, svc := envoyBuilder(t, envoyHTTPFilter(c.typ, c.conf))

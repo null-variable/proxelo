@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"cmp"
 	"fmt"
 	"regexp"
 	"slices"
@@ -15,6 +16,7 @@ const (
 	apiKeyType       = "envoy.extensions.filters.http.api_key_auth.v3.ApiKeyAuth"
 	apiKeyRouteType  = "envoy.extensions.filters.http.api_key_auth.v3.ApiKeyAuthPerRoute"
 	healthFilterType = "envoy.extensions.filters.http.health_check.v3.HealthCheck"
+	toMetadataType   = "envoy.extensions.filters.http.header_to_metadata.v3.Config"
 )
 
 // guarded runs check, which returns a status and body to refuse with. An
@@ -360,3 +362,186 @@ func envoyHealth(conf map[string]any) (string, error) {
 end
 `, nil
 }
+
+type envoyMetadataValue struct {
+	Namespace string `json:"metadata_namespace"`
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+	Type      string `json:"type"`
+	Encode    string `json:"encode"`
+	Rewrite   *struct {
+		Pattern struct {
+			Regex string `json:"regex"`
+		} `json:"pattern"`
+		Substitution string `json:"substitution"`
+	} `json:"regex_value_rewrite"`
+}
+
+// lua writes v as a table.
+func (v *envoyMetadataValue) lua() (string, error) {
+	if v.Key == "" {
+		return "", fmt.Errorf("a key is missing")
+	}
+	if v.Type != "" && v.Type != "STRING" && v.Type != "NUMBER" {
+		return "", fmt.Errorf("type %s is not supported", v.Type)
+	}
+	if v.Encode != "" && v.Encode != "NONE" && v.Encode != "BASE64" {
+		return "", fmt.Errorf("encode %s is not supported", v.Encode)
+	}
+	out := fmt.Sprintf("{ns = %s, key = %s, value = %s, number = %t, base64 = %t",
+		luaString(cmp.Or(v.Namespace, "envoy.filters.http.header_to_metadata")), luaString(v.Key), luaString(v.Value),
+		v.Type == "NUMBER", v.Encode == "BASE64")
+	if r := v.Rewrite; r != nil {
+		re, err := regexp.Compile(r.Pattern.Regex)
+		if err != nil || r.Pattern.Regex == "" {
+			return "", fmt.Errorf("regex %q is not valid", r.Pattern.Regex)
+		}
+		if v.Value != "" {
+			return "", fmt.Errorf("value and regex_value_rewrite exclude each other")
+		}
+		to, err := goSubstitution(r.Substitution, re.NumSubexp())
+		if err != nil {
+			return "", err
+		}
+		out += fmt.Sprintf(", regex = %s, to = %s", luaString(r.Pattern.Regex), luaString(to))
+	}
+	return out + "}", nil
+}
+
+// goSubstitution is an RE2 substitution, with \1 for a group, as Go has it.
+func goSubstitution(s string, groups int) (string, error) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		switch c := s[i]; {
+		case c == '$':
+			b.WriteString("$$")
+		case c != '\\':
+			b.WriteByte(c)
+		case i+1 < len(s) && s[i+1] == '\\':
+			b.WriteByte('\\')
+			i++
+		case i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' && int(s[i+1]-'0') <= groups:
+			fmt.Fprintf(&b, "${%c}", s[i+1])
+			i++
+		default:
+			return "", fmt.Errorf("substitution %q is not valid", s)
+		}
+	}
+	return b.String(), nil
+}
+
+// envoyToMetadata writes a header_to_metadata filter; "" without rules.
+func envoyToMetadata(conf map[string]any) (string, error) {
+	out, err := metadataRules(conf)
+	if err != nil {
+		return "", fmt.Errorf("header_to_metadata: %w", err)
+	}
+	return out, nil
+}
+
+func metadataRules(conf map[string]any) (string, error) {
+	if err := only(conf, "request_rules", "response_rules", "stat_prefix"); err != nil {
+		return "", err
+	}
+	var b strings.Builder
+	for _, side := range []string{"request", "response"} {
+		rules, _ := conf[side+"_rules"].([]any)
+		if len(rules) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "function envoy_on_%s(h) apply(h, {\n", side)
+		for _, v := range rules {
+			m, _ := v.(map[string]any)
+			if err := only(m, "header", "cookie", "on_header_present", "on_header_missing", "remove"); err != nil {
+				return "", err
+			}
+			var r struct {
+				Header  string              `json:"header"`
+				Cookie  string              `json:"cookie"`
+				Present *envoyMetadataValue `json:"on_header_present"`
+				Missing *envoyMetadataValue `json:"on_header_missing"`
+				Remove  bool                `json:"remove"`
+			}
+			if err := decode(m, &r); err != nil {
+				return "", err
+			}
+			switch {
+			case (r.Header == "") == (r.Cookie == ""):
+				return "", fmt.Errorf("a rule needs either header or cookie")
+			case r.Present == nil && r.Missing == nil:
+				return "", fmt.Errorf("a rule needs on_header_present or on_header_missing")
+			case r.Missing != nil && r.Missing.Value == "":
+				return "", fmt.Errorf("on_header_missing needs a value")
+			case r.Cookie != "" && r.Remove:
+				return "", fmt.Errorf("remove is not supported for a cookie")
+			}
+			fmt.Fprintf(&b, "  {name = %s, cookie = %t, remove = %t",
+				luaString(cmp.Or(r.Cookie, strings.ToLower(r.Header))), r.Cookie != "", r.Remove)
+			for _, e := range []struct {
+				name string
+				v    *envoyMetadataValue
+			}{{"present", r.Present}, {"missing", r.Missing}} {
+				if e.v == nil {
+					continue
+				}
+				t, err := e.v.lua()
+				if err != nil {
+					return "", err
+				}
+				fmt.Fprintf(&b, ", %s = %s", e.name, t)
+			}
+			b.WriteString("},\n")
+		}
+		b.WriteString("}) end\n")
+	}
+	if b.Len() == 0 {
+		return "", nil
+	}
+	return toMetadataScript + b.String(), nil
+}
+
+// toMetadataScript leaves out, as Envoy does, values that are empty, too long
+// or not of their type.
+const toMetadataScript = `
+local function cookie(hs, name)
+  for p in string.gmatch(hs:get("cookie") or "", "[^;]+") do
+    local k, v = string.match(p, "^%s*([^=]*)=(.-)%s*$")
+    if k == name then
+      v = string.match(v, '^"(.*)"$') or v
+      if v ~= "" then return v end
+      return nil
+    end
+  end
+end
+local function put(h, to, v)
+  if to.value ~= "" then
+    v = to.value
+  elseif to.regex then
+    v = regexReplace(v, to.regex, to.to)
+  end
+  if v == "" or #v >= 8192 then return end
+  if to.base64 then v = base64Decode(v) end
+  if v and to.number then
+    v = tonumber(v)
+    if v and v - v ~= 0 then v = nil end
+  end
+  if v == nil then
+    h:logDebug("header_to_metadata: no value for " .. to.key)
+    return
+  end
+  h:streamInfo():dynamicMetadata():set(to.ns, to.key, v)
+end
+local function apply(h, rules)
+  local hs = h:headers()
+  for _, r in ipairs(rules) do
+    local v
+    if r.cookie then v = cookie(hs, r.name) else v = hs:get(r.name) end
+    if v == nil then
+      if r.missing then put(h, r.missing, "") end
+    elseif r.present then
+      put(h, r.present, v)
+      if r.remove then hs:remove(r.name) end
+    end
+  end
+end
+`

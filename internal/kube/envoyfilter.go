@@ -163,7 +163,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		guard bool
 	}
 	var scripts []script
-	var routeKeys map[string]any
+	var routeKeys, routeToMetadata map[string]any
 	// The routes' metadata by the name of the filter it is for.
 	metadata := map[string]map[string]any{}
 	chain := envoyChain{{name: routerFilter}}
@@ -245,6 +245,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 							routeLimit = &limit{f, conf}
 						case apiKeyRouteType:
 							routeKeys = conf
+						case toMetadataType:
+							routeToMetadata = conf
 						case corsPolicyType:
 							c, err := envoyCORS(conf)
 							warn(err)
@@ -301,20 +303,28 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				}
 				scripts = append(scripts, script{from: e.from, name: e.name, code: code, upstreams: ups})
 			}
-		case csrfFilterType, apiKeyType, healthFilterType:
+		case csrfFilterType, apiKeyType, healthFilterType, toMetadataType:
 			var code string
+			guard := e.typ == csrfFilterType || e.typ == apiKeyType
 			switch e.typ {
 			case csrfFilterType:
 				code, err = envoyCSRF(e.conf)
 			case apiKeyType:
 				code, err = envoyAPIKeys(e.conf, routeKeys)
+			case toMetadataType:
+				// A route's rules replace the filter's.
+				conf := e.conf
+				if routeToMetadata != nil {
+					conf = routeToMetadata
+				}
+				code, err = envoyToMetadata(conf)
 			default:
 				code, err = envoyHealth(e.conf)
 			}
 			if code != "" {
-				scripts = append(scripts, script{from: e.from, name: e.name, code: code, guard: e.typ != healthFilterType})
+				scripts = append(scripts, script{from: e.from, name: e.name, code: code, guard: guard})
 			}
-			authDeny = authDeny || err != nil && e.typ != healthFilterType
+			authDeny = authDeny || err != nil && guard
 		case wasmFilterType:
 			w, open, problem := b.envoyWasm(e, clusters, g.Metadata.Namespace)
 			if err = problem; w != nil {
