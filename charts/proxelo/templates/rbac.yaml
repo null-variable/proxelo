@@ -30,6 +30,17 @@ rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gatewayclasses/status, gateways/status, httproutes/status, grpcroutes/status, tlsroutes/status, tcproutes/status, udproutes/status, backendtlspolicies/status, listenersets/status]
     verbs: [patch]
+  # What Istio waypoints enforce.
+  - apiGroups: [security.istio.io]
+    resources: [authorizationpolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [networking.istio.io]
+    resources: [virtualservices, destinationrules]
+    verbs: [get, list, watch]
+  # The pods of a DestinationRule's subset.
+  - apiGroups: [""]
+    resources: [pods]
+    verbs: [list]
   - apiGroups: [certificates.k8s.io]
     resources: [clustertrustbundles]
     verbs: [get, list, watch]

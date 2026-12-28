@@ -38,6 +38,12 @@ type world struct {
 	udpRoutes      []l4Route
 	grants         []referenceGrant
 	backendTLS     []backendTLSPolicy
+	authorization  []authorizationPolicy
+	// Istio's, which waypoints apply.
+	virtualServices  []virtualService
+	destinationRules []destinationRule
+	// headless are the endpoints of headless Services.
+	headless []endpointSlice
 	// configMaps are those the policies and our Gateways name.
 	configMaps map[string]configMap
 	// trustBundles are the ClusterTrustBundles they name.
@@ -89,6 +95,10 @@ type builder struct {
 	// "namespace/name".
 	sets map[string]*listenerSetResult
 
+	// vsProblems are what could not be converted of each VirtualService, by
+	// "namespace/name".
+	vsProblems map[string]string
+
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
 	sources map[string][]string
@@ -116,7 +126,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
@@ -493,6 +503,10 @@ type backend struct {
 	h2c bool
 	// The BackendTLSPolicy to reach it with, "namespace/name" (secure).
 	policy string
+	// pod is the ip:port of the one endpoint to send to; "": any.
+	pod string
+	// podLabels ("key=value") are those its pods must have; none: any.
+	podLabels []string
 	// invalid backends cannot be sent to: their share of the requests gets
 	// a 500.
 	invalid bool
@@ -504,7 +518,10 @@ type backend struct {
 func (b *builder) upstream(bs []backend, source string) (string, string) {
 	keys := make([]string, len(bs))
 	for i, be := range bs {
-		keys[i] = fmt.Sprintf("%s/%s:%d=%d", be.ns, be.name, be.port, be.weight)
+		keys[i] = fmt.Sprintf("%s/%s:%d=%d%s", be.ns, be.name, be.port, be.weight, be.pod)
+		if len(be.podLabels) > 0 {
+			keys[i] += "{" + strings.Join(be.podLabels, ",") + "}"
+		}
 		if be.policy != bs[0].policy {
 			return "", "backends with different BackendTLSPolicies cannot be mixed here"
 		}
@@ -554,8 +571,12 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		if !found {
 			return "", fmt.Sprintf("Service %s/%s has no port %d", be.ns, be.name, be.port)
 		}
+		if be.pod != "" {
+			u.Spec.Targets = append(u.Spec.Targets, model.Target{Address: be.pod, Weight: 1, Service: be.ns + "/" + be.name})
+			continue
+		}
 		if len(bs) == 1 && !b.serviceUpstream(svc) {
-			u.Spec.Discovery = &model.Discovery{Provider: model.DiscoveryKubernetes, Selector: []string{be.ns + "/" + be.name}, Port: portName, Interval: "5s"}
+			u.Spec.Discovery = &model.Discovery{Provider: model.DiscoveryKubernetes, Selector: append([]string{be.ns + "/" + be.name}, be.podLabels...), Port: portName, Interval: "5s"}
 			switch svc.Spec.TrafficDistribution {
 			case "PreferClose", "PreferSameZone":
 				u.Spec.PreferZone = true

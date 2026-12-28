@@ -2,6 +2,7 @@ package kube
 
 import (
 	"cmp"
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -1462,7 +1463,12 @@ func (b *builder) mirror(m objectMeta, kind string, i int, f httpFilter, grpc bo
 		return p
 	}
 	ms := model.RouteSpec{Action: act, Policies: spec.Policies}
-	id, p := b.extraRoute(m.Name+"-mirror", fmt.Sprintf("mirror/%s/%d/%v", source, i, ms), ms, source)
+	// As JSON: printed, the action would be its address, another each sync.
+	sig, err := json.Marshal(ms)
+	if err != nil {
+		return problem{"UnsupportedValue", err.Error()}
+	}
+	id, p := b.extraRoute(m.Name+"-mirror", fmt.Sprintf("mirror/%s/%d/%s", source, i, sig), ms, source)
 	if !p.ok() {
 		return p
 	}
@@ -1516,7 +1522,7 @@ func (b *builder) backends(m objectMeta, kind string, refs []backendRef) ([]back
 }
 
 func (b *builder) backend(m objectMeta, kind string, ref backendRef) (backend, problem) {
-	be := backend{ns: m.Namespace, name: ref.Name}
+	be := backend{ns: m.Namespace, name: ref.Name, podLabels: ref.podLabels}
 	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Service") {
 		return be, problem{"InvalidKind", "backendRefs must be Services"}
 	}

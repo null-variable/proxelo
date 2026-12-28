@@ -126,6 +126,9 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 		es.add("spec.address", "%s", err)
 	}
 	s.Socket.validate(es, "spec.socket")
+	if s.DestinationStream != "" && !s.ProxyProtocol {
+		es.add("spec.destinationStream", "requires proxyProtocol")
+	}
 	if s.Passthrough != "" && s.TLS == nil {
 		es.add("spec.passthrough", "requires tls")
 	}
@@ -237,8 +240,10 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	s.Socket.validate(es, "spec.socket")
 	s.ListenSocket.validate(es, "spec.listenSocket")
 	if s.Address == "" {
-		if s.Protocol == StreamUDP || !s.SSLPreread {
-			es.add("spec.address", "is required unless a tcp stream with sslPreread serves a listener's passthrough")
+		// Routes by destination are for a listener's destinationStream.
+		meshed := len(s.Routes) > 0 && !slices.ContainsFunc(s.Routes, func(r StreamRoute) bool { return len(r.Destinations) == 0 })
+		if s.Protocol == StreamUDP || !s.SSLPreread && !meshed {
+			es.add("spec.address", "is required unless a tcp stream serves a listener's passthrough, with sslPreread, or its destinationStream, with destinations on every route")
 		}
 	} else if err := checkHostPort(s.Address); err != "" {
 		es.add("spec.address", "%s", err)
@@ -348,6 +353,14 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		checkOneLine(es, fmt.Sprintf("spec.routes[%d].target", i), r.Target)
 		for j, h := range r.ServerNames {
 			h.validate(es, fmt.Sprintf("spec.routes[%d].serverNames[%d]", i, j))
+		}
+		for j, d := range r.Destinations {
+			if _, err := netip.ParseAddrPort(d); err != nil {
+				es.add(fmt.Sprintf("spec.routes[%d].destinations[%d]", i, j), "must be ip:port")
+			}
+		}
+		for j := range r.Authorizations {
+			r.Authorizations[j].validate(es, fmt.Sprintf("spec.routes[%d].authorizations[%d]", i, j))
 		}
 		if len(r.ServerNames) > 0 && s.TLS == nil && !s.SSLPreread {
 			es.add(fmt.Sprintf("spec.routes[%d].serverNames", i), "need tls or sslPreread")
@@ -978,13 +991,13 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 	case PolicyCORS:
 		s.CORS.validate(es)
 	case PolicyAuthorization:
-		s.Authorization.validate(es)
+		s.Authorization.validate(es, "spec.authorization")
 	}
 }
 
-func (a *AuthorizationPolicy) validate(es *FieldErrors) {
+func (a *AuthorizationPolicy) validate(es *FieldErrors, at string) {
 	if len(a.Deny) == 0 && len(a.Allow) == 0 {
-		es.add("spec.authorization", "needs allow or deny")
+		es.add(at, "needs allow or deny")
 	}
 	for _, l := range []struct {
 		field string
@@ -992,7 +1005,7 @@ func (a *AuthorizationPolicy) validate(es *FieldErrors) {
 	}{{"deny", a.Deny}, {"allow", a.Allow}} {
 		for i, e := range l.exprs {
 			if err := CheckAuthExpr(e); err != nil {
-				es.add(fmt.Sprintf("spec.authorization.%s[%d]", l.field, i), "%s", err)
+				es.add(fmt.Sprintf("%s.%s[%d]", at, l.field, i), "%s", err)
 			}
 		}
 	}
@@ -2732,8 +2745,10 @@ func (d *Discovery) validate(es *FieldErrors) {
 		if d.Endpoint != "" && !httpURL(d.Endpoint) {
 			es.add("spec.discovery.endpoint", "must be an http or https URL")
 		}
-		if len(d.Selector) != 1 || strings.Count(d.Selector[0], "/") != 1 || strings.HasPrefix(d.Selector[0], "/") || strings.HasSuffix(d.Selector[0], "/") {
-			es.add("spec.discovery.selector", "must be one namespace/service")
+		if len(d.Selector) == 0 || strings.Count(d.Selector[0], "/") != 1 || strings.HasPrefix(d.Selector[0], "/") || strings.HasSuffix(d.Selector[0], "/") {
+			es.add("spec.discovery.selector", "must start with namespace/service")
+		} else if slices.ContainsFunc(d.Selector[1:], func(l string) bool { return strings.Index(l, "=") < 1 || strings.Contains(l, ",") }) {
+			es.add("spec.discovery.selector", "pod labels after namespace/service must be key=value")
 		}
 	case DiscoveryConsul:
 		if d.Endpoint != "" && !httpURL(d.Endpoint) {

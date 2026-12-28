@@ -38,8 +38,9 @@ func TestProviders(t *testing.T) {
 			{"NetworkSettings":{"Networks":{"b":{"IPAddress":"10.0.1.3"}}}}]`,
 		"/apis/discovery.k8s.io/v1/namespaces/shop/endpointslices": `{"items":[{
 			"ports":[{"name":"metrics","port":9100},{"name":"http","port":8080}],
-			"endpoints":[{"addresses":["10.1.0.5"],"zone":"z1"},{"addresses":["10.1.0.6"],"conditions":{"ready":false}},{"addresses":["fd00::7"],"conditions":{"ready":true}}]}]}`,
-		"/v1/health/service/web": `[{"Node":{"Address":"10.2.0.1"},"Service":{"Address":"","Port":80}},{"Node":{"Address":"10.2.0.1"},"Service":{"Address":"10.2.0.9","Port":81}}]`,
+			"endpoints":[{"addresses":["10.1.0.5"],"zone":"z1","targetRef":{"kind":"Pod","name":"web-1"}},{"addresses":["10.1.0.6"],"conditions":{"ready":false}},{"addresses":["fd00::7"],"conditions":{"ready":true}}]}]}`,
+		"/api/v1/namespaces/shop/pods": `{"items":[{"metadata":{"name":"web-1"}}]}`,
+		"/v1/health/service/web":       `[{"Node":{"Address":"10.2.0.1"},"Service":{"Address":"","Port":80}},{"Node":{"Address":"10.2.0.1"},"Service":{"Address":"10.2.0.9","Port":81}}]`,
 	})
 	k8sZones := map[string]string{"10.1.0.5:8080": "z1"}
 	cases := []struct {
@@ -50,6 +51,7 @@ func TestProviders(t *testing.T) {
 		{model.Discovery{Provider: model.DiscoveryDocker, Endpoint: srv.URL, Selector: []string{"app=web"}, Port: "80"}, []string{"10.0.0.2:80", "10.0.1.3:80"}, nil},
 		{model.Discovery{Provider: model.DiscoveryDocker, Endpoint: srv.URL, Selector: []string{"app"}, Port: "80", Network: "b"}, []string{"10.0.1.2:80", "10.0.1.3:80"}, nil},
 		{model.Discovery{Provider: model.DiscoveryKubernetes, Endpoint: srv.URL, Selector: []string{"shop/web"}, Port: "http"}, []string{"10.1.0.5:8080", "[fd00::7]:8080"}, k8sZones},
+		{model.Discovery{Provider: model.DiscoveryKubernetes, Endpoint: srv.URL, Selector: []string{"shop/web", "version=v1"}, Port: "http"}, []string{"10.1.0.5:8080"}, k8sZones},
 		{model.Discovery{Provider: model.DiscoveryKubernetes, Endpoint: srv.URL, Selector: []string{"shop/web"}}, []string{"10.1.0.5:9100", "[fd00::7]:9100"}, map[string]string{"10.1.0.5:9100": "z1"}},
 		{model.Discovery{Provider: model.DiscoveryConsul, Endpoint: srv.URL, Selector: []string{"web"}}, []string{"10.2.0.1:80", "10.2.0.9:81"}, nil},
 	}

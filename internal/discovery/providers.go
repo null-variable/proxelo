@@ -107,6 +107,7 @@ type kubernetes struct {
 	base      string
 	namespace string
 	service   string
+	labels    []string // of the pods; none: any
 	port      string
 	token     string
 	tokenFile string
@@ -116,7 +117,7 @@ const serviceAccount = "/var/run/secrets/kubernetes.io/serviceaccount"
 
 func newKubernetes(d model.Discovery) (*kubernetes, error) {
 	ns, svc, _ := strings.Cut(d.Selector[0], "/")
-	k := &kubernetes{namespace: ns, service: svc, port: d.Port, token: d.Token, client: &http.Client{}}
+	k := &kubernetes{namespace: ns, service: svc, labels: d.Selector[1:], port: d.Port, token: d.Token, client: &http.Client{}}
 	if d.Endpoint != "" {
 		k.base = strings.TrimSuffix(d.Endpoint, "/")
 		return k, nil
@@ -164,6 +165,7 @@ func (k *kubernetes) targets(ctx context.Context) ([]string, map[string]string, 
 			Endpoints []struct {
 				Addresses  []string
 				Zone       string
+				TargetRef  struct{ Kind, Name string }
 				Conditions struct {
 					Ready *bool
 				}
@@ -174,6 +176,13 @@ func (k *kubernetes) targets(ctx context.Context) ([]string, map[string]string, 
 		k.base, url.PathEscape(k.namespace), url.QueryEscape("kubernetes.io/service-name="+k.service))
 	if err := getJSON(ctx, k.client, u, h, &list); err != nil {
 		return nil, nil, err
+	}
+	var pods map[string]bool
+	if len(k.labels) > 0 {
+		var err error
+		if pods, err = k.pods(ctx, h); err != nil {
+			return nil, nil, err
+		}
 	}
 	out := []string{}
 	var zones map[string]string
@@ -200,6 +209,9 @@ func (k *kubernetes) targets(ctx context.Context) ([]string, map[string]string, 
 			if e.Conditions.Ready != nil && !*e.Conditions.Ready {
 				continue
 			}
+			if len(k.labels) > 0 && (e.TargetRef.Kind != "Pod" || !pods[e.TargetRef.Name]) {
+				continue
+			}
 			for _, a := range e.Addresses {
 				hp := hostPort(a, port)
 				out = append(out, hp)
@@ -213,6 +225,27 @@ func (k *kubernetes) targets(ctx context.Context) ([]string, map[string]string, 
 		}
 	}
 	return out, zones, nil
+}
+
+// pods are the names of the pods with the labels; EndpointSlices lack them.
+func (k *kubernetes) pods(ctx context.Context, h http.Header) (map[string]bool, error) {
+	h = h.Clone()
+	// Names are enough: no specs and statuses.
+	h.Set("Accept", "application/json;as=PartialObjectMetadataList;g=meta.k8s.io;v=v1")
+	var list struct {
+		Items []struct {
+			Metadata struct{ Name string }
+		}
+	}
+	u := fmt.Sprintf("%s/api/v1/namespaces/%s/pods?labelSelector=%s", k.base, url.PathEscape(k.namespace), url.QueryEscape(strings.Join(k.labels, ",")))
+	if err := getJSON(ctx, k.client, u, h, &list); err != nil {
+		return nil, err
+	}
+	out := map[string]bool{}
+	for _, p := range list.Items {
+		out[p.Metadata.Name] = true
+	}
+	return out, nil
 }
 
 // Consul reads the healthy instances of a service from the agent's

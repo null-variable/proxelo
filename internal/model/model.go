@@ -114,6 +114,10 @@ type ListenerSpec struct {
 	// stream with its TLS untouched; others are terminated here. The
 	// stream must be TCP with sslPreread and usually has no address.
 	Passthrough string `json:"passthrough,omitempty"`
+	// ID of the TCP stream that takes the connections whose PROXY protocol
+	// destination one of its routes names in destinations; the others are
+	// HTTP. Needs proxyProtocol. The stream usually has no address.
+	DestinationStream string `json:"destinationStream,omitempty"`
 	// Offer HTTP/2 through ALPN; requires TLS.
 	HTTP2 bool `json:"http2,omitempty"`
 	// Streams an HTTP/2 connection may have open at once
@@ -1485,8 +1489,8 @@ type Discovery struct {
 	Endpoint string `json:"endpoint,omitempty"`
 	// docker: running containers with every one of these labels
 	// ("key=value" or "key"). kubernetes: the Service whose
-	// EndpointSlices give the targets, as "namespace/name". consul: the
-	// service name.
+	// EndpointSlices give the targets, as "namespace/name", then labels
+	// ("key=value") its pods must have. consul: the service name.
 	Selector []string `json:"selector,omitempty"`
 	// Port on the targets. docker: the container port, used with the
 	// container's address on network; kubernetes: the port name or number
@@ -1981,8 +1985,10 @@ type PolicySpec struct {
 // AuthorizationPolicy answers 403 to requests its CEL expressions do not
 // let pass, after basicAuth, jwt and oidc. Expressions read `request`, as
 // route conditions do, and `auth`: user (basicAuth), claims (jwt),
-// oidc_subject and oidc_email (oidc), and cert_subject and cert_issuer of a
-// verified client certificate. Every authorization policy on the site and
+// oidc_subject and oidc_email (oidc), cert_subject and cert_issuer of a
+// verified client certificate, and of the connection principal (the SPIFFE ID
+// of a mesh client), source_ip, destination_ip, destination_port and
+// server_name, and request_path (before rewrites). Every authorization policy on the site and
 // the route must let the request pass, also with satisfyAny.
 type AuthorizationPolicy struct {
 	// A request one of these holds for is denied, before allow is looked
@@ -2830,6 +2836,12 @@ type StreamRoute struct {
 	// SNI names, like a site's hostnames (nginx map $ssl_preread_server_name
 	// or server_name in a stream server). Empty: every session.
 	ServerNames []HostMatch `json:"serverNames,omitempty"`
+	// Only sessions whose PROXY protocol header names one of these ip:port
+	// destinations. Empty: any.
+	Destinations []string `json:"destinations,omitempty"`
+	// Every one must let the session pass, else it is closed. Expressions
+	// read `auth`; of `request` only remote_addr is set.
+	Authorizations []AuthorizationPolicy `json:"authorizations,omitempty"`
 	// Upstream ID.
 	Upstream string `json:"upstream"`
 	// A target chosen per session (nginx stream proxy_pass with variables):

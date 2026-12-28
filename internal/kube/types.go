@@ -360,23 +360,29 @@ type httpFilter struct {
 		Hostname *string       `json:"hostname,omitempty"`
 		Path     *pathModifier `json:"path,omitempty"`
 	} `json:"urlRewrite,omitempty"`
-	CORS *struct {
-		AllowOrigins     []string `json:"allowOrigins,omitempty"`
-		AllowMethods     []string `json:"allowMethods,omitempty"`
-		AllowHeaders     []string `json:"allowHeaders,omitempty"`
-		ExposeHeaders    []string `json:"exposeHeaders,omitempty"`
-		AllowCredentials *bool    `json:"allowCredentials,omitempty"`
-		MaxAge           int32    `json:"maxAge,omitempty"`
-	} `json:"cors,omitempty"`
-	ExternalAuth  *externalAuth `json:"externalAuth,omitempty"`
-	RequestMirror *struct {
-		BackendRef backendRef `json:"backendRef"`
-		Percent    *int32     `json:"percent,omitempty"`
-		Fraction   *struct {
-			Numerator   int32  `json:"numerator"`
-			Denominator *int32 `json:"denominator,omitempty"`
-		} `json:"fraction,omitempty"`
-	} `json:"requestMirror,omitempty"`
+	CORS          *corsFilter    `json:"cors,omitempty"`
+	ExternalAuth  *externalAuth  `json:"externalAuth,omitempty"`
+	RequestMirror *requestMirror `json:"requestMirror,omitempty"`
+}
+
+type corsFilter struct {
+	AllowOrigins     []string `json:"allowOrigins,omitempty"`
+	AllowMethods     []string `json:"allowMethods,omitempty"`
+	AllowHeaders     []string `json:"allowHeaders,omitempty"`
+	ExposeHeaders    []string `json:"exposeHeaders,omitempty"`
+	AllowCredentials *bool    `json:"allowCredentials,omitempty"`
+	MaxAge           int32    `json:"maxAge,omitempty"`
+}
+
+type requestMirror struct {
+	BackendRef backendRef      `json:"backendRef"`
+	Percent    *int32          `json:"percent,omitempty"`
+	Fraction   *mirrorFraction `json:"fraction,omitempty"`
+}
+
+type mirrorFraction struct {
+	Numerator   int32  `json:"numerator"`
+	Denominator *int32 `json:"denominator,omitempty"`
 }
 
 type externalAuth struct {
@@ -453,6 +459,9 @@ type backendRef struct {
 	objectRef
 	Port   *int32 `json:"port,omitempty"`
 	Weight *int32 `json:"weight,omitempty"`
+	// podLabels ("key=value") are those of a DestinationRule's subset: only
+	// pods with every one of them are sent to.
+	podLabels []string
 }
 
 type routeStatus struct {

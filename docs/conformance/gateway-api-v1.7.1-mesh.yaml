@@ -1,5 +1,5 @@
 apiVersion: gateway.networking.k8s.io/v1
-date: "2026-12-27T20:24:19+09:00"
+date: "2026-12-28T12:24:24+09:00"
 gatewayAPIChannel: experimental
 gatewayAPIVersion: v1.7.1
 implementation:
@@ -8,7 +8,7 @@ implementation:
   organization: null-variable
   project: proxelo
   url: https://github.com/null-variable/proxelo
-  version: v0.1.19-1-gbb379e7
+  version: v0.1.19-3-gd3833c6
 kind: ConformanceReport
 mode: default
 profiles:

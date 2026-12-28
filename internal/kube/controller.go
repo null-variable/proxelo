@@ -91,6 +91,10 @@ var collections = []string{
 	configMapsPath,
 	trustBundlesPath,
 	listenerSetsPath,
+	authorizationPoliciesPath,
+	virtualServicesPath,
+	destinationRulesPath,
+	headlessSlicesPath,
 }
 
 // Run syncs on every change a watch reports, at most once per settle
@@ -230,6 +234,18 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if w.listenerSets, err = list[listenerSet](ctx, k.c, listenerSetsPath); err != nil {
 		return nil, err
 	}
+	if w.authorization, err = list[authorizationPolicy](ctx, k.c, authorizationPoliciesPath); err != nil {
+		return nil, err
+	}
+	if w.virtualServices, err = list[virtualService](ctx, k.c, virtualServicesPath); err != nil {
+		return nil, err
+	}
+	if w.destinationRules, err = list[destinationRule](ctx, k.c, destinationRulesPath); err != nil {
+		return nil, err
+	}
+	if w.headless, err = list[endpointSlice](ctx, k.c, headlessSlicesPath); err != nil {
+		return nil, err
+	}
 	if err := k.readBackendTLS(ctx, w); err != nil {
 		return nil, err
 	}
@@ -295,6 +311,8 @@ func (k *Controller) Sync(ctx context.Context) error {
 			for i := range routeResults[src] {
 				routeResults[src][i].refs = problem{"Invalid", msg}
 			}
+		case "VirtualService":
+			b.vsProblems[key] = strings.Trim(b.vsProblems[key]+"; "+msg, "; ")
 		case "Gateway":
 			if r := gwResults[key]; r != nil {
 				r.invalid = problem{"Invalid", msg}
@@ -309,7 +327,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -472,7 +490,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing, vss map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -498,6 +516,14 @@ func (k *Controller) status(ctx context.Context, w *world, ing map[string]string
 		path := fmt.Sprintf("/apis/networking.k8s.io/v1/namespaces/%s/ingresses/%s", in.Metadata.Namespace, in.Metadata.Name)
 		if err := k.c.patchStatus(ctx, path, map[string]any{"loadBalancer": loadBalancerStatus{Ingress: addrs}}); err != nil {
 			errs = append(errs, err)
+		}
+	}
+
+	// VirtualServices' own status is istiod's.
+	for _, vs := range w.virtualServices {
+		if problems := vss[vs.Metadata.key()]; problems != "" {
+			seen[fmt.Sprintf("%s/%d", vs.Metadata.UID, vs.Metadata.Generation)] = true
+			k.event(ctx, vs.Metadata, "VirtualService", "networking.istio.io/v1", problems)
 		}
 	}
 

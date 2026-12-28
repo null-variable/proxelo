@@ -710,11 +710,25 @@ How Kubernetes objects map to Proxelo:
     the clients of its own namespace only. Neither needs a ReferenceGrant
     for its `backendRefs`. A Service port without a route goes to the
     Service's endpoints.
-  - Every TCP port of such a Service is served as HTTP. Services that speak
-    something else, TLS of their own included, should opt out with
-    `istio.io/use-waypoint: none`. Headless Services are not served.
-  - Istio's own layer 7 resources (AuthorizationPolicy, VirtualService,
-    Telemetry and so on) are not read.
+  - A Service port is served as HTTP unless its `appProtocol`, or else the
+    start of its name (`tcp-`, `tls-`, `https-`, `mysql-` and so on), says
+    otherwise, or it says nothing and has the number of a protocol whose
+    server speaks first, such as 3306 or 5432. Connections to the other
+    ports are relayed as they are.
+  - Connections to a headless Service go to the pod the client chose. istiod
+    sends them through the waypoint only when the Gateway has the label
+    `istio.io/waypoint-for: workload` or `all`.
+  - AuthorizationPolicies with a `targetRef` to the Service, the Gateway or,
+    in `istio-system`, the GatewayClass are enforced; ztunnel enforces those
+    without one. `CUSTOM` denies what its rules match, as its provider is in
+    istiod's configuration, and `AUDIT` does nothing.
+  - VirtualServices for the `mesh` gateway, in the Service's namespace or the
+    waypoint's, apply to Services without an HTTPRoute or GRPCRoute, with the
+    subsets of DestinationRules. A `tcp` rule takes one destination. What
+    cannot be converted becomes a `NotConverted` Event on the VirtualService.
+    The `trafficPolicy` of a DestinationRule is not read.
+  - RequestAuthentication, Telemetry, EnvoyFilter and WasmPlugin are not
+    read.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Hostname precedence**: routes a listener narrows to the same name rank by
   their own hostnames first. On a listener for `abc.example.com`, a route for

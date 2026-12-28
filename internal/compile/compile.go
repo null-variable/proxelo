@@ -426,6 +426,16 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		streams(streams, cert)
 	// Streams compile in index order, so an index is also their position.
 	for i, l := range listeners.items {
+		if id := l.Spec.DestinationStream; id != "" {
+			path := fmt.Sprintf("listeners[%s].spec.destinationStream", l.ID)
+			if si, ok := streamIx.resolve(c, path, "stream", id); ok {
+				if streams[si].Spec.Protocol == model.StreamUDP {
+					c.add(path, "stream %q must be tcp", id)
+				} else {
+					snap.Listeners[i].DestinationStream = proto.Uint32(si)
+				}
+			}
+		}
 		id := l.Spec.Passthrough
 		if id == "" {
 			continue

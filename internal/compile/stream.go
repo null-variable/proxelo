@@ -63,7 +63,10 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 			}
 			leastTimeIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], true)
 			dynamicIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], r.Target)
-			sr := &snapshotv1.StreamRoute{Upstream: ui, Target: r.Target}
+			sr := &snapshotv1.StreamRoute{Upstream: ui, Target: r.Target, Destinations: r.Destinations}
+			for _, z := range r.Authorizations {
+				sr.Authorizations = append(sr.Authorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})
+			}
 			for _, h := range r.ServerNames {
 				if kind, ok := hostKinds[h.Type]; ok {
 					sr.ServerNames = append(sr.ServerNames, &snapshotv1.HostMatch{Kind: kind, Value: h.Value})

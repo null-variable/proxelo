@@ -23,7 +23,24 @@ const (
 	dataplaneLabel = "istio.io/dataplane-mode"
 	// hbonePort is where ztunnel takes a waypoint's connections.
 	hbonePort = 15008
+	// waypointForLabel on a Gateway says what istiod sends through the
+	// waypoint: "service" (the default), "workload" for connections to pod
+	// addresses, as those of headless Services are, or "all".
+	waypointForLabel = "istio.io/waypoint-for"
+	// headlessSlicesPath lists the EndpointSlices of headless Services.
+	headlessSlicesPath = "/apis/discovery.k8s.io/v1/endpointslices?labelSelector=service.kubernetes.io%2Fheadless"
 )
+
+type endpointSlice struct {
+	Metadata  objectMeta `json:"metadata"`
+	Endpoints []struct {
+		Addresses []string `json:"addresses"`
+	} `json:"endpoints"`
+	Ports []struct {
+		Name string `json:"name"`
+		Port int32  `json:"port"`
+	} `json:"ports"`
+}
 
 // meshPort is a port of a Service a waypoint serves, for the clients of
 // namespace from ("": every client).
@@ -31,6 +48,8 @@ type meshPort struct {
 	svc  service
 	port int32
 	from string
+	// pod is the one address of a headless Service it is for; "": all.
+	pod string
 }
 
 // isWaypoint reports whether g has a listener for ztunnel.
@@ -87,11 +106,11 @@ func (b *builder) waypointOf(svc service) string {
 // istiod, the listener's allowedRoutes say from which namespaces Services may.
 func (b *builder) waypoint(svc service, listeners []acceptedListener) (acceptedListener, bool) {
 	w := b.waypointOf(svc)
-	if w == "" || len(svc.addresses()) == 0 {
+	if w == "" {
 		return acceptedListener{}, false
 	}
 	for _, a := range listeners {
-		if a.spec.Protocol == proxyListener && a.gw.Metadata.key() == w && b.allows(a, svc.Metadata.Namespace) {
+		if a.spec.Protocol == proxyListener && a.gw.Metadata.key() == w && b.allows(a, svc.Metadata.Namespace) && (len(svc.addresses()) > 0 || svc.Spec.ClusterIP == "None" && forWorkloads(a.gw)) {
 			return a, true
 		}
 	}
@@ -123,7 +142,7 @@ func (b *builder) serviceParent(m objectMeta, pr parentRef, listeners []accepted
 	b.gateway = w.gw
 	attached := false
 	for _, p := range svc.Spec.Ports {
-		if !tcpPort(p.Protocol) || (pr.Port != nil && *pr.Port != p.Port) || (pr.SectionName != nil && *pr.SectionName != p.Name) {
+		if !meshHTTP(p.Name, p.AppProtocol, p.Port) || !tcpPort(p.Protocol) || (pr.Port != nil && *pr.Port != p.Port) || (pr.SectionName != nil && *pr.SectionName != p.Name) {
 			continue
 		}
 		attached = true
@@ -136,7 +155,7 @@ func (b *builder) serviceParent(m objectMeta, pr parentRef, listeners []accepted
 		}
 	}
 	if !attached {
-		rr.accepted = problem{"NoMatchingParent", "no TCP port of the Service matches the parentRef"}
+		rr.accepted = problem{"NoMatchingParent", "no HTTP port of the Service matches the parentRef"}
 	}
 	return rr, true
 }
@@ -150,7 +169,7 @@ func (b *builder) routeSite(a acceptedListener, host string) *siteBuild {
 }
 
 func meshSiteKey(l *model.Listener, p meshPort) string {
-	return fmt.Sprintf("%s\x00service/%s:%d\x00%s", l.ID, p.svc.Metadata.key(), p.port, p.from)
+	return fmt.Sprintf("%s\x00service/%s:%d\x00%s%s", l.ID, p.svc.Metadata.key(), p.port, p.from, p.pod)
 }
 
 // meshSite returns the site of a Service's port on l.
@@ -161,8 +180,13 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	}
 	s := &model.Site{Meta: meta(model.SiteKind, fmt.Sprintf("%s-%s-%d", p.svc.Metadata.Namespace, p.svc.Metadata.Name, p.port), "site/"+key),
 		Spec: model.SiteSpec{Listeners: []string{l.ID}, SourceNamespace: p.from, Policies: b.meshPolicies()}}
-	for _, ip := range p.svc.addresses() {
-		s.Spec.Destinations = append(s.Spec.Destinations, netJoin(ip, p.port))
+	if s.Spec.Destinations = []string{p.pod}; p.pod == "" {
+		s.Spec.Destinations = b.destinations(p.svc, p.port)
+	}
+	if z := b.authorization(b.gateway, p.svc, false); z != nil {
+		pol := &model.Policy{Meta: meta(model.PolicyKind, "mesh-authz-"+s.Name, "policy/authz/"+key), Spec: model.PolicySpec{Type: model.PolicyAuthorization, Authorization: z}}
+		b.policies[pol.ID] = pol
+		s.Spec.Policies = append(s.Spec.Policies, pol.ID)
 	}
 	sb := &siteBuild{site: s, routes: map[string]bool{}}
 	b.sites[key] = sb
@@ -183,7 +207,8 @@ func (b *builder) meshPolicies() []string {
 }
 
 // meshServices passes the requests for Services no route of their own
-// namespace is attached to on to their endpoints.
+// namespace is attached to on to their endpoints, those of a headless
+// Service to the pod the client chose.
 func (b *builder) meshServices(listeners []acceptedListener) {
 	for _, svc := range sortedValues(b.w.services) {
 		w, ok := b.waypoint(svc, listeners)
@@ -193,21 +218,132 @@ func (b *builder) meshServices(listeners []acceptedListener) {
 		b.gateway = w.gw
 		source := "Service/" + svc.Metadata.key()
 		for _, p := range svc.Spec.Ports {
-			mp := meshPort{svc: svc, port: p.Port}
-			if _, routed := b.sites[meshSiteKey(w.l, mp)]; routed || !tcpPort(p.Protocol) {
+			if !tcpPort(p.Protocol) {
 				continue
 			}
-			s := b.meshSite(w.l, mp)
-			bs := []backend{{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: p.Port, weight: 1, h2c: meshH2C(p.Name, p.AppProtocol)}}
-			spec := b.unavailable(model.RouteSpec{})
-			if b.secure(bs).ok() {
-				if act, prob := b.proxyTo(bs, false, proxyOpts{}, source); prob.ok() {
-					spec.Action = act
-				}
+			http := meshHTTP(p.Name, p.AppProtocol, p.Port)
+			if _, routed := b.sites[meshSiteKey(w.l, meshPort{svc: svc, port: p.Port})]; http && routed {
+				continue
 			}
-			b.route(s, model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, spec, 0, source, source)
+			if http && b.virtualRoutes(w, svc, p.Port) {
+				continue
+			}
+			pods := []string{""}
+			if svc.Spec.ClusterIP == "None" {
+				pods = b.destinations(svc, p.Port)
+			}
+			for _, pod := range pods {
+				if !http {
+					b.meshStream(w, svc, p.Port, pod, source)
+					continue
+				}
+				s := b.meshSite(w.l, meshPort{svc: svc, port: p.Port, pod: pod})
+				bs := []backend{{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: p.Port, weight: 1, h2c: meshH2C(p.Name, p.AppProtocol), pod: pod}}
+				spec := b.unavailable(model.RouteSpec{})
+				if b.secure(bs).ok() {
+					if act, prob := b.proxyTo(bs, false, proxyOpts{}, source); prob.ok() {
+						spec.Action = act
+					}
+				}
+				b.route(s, model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, spec, 0, source+pod, source)
+			}
 		}
 	}
+}
+
+// meshStream relays the connections to a port of svc that is not HTTP to
+// its endpoints, as they are.
+func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, source string) {
+	to := backend{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: port, weight: 1, pod: pod}
+	if v, from, ok := b.virtualStream(w.gw, svc, port); ok {
+		if v.invalid {
+			return
+		}
+		to, source = v, from
+	}
+	// TLS to the endpoints is the client's own.
+	up, err := b.upstream([]backend{to}, source)
+	if err != "" {
+		return
+	}
+	key := "mesh/" + w.l.ID
+	st := b.streams[key]
+	if st == nil {
+		st = &streamBuild{names: map[string]int{}, st: &model.Stream{Meta: meta(model.StreamKind, "mesh-"+w.l.Name, "stream/"+key), Spec: model.StreamSpec{
+			Protocol: model.StreamTCP, Nodes: w.l.Spec.Nodes,
+		}}}
+		b.streams[key] = st
+		w.l.Spec.DestinationStream = st.st.ID
+	}
+	r := model.StreamRoute{Upstream: up}
+	if r.Destinations = []string{pod}; pod == "" {
+		r.Destinations = b.destinations(svc, port)
+	}
+	if z := b.authorization(w.gw, svc, true); z != nil {
+		r.Authorizations = []model.AuthorizationPolicy{*z}
+	}
+	st.st.Spec.Routes = append(st.st.Spec.Routes, r)
+	st.sources = append(st.sources, source)
+	b.from(st.st.ID, source)
+}
+
+// forWorkloads reports whether istiod sends connections to pod addresses
+// through waypoint g.
+func forWorkloads(g *gateway) bool {
+	v := g.Metadata.Labels[waypointForLabel]
+	return v == "workload" || v == "all"
+}
+
+// destinations are the ip:port connections to a port of svc have: its
+// cluster IPs, or its pods' addresses when it is headless.
+func (b *builder) destinations(svc service, port int32) []string {
+	var out []string
+	for _, ip := range svc.addresses() {
+		out = append(out, netJoin(ip, port))
+	}
+	if svc.Spec.ClusterIP != "None" {
+		return out
+	}
+	name := ""
+	for _, p := range svc.Spec.Ports {
+		if p.Port == port && tcpPort(p.Protocol) {
+			name = p.Name
+		}
+	}
+	for _, s := range b.w.headless {
+		if s.Metadata.Namespace != svc.Metadata.Namespace || s.Metadata.Labels["kubernetes.io/service-name"] != svc.Metadata.Name {
+			continue
+		}
+		for _, p := range s.Ports {
+			if p.Name != name {
+				continue
+			}
+			for _, e := range s.Endpoints {
+				for _, ip := range e.Addresses {
+					out = append(out, netJoin(ip, p.Port))
+				}
+			}
+		}
+	}
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+// meshHTTP reports whether a Service port speaks HTTP. As in Istio its
+// appProtocol says so, or the start of its name, or a port number known for
+// a protocol whose server speaks first; everything else is taken for HTTP.
+func meshHTTP(name, appProtocol string, port int32) bool {
+	p := strings.ToLower(appProtocol)
+	if p == "" {
+		p, _, _ = strings.Cut(strings.ToLower(name), "-")
+	}
+	switch p {
+	case "tcp", "tls", "https", "mongo", "mysql", "redis", "postgres", "postgresql", "kubernetes.io/wss":
+		return false
+	case "http", "http2", "grpc", "grpc-web", "kubernetes.io/h2c", "kubernetes.io/ws":
+		return true
+	}
+	return !slices.Contains([]int32{25, 465, 587, 3306, 5432, 6379, 9042, 27017}, port)
 }
 
 // meshH2C reports whether a Service port speaks HTTP/2 without TLS, by its
