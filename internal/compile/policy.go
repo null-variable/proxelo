@@ -589,7 +589,7 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 			Module: st.wasmModule(w.Module), Name: cmp.Or(w.PluginName, p.Name),
 			RootId: w.PluginName, Environment: env, Phase: phase, FailLate: w.FailLate,
 			Configuration: []byte(w.Configuration), VmConfiguration: []byte(w.VMConfiguration),
-			FailOpen: w.FailOpen, RequestBody: w.RequestBody, MaxBody: size(w.MaxBody),
+			FailOpen: w.FailOpen, RequestBody: w.RequestBody, ResponseBody: w.ResponseBody, MaxBody: size(w.MaxBody),
 			MaxMemory: size(w.MaxMemory), TimeoutMs: millis(w.Timeout), Clusters: clusters,
 		}
 	}

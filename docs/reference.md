@@ -224,8 +224,11 @@ site and the route must let the request pass, also with `satisfyAny`. `waf` runs
 the OWASP Core Rule Set (paranoia level, anomaly threshold, extra SecLang
 rules, rule exceptions everywhere or under a path), in `detect` mode,
 which only logs, or `block`, which answers 403; `wasm` runs any proxy-wasm
-plugin on the request and response headers and, when asked, the request
-body. `upstreams` maps the names the plugin calls over HTTP
+plugin on the request and response headers and, with `requestBody` and
+`responseBody`, on bodies up to `maxBody`, which it may change. A longer
+response, an event stream or gRPC passes without the plugin seeing its body.
+A response from the cache is served as the upstream sent it, without the
+plugin's changes. `upstreams` maps the names the plugin calls over HTTP
 (`proxy_http_call`) to upstreams; it reaches nothing else. An answer may have
 1 MiB. Both name an uploaded module by its SHA-256 and can fail open. `bandwidth` throttles response bodies (limit_rate,
 limit_rate_after), and `realIp`, on sites, takes the client address from a
@@ -759,9 +762,10 @@ How Kubernetes objects map to Proxelo:
     `failStrategy: FAIL_OPEN`; a changed plugin runs as it was meanwhile.
     `FAIL_RELOAD` is `FAIL_CLOSE`. A plugin that does not start, for example
     because it refuses its configuration, answers 500 or passes requests, and
-    the reason is in the proxy's log. Plugins see request bodies only with the
-    annotation `proxelo.io/wasm-request-body: 1m`, which sets the largest body
-    accepted. They can call the clusters of istiod's their `pluginConfig` names
+    the reason is in the proxy's log. Plugins see and change bodies only with
+    the annotations `proxelo.io/wasm-request-body: 1m` and
+    `proxelo.io/wasm-response-body: 1m`, which set the largest body handed to
+    them; with both, the larger holds for both. They can call the clusters of istiod's their `pluginConfig` names
     in full, such as `outbound|80||auth.default.svc.cluster.local`.
     `type: NETWORK`, `valueFrom: HOST` and `verificationKey` are not
     supported and become a `NotConverted` Event; with a `verificationKey` the
@@ -777,10 +781,10 @@ How Kubernetes objects map to Proxelo:
     actions `request_headers`, `remote_address` and `generic_key`. `ratelimit`
     asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
     or one a `CLUSTER` patch adds with a single endpoint; other `CLUSTER`
-    operations do nothing on a waypoint in Istio either. Lua 5.1 scripts have headers, `respond`, the request body (1 MiB at
-    most, read only), logging, `streamInfo`, dynamic metadata and `httpCall` to
+    operations do nothing on a waypoint in Istio either. Lua 5.1 scripts have headers, `respond`, the request and
+    response body with `setBytes` (1 MiB at most), logging, `streamInfo`, dynamic metadata and `httpCall` to
     the same clusters, whose names must be in the script as whole strings, but
-    not response bodies or LuaJIT's `ffi`. One that fails is logged and
+    not `bodyChunks`, trailers or LuaJIT's `ffi`. One that fails is logged and
     the request goes on, as in Envoy; one that runs over a second gets 500.
     Anything else is left out and becomes a `NotConverted` Event.
 - **Conflicts**: the oldest object keeps a host and path that several claim.

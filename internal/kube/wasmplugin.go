@@ -23,9 +23,13 @@ import (
 // wasmPluginsPath lists Istio's WasmPlugins, which a waypoint runs.
 const wasmPluginsPath = "/apis/extensions.istio.io/v1alpha1/wasmplugins"
 
-// requestBodyAnnotation on a WasmPlugin buffers request bodies up to its
-// value, such as "1m", and hands them to the plugin.
-const requestBodyAnnotation = "proxelo.io/wasm-request-body"
+// These annotations on a WasmPlugin buffer request and response bodies up to
+// their value, such as "1m", and hand them to the plugin. With both, the
+// larger holds for both.
+const (
+	requestBodyAnnotation  = "proxelo.io/wasm-request-body"
+	responseBodyAnnotation = "proxelo.io/wasm-response-body"
+)
 
 type wasmPlugin struct {
 	Metadata objectMeta `json:"metadata"`
@@ -249,11 +253,21 @@ func (b *builder) wasmSpec(p *wasmPlugin) model.WasmPolicy {
 		}
 		w.Env[e.Name] = e.Value
 	}
-	if v := p.Metadata.Annotations[requestBodyAnnotation]; v != "" {
-		if n, err := model.ParseSize(v); err != nil || n == 0 {
-			b.warnWasm(p, fmt.Sprintf("annotation %s: %q is not a size", requestBodyAnnotation, v))
-		} else {
-			w.RequestBody, w.MaxBody = true, v
+	most := int64(0)
+	for name, on := range map[string]*bool{
+		requestBodyAnnotation: &w.RequestBody, responseBodyAnnotation: &w.ResponseBody,
+	} {
+		v := p.Metadata.Annotations[name]
+		if v == "" {
+			continue
+		}
+		n, err := model.ParseSize(v)
+		if err != nil || n == 0 {
+			b.warnWasm(p, fmt.Sprintf("annotation %s: %q is not a size", name, v))
+			continue
+		}
+		if *on = true; int64(n) > most {
+			most, w.MaxBody = int64(n), v
 		}
 	}
 	if p.Spec.VerificationKey != "" {

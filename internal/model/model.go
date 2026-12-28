@@ -2727,8 +2727,11 @@ type WasmPolicy struct {
 	// instead of having the proxies refuse the revision.
 	FailLate bool `json:"failLate,omitempty"`
 	// Buffer the request body for the plugin, up to maxBody (default "1m").
-	RequestBody bool   `json:"requestBody,omitempty"`
-	MaxBody     string `json:"maxBody,omitempty"`
+	RequestBody bool `json:"requestBody,omitempty"`
+	// Buffer response bodies for the plugin, up to maxBody. A longer one, or
+	// a stream of events, passes without the plugin seeing it.
+	ResponseBody bool   `json:"responseBody,omitempty"`
+	MaxBody      string `json:"maxBody,omitempty"`
 	// Memory of one instance at most. Default "256m".
 	MaxMemory string `json:"maxMemory,omitempty"`
 	// Time one callback may run. Default "1s".

@@ -6241,6 +6241,10 @@
           "type": "boolean",
           "description": "Buffer the request body for the plugin, up to maxBody (default \"1m\")."
         },
+        "responseBody": {
+          "type": "boolean",
+          "description": "Buffer response bodies for the plugin, up to maxBody. A longer one, or a stream of events, passes without the plugin seeing it."
+        },
         "timeout": {
           "type": "string",
           "description": "Time one callback may run. Default \"1s\"."
@@ -6266,6 +6270,7 @@
         "phase",
         "failLate",
         "requestBody",
+        "responseBody",
         "maxBody",
         "maxMemory",
         "timeout",

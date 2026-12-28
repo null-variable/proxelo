@@ -157,7 +157,7 @@ type stream struct {
 	types.DefaultHttpContext
 	p        *plugin
 	response bool
-	// noBody: the request has none.
+	// noBody: the request, or the response, has none.
 	noBody    bool
 	inBody    bool
 	bodySize  int
@@ -187,8 +187,22 @@ func (s *stream) OnHttpRequestBody(size int, end bool) types.Action {
 	return s.run("envoy_on_request")
 }
 
-func (s *stream) OnHttpResponseHeaders(int, bool) types.Action {
-	s.response = true
+func (s *stream) OnHttpResponseHeaders(_ int, end bool) types.Action {
+	s.response, s.inBody, s.bodySize = true, false, 0
+	if s.noBody = end; s.p.needBody && !end {
+		return types.ActionPause
+	}
+	return s.run("envoy_on_response")
+}
+
+func (s *stream) OnHttpResponseBody(size int, end bool) types.Action {
+	if !s.p.needBody || s.inBody {
+		return types.ActionContinue
+	}
+	if !end {
+		return types.ActionPause
+	}
+	s.inBody, s.bodySize = true, size
 	return s.run("envoy_on_response")
 }
 
@@ -333,19 +347,20 @@ var streamMethods = map[string]lua.LGFunction{
 	},
 	"body": func(l *lua.LState) int {
 		s := self[*stream](l)
-		if s.response {
-			l.RaiseError("the response body is not supported")
-		}
 		if s.noBody && !l.ToBool(2) {
 			return 0
 		}
 		var b []byte
 		if s.bodySize > 0 {
 			var err error
-			b, err = proxywasm.GetHttpRequestBody(0, s.bodySize)
+			if s.response {
+				b, err = proxywasm.GetHttpResponseBody(0, s.bodySize)
+			} else {
+				b, err = proxywasm.GetHttpRequestBody(0, s.bodySize)
+			}
 			check(l, err)
 		}
-		l.Push(object(l, b, s.p.class(bufferMethods)))
+		l.Push(object(l, &buffer{s, b}, s.p.class(bufferMethods)))
 		return 1
 	},
 	"respond": func(l *lua.LState) int {
@@ -400,20 +415,37 @@ var streamMethods = map[string]lua.LGFunction{
 	"verifySignature": unsupported("verifySignature"),
 }
 
+// buffer is the body of s's request or response.
+type buffer struct {
+	s *stream
+	b []byte
+}
+
 var bufferMethods = map[string]lua.LGFunction{
 	"length": func(l *lua.LState) int {
-		l.Push(lua.LNumber(len(self[[]byte](l))))
+		l.Push(lua.LNumber(len(self[*buffer](l).b)))
 		return 1
 	},
 	"getBytes": func(l *lua.LState) int {
-		b, i, n := self[[]byte](l), l.CheckInt(2), l.CheckInt(3)
+		b, i, n := self[*buffer](l).b, l.CheckInt(2), l.CheckInt(3)
 		if i < 0 || n < 0 || i > len(b) || n > len(b)-i {
 			l.RaiseError("index/length must be >= 0 and (index + length) must be <= buffer size")
 		}
 		l.Push(lua.LString(b[i : i+n]))
 		return 1
 	},
-	"setBytes": unsupported("setBytes"),
+	"setBytes": func(l *lua.LState) int {
+		b := self[*buffer](l)
+		b.b = []byte(l.CheckString(2))
+		if b.s.response {
+			check(l, proxywasm.ReplaceHttpResponseBody(b.b))
+		} else {
+			check(l, proxywasm.ReplaceHttpRequestBody(b.b))
+		}
+		b.s.bodySize = len(b.b)
+		l.Push(lua.LNumber(len(b.b)))
+		return 1
+	},
 }
 
 func property(path ...string) lua.LGFunction {

@@ -322,3 +322,24 @@ func TestJSONStrings(t *testing.T) {
 		t.Errorf("strings = %v", got)
 	}
 }
+
+func TestEnvoyFilterLuaBodies(t *testing.T) {
+	for code, want := range map[string][2]bool{
+		"function envoy_on_request(h) h:headers() end":  {false, false},
+		"function envoy_on_request(h) h:body() end":     {true, false},
+		"function envoy_on_response(h) h:body() end":    {true, true},
+		"function envoy_on_response(h) h:headers() end": {false, false},
+	} {
+		inline, _ := json.Marshal(code)
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(luaFilterType, `,"inlineCode":`+string(inline)))
+		b.luaModule = func() (string, error) { return strings.Repeat("a", 64), nil }
+		r := b.envoyFilters(g, svc, 80)
+		if len(r.policies) != 1 {
+			t.Fatalf("%s: policies = %v, problems %v", code, r.policies, b.efProblems)
+		}
+		w := b.policies[r.policies[0]].Spec.Wasm
+		if got := [2]bool{w.RequestBody, w.ResponseBody}; got != want {
+			t.Errorf("%s: bodies = %v, want %v", code, got, want)
+		}
+	}
+}

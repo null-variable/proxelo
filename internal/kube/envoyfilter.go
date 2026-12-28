@@ -276,7 +276,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		if err == nil {
 			err = add("lua"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{
 				Module: sha, Configuration: s.code, FailLate: true, RequestBody: strings.Contains(s.code, "body"),
-				Upstreams: s.upstreams,
+				ResponseBody: strings.Contains(s.code, "body") && strings.Contains(s.code, "envoy_on_response"),
+				Upstreams:    s.upstreams,
 			}})
 		}
 		if err != nil {

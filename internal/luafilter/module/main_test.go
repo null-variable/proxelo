@@ -100,6 +100,39 @@ end`)
 }
 
 // A failing script lets the request go on, and the next one run.
+func TestSetBytes(t *testing.T) {
+	host := start(t, `
+function envoy_on_request(h)
+  h:body():setBytes("longer than it was")
+end
+function envoy_on_response(h)
+  local b = h:body()
+  if b == nil then h:headers():add("x-body", "none") return end
+  local n = b:setBytes("<" .. b:getBytes(0, b:length()) .. ">")
+  h:headers():add("x-body", n .. h:body():getBytes(0, n))
+end`)
+	id := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, false)
+	host.CallOnRequestBody(id, []byte("abcd"), true)
+	if got := string(host.GetCurrentRequestBody(id)); got != "longer than it was" {
+		t.Errorf("request body = %q; %v", got, host.GetErrorLogs())
+	}
+	host.CallOnResponseHeaders(id, [][2]string{{":status", "200"}}, false)
+	host.CallOnResponseBody(id, []byte("ef"), true)
+	if got := string(host.GetCurrentResponseBody(id)); got != "<ef>" {
+		t.Errorf("response body = %q; %v", got, host.GetErrorLogs())
+	}
+	if got := values(host.GetCurrentResponseHeaders(id), "x-body"); got != "4<ef>" {
+		t.Errorf("x-body = %q", got)
+	}
+	id = host.InitializeHttpContext()
+	host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+	host.CallOnResponseHeaders(id, [][2]string{{":status", "204"}}, true)
+	if got := values(host.GetCurrentResponseHeaders(id), "x-body"); got != "none" {
+		t.Errorf("without a body: %q", got)
+	}
+}
+
 func TestError(t *testing.T) {
 	host := start(t, `
 function envoy_on_request(h)
