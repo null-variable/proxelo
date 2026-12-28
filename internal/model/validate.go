@@ -893,6 +893,13 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 				es.add("spec.wasm.env", "%q: a name must not be empty or contain =, and neither it nor the value a NUL", name)
 			}
 		}
+		for _, name := range w.HostEnv {
+			if name == "" || strings.ContainsAny(name, "=\x00") {
+				es.add("spec.wasm.hostEnv", "%q: a name must not be empty or contain = or a NUL", name)
+			} else if name == "PROXELO_NODE_TOKEN" {
+				es.add("spec.wasm.hostEnv", "%s is the proxy's credential", name)
+			}
+		}
 	case PolicyWAF:
 		w := s.WAF
 		if !IsModuleHash(w.Module) {

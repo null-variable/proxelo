@@ -97,17 +97,17 @@ func TestWasmPluginOrder(t *testing.T) {
 func TestWasmPluginSpec(t *testing.T) {
 	b, g, svc := wasmBuilder(t, `{"metadata":{"namespace":"shop","name":"p","annotations":{"proxelo.io/wasm-request-body":"2m"}},"spec":{`+toAPI+`,
 		"phase":"AUTHZ","pluginName":"root","failStrategy":"FAIL_OPEN","verificationKey":"k","pluginConfig":{"a": [1, "x"]},
-		"vmConfig":{"env":[{"name":"A","value":"1"},{"name":"H","valueFrom":"HOST"}]}}}`)
+		"vmConfig":{"env":[{"name":"A","value":"1"},{"name":"H","valueFrom":"HOST"},{"name":"PROXELO_NODE_TOKEN","valueFrom":"HOST"}]}}}`)
 	ids := b.wasmPolicies(g, svc, 80)
 	if len(ids) != 1 {
 		t.Fatalf("policies = %v", ids)
 	}
 	w := b.policies[ids[0]].Spec.Wasm
 	if w.PluginName != "root" || !w.FailLate || w.Phase != model.WasmAuthz || !w.FailOpen || w.Configuration != `{"a":[1,"x"]}` ||
-		len(w.Env) != 1 || w.Env["A"] != "1" || !w.RequestBody || w.MaxBody != "2m" {
+		len(w.Env) != 1 || w.Env["A"] != "1" || len(w.HostEnv) != 1 || w.HostEnv[0] != "H" || !w.RequestBody || w.MaxBody != "2m" {
 		t.Errorf("wasm = %+v", w)
 	}
-	for _, want := range []string{"env H", "verificationKey"} {
+	for _, want := range []string{"env PROXELO_NODE_TOKEN", "verificationKey"} {
 		if !strings.Contains(b.wasmProblems["shop/p"], want) {
 			t.Errorf("problems lack %q: %v", want, b.wasmProblems)
 		}

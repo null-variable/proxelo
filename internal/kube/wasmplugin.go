@@ -331,7 +331,11 @@ func (b *builder) wasmSpec(p *wasmPlugin) model.WasmPolicy {
 	}
 	for _, e := range p.Spec.VMConfig.Env {
 		if e.ValueFrom == "HOST" {
-			b.warnWasm(p, fmt.Sprintf("vmConfig.env %s: valueFrom HOST is not supported", e.Name))
+			if e.Name == "PROXELO_NODE_TOKEN" {
+				b.warnWasm(p, "vmConfig.env "+e.Name+": the proxy's credential is not given to plugins")
+				continue
+			}
+			w.HostEnv = append(w.HostEnv, e.Name)
 			continue
 		}
 		if w.Env == nil {

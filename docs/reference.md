@@ -770,7 +770,8 @@ How Kubernetes objects map to Proxelo:
     `proxelo.io/wasm-response-body: 1m`, which set the largest body handed to
     them; with both, the larger holds for both. They can call the clusters of istiod's their `pluginConfig` names
     in full, such as `outbound|80||auth.default.svc.cluster.local`.
-    `type: NETWORK`, `valueFrom: HOST` and `verificationKey` are not
+    `valueFrom: HOST` takes a variable of the proxy's own environment, except
+    `PROXELO_NODE_TOKEN`. `type: NETWORK` and `verificationKey` are not
     supported and become a `NotConverted` Event; with a `verificationKey` the
     plugin runs unverified.
   - TrafficExtensions, which take the place of WasmPlugins, run among them in

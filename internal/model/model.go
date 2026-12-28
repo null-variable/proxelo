@@ -2729,6 +2729,9 @@ type WasmPolicy struct {
 	VMConfiguration string `json:"vmConfiguration,omitempty"`
 	// Environment variables of the plugin's VM.
 	Env map[string]string `json:"env,omitempty"`
+	// Names of the proxy's own environment variables the VM gets too. One
+	// the proxy lacks or env sets is left out.
+	HostEnv []string `json:"hostEnv,omitempty"`
 	// When the plugin sees the request: "authn" before tokens are
 	// verified, "authz" after that and before authorization. Default: after
 	// every access check. Within a phase plugins run outermost first.

@@ -6223,6 +6223,13 @@
           "type": "boolean",
           "description": "When the plugin fails, pass the request on instead of answering 500."
         },
+        "hostEnv": {
+          "type": "array",
+          "description": "Names of the proxy's own environment variables the VM gets too. One the proxy lacks or env sets is left out.",
+          "items": {
+            "type": "string"
+          }
+        },
         "maxBody": {
           "type": "string"
         },
@@ -6272,6 +6279,7 @@
         "configuration",
         "vmConfiguration",
         "env",
+        "hostEnv",
         "phase",
         "failLate",
         "requestBody",
