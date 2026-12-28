@@ -721,6 +721,8 @@ func TestEnvoyJWT(t *testing.T) {
 		{"any or none", conf(`{"requires_any":{"requirements":[{"provider_name":"two"},{"allow_missing":{}}]}}`), "b", false, ""},
 		{"allow missing", conf(`{"allow_missing":{}}`), "a b", false, ""},
 		{"named", `,"providers":{` + one + `},"requirement_map":{"r":{"provider_name":"one"}},"rules":[{"match":{"prefix":"/"},"requirement_name":"r"}]`, "a!", true, ""},
+		{"names", strings.NewReplacer(`"one"`, `"myOne"`, `"r"`, `"needOne"`).Replace(
+			`,"providers":{` + one + `},"requirementMap":{"r":{"providerName":"one"}},"rules":[{"match":{"prefix":"/"},"requirementName":"r"}]`), "a!", true, ""},
 		{"no rules", `,"providers":{` + one + `}`, "", false, ""},
 		{"either", conf(`{"requires_any":{"requirements":[{"provider_name":"one"},{"provider_name":"two"}]}}`), "deny", false, "needs allow_missing"},
 		{"failed", conf(`{"allow_missing_or_failed":{}}`), "deny", false, "allow_missing_or_failed] is not supported"},
@@ -756,5 +758,22 @@ func TestEnvoyJWT(t *testing.T) {
 	r, _, err := envoyJWT(map[string]any{})
 	if r != nil || err != nil {
 		t.Errorf("empty: %v, %v", r, err)
+	}
+}
+
+func TestSnakeKeys(t *testing.T) {
+	var got, want any
+	for v, s := range map[*any]string{
+		&got: `{"aB":[{"cD":1}],"keyValues":{"POD_NAME":"x"},"providers":{"myOne":{"fromHeaders":2}},
+			"configuration":{"@type":"type.googleapis.com/google.protobuf.Struct","value":{"myKey":3}}}`,
+		&want: `{"a_b":[{"c_d":1}],"key_values":{"POD_NAME":"x"},"providers":{"myOne":{"from_headers":2}},
+			"configuration":{"@type":"type.googleapis.com/google.protobuf.Struct","value":{"myKey":3}}}`,
+	} {
+		if err := json.Unmarshal([]byte(s), v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got = snakeKeys(got); !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }

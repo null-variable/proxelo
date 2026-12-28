@@ -754,20 +754,25 @@ func (p *envoyPatch) subFilter() string {
 func snakeKeys(v any) any {
 	switch v := v.(type) {
 	case map[string]any:
+		if typ, _ := v["@type"].(string); strings.HasSuffix(typ, "/google.protobuf.Struct") {
+			return v // the user's own JSON
+		}
 		out := make(map[string]any, len(v))
 		for k, e := range v {
-			// Names of filters and types are no fields.
-			if !strings.ContainsAny(k, ".@/-") {
-				var s strings.Builder
-				for _, r := range k {
-					if unicode.IsUpper(r) {
-						s.WriteByte('_')
-					}
-					s.WriteRune(unicode.ToLower(r))
+			k = snakeKey(k)
+			switch m, _ := e.(map[string]any); {
+			case m != nil && k == "key_values":
+				out[k] = m
+			case m != nil && slices.Contains([]string{"providers", "requirement_map", "policies"}, k):
+				// Maps, whose keys are names the user chose.
+				named := make(map[string]any, len(m))
+				for name, e := range m {
+					named[name] = snakeKeys(e)
 				}
-				k = s.String()
+				out[k] = named
+			default:
+				out[k] = snakeKeys(e)
 			}
-			out[k] = snakeKeys(e)
 		}
 		return out
 	case []any:
@@ -778,6 +783,21 @@ func snakeKeys(v any) any {
 		return out
 	}
 	return v
+}
+
+func snakeKey(k string) string {
+	// Names of filters and types are no fields.
+	if strings.ContainsAny(k, ".@/-") {
+		return k
+	}
+	var s strings.Builder
+	for _, r := range k {
+		if unicode.IsUpper(r) {
+			s.WriteByte('_')
+		}
+		s.WriteRune(unicode.ToLower(r))
+	}
+	return s.String()
 }
 
 // typedConfig is the message name and the fields of an Any, also one
