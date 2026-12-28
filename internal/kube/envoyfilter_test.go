@@ -655,3 +655,47 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvoyRBAC(t *testing.T) {
+	const anyone = `"principals":[{"any":true}]`
+	rules := func(action, policy string) string {
+		return `,"rules":{"action":"` + action + `","policies":{"p":{` + policy + `}}}`
+	}
+	perm := func(p string) string { return rules("DENY", `"permissions":[`+p+`],`+anyone) }
+	for _, c := range []struct {
+		name, conf  string
+		allow, deny []string
+		problem     string
+	}{
+		{"path", perm(`{"urlPath":{"path":{"prefix":"/a.b"}}}`), nil,
+			[]string{`(auth.request_path.matches("^(?:(?s)/a\\.b.*)$")) && (true)`}, ""},
+		{"and, not", perm(`{"and_rules":{"rules":[{"destination_port":80},{"not_rule":{"header":{"name":"X-A","present_match":true}}}]}}`), nil,
+			[]string{`((auth.destination_port == 80 && !(("x-a" in request.headers)))) && (true)`}, ""},
+		{"inverted", perm(`{"header":{"name":"x-a","string_match":{"exact":"1"},"invert_match":true}}`), nil,
+			[]string{`(("x-a" in request.headers && !(request.headers["x-a"].matches("^(?:(?s)1)$")))) && (true)`}, ""},
+		{"identity", rules("ALLOW", `"permissions":[{"any":true}],"principals":[{"filter_state":{"key":"io.istio.peer_principal","string_match":{"suffix":"/sa/a"}}},
+			{"remote_ip":{"address_prefix":"10.1.2.3","prefix_len":8}}]`),
+			[]string{`(true) && ((auth.principal != "" && auth.principal.matches("^(?:(?s).*/sa/a)$")) || (request.remote_addr != "" && cidr("10.0.0.0/8").containsIP(ip(request.remote_addr))))`}, nil, ""},
+		{"nothing allowed", `,"rules":{}`, []string{"false"}, nil, ""},
+		{"no rules", `,"shadow_rules":{"action":"DENY"}`, nil, nil, ""},
+		{"log", rules("LOG", `"permissions":[{"any":true}],`+anyone), nil, nil, ""},
+		{"matcher", `,"matcher":{}`, nil, []string{"true"}, "matcher not supported"},
+		{"metadata", perm(`{"metadata":{}}`), nil, []string{"true"}, "metadata is not supported"},
+		{"condition", rules("ALLOW", `"permissions":[{"any":true}],`+anyone+`,"condition":{}`), nil, []string{"true"}, "condition not supported"},
+		{"no principals", rules("ALLOW", `"permissions":[{"any":true}]`), nil, []string{"true"}, "principals: a list is empty"},
+		{"regex", perm(`{"url_path":{"path":{"safe_regex":{"regex":"("}}}}`), nil, []string{"true"}, "is not valid"},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(rbacFilterType, c.conf))
+		var allow, deny []string
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			z := b.policies[id].Spec.Authorization
+			allow, deny = append(allow, z.Allow...), append(deny, z.Deny...)
+		}
+		if !slices.Equal(allow, c.allow) || !slices.Equal(deny, c.deny) {
+			t.Errorf("%s: allow %q, deny %q", c.name, allow, deny)
+		}
+		if got := b.efProblems["shop/f"]; !strings.Contains(got, c.problem) || (c.problem == "") != (got == "") {
+			t.Errorf("%s: problems %q", c.name, got)
+		}
+	}
+}

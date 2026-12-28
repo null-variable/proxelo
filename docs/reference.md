@@ -789,7 +789,10 @@ How Kubernetes objects map to Proxelo:
     (headers, not trailers or query parameters), `buffer` (the smallest
     `max_request_bytes`; without one, request bodies have no limit),
     `basic_auth` (inline `{SHA}` users; refuses every request when it cannot be
-    converted; without `realm` it is the Service's address) and `cors` (a route's
+    converted; without `realm` it is the Service's address), `rbac` (`rules` with
+    headers, paths, ports, addresses, the SNI and `io.istio.peer_principal`;
+    refuses every request when they cannot be converted; shadow rules are
+    ignored) and `cors` (a route's
     `CorsPolicy` with exact origins). Filters can be added, inserted, replaced, removed and
     merged by the name of another patch's filter or the router's; the filters
     istiod adds itself are not there to name. `rate_limits` of routes take the

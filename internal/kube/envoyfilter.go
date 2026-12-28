@@ -40,6 +40,7 @@ const (
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
+	rbacFilterType   = "envoy.extensions.filters.http.rbac.v3.RBAC"
 	corsFilterType   = "envoy.extensions.filters.http.cors.v3.Cors"
 	corsPolicyType   = "envoy.extensions.filters.http.cors.v3.CorsPolicy"
 )
@@ -171,7 +172,13 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		ops  model.HeadersPolicy
 	}
 	var before, after []mutation
-	// An ext_authz or basic_auth filter that cannot run refuses every request.
+	type rbac struct {
+		from *envoyFilter
+		pol  *model.AuthorizationPolicy
+	}
+	var rbacs []rbac
+	// An ext_authz, basic_auth or rbac filter that cannot run refuses every
+	// request.
 	authDeny := false
 	var compress *model.CompressionPolicy
 	var compressFrom *envoyFilter
@@ -327,6 +334,12 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				basicFrom = e.from
 			}
 			authDeny = authDeny || err != nil
+		case rbacFilterType:
+			var z *model.AuthorizationPolicy
+			if z, err = envoyRBAC(e.conf); err == nil && z != nil {
+				rbacs = append(rbacs, rbac{e.from, z})
+			}
+			authDeny = authDeny || err != nil
 		case corsFilterType:
 			// istiod's chain has it already; routes hold the settings.
 		default:
@@ -386,6 +399,12 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			if err := add("basic-auth-user", model.PolicySpec{Type: model.PolicyHeaders, Headers: h}); err != nil {
 				b.warnEnvoy(basicFrom, "basic_auth: forward_username_header: "+err.Error())
 			}
+		}
+	}
+	for i, r := range rbacs {
+		if err := add("rbac"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyAuthorization, Authorization: r.pol}); err != nil {
+			b.warnEnvoy(r.from, "rbac: "+err.Error())
+			authDeny = true
 		}
 	}
 	if authDeny {
