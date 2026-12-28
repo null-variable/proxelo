@@ -259,17 +259,12 @@ func (b *builder) meshServices(listeners []acceptedListener) {
 // meshStream relays the connections to a port of svc that is not HTTP to
 // its endpoints, as they are.
 func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, source string) {
-	to := backend{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: port, weight: 1, pod: pod}
+	to := []backend{{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: port, weight: 1, pod: pod}}
 	if v, from, ok := b.virtualStream(w.gw, svc, port); ok {
-		if v.invalid {
-			return
-		}
 		to, source = v, from
 	}
-	// TLS to the endpoints is the client's own, or a DestinationRule's.
-	to.l4 = true
-	up, err := b.upstream([]backend{to}, source)
-	if err != "" {
+	r, ok := b.streamTo(to, source)
+	if !ok {
 		return
 	}
 	key := "mesh/" + w.l.ID
@@ -281,7 +276,6 @@ func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, s
 		b.streams[key] = st
 		w.l.Spec.DestinationStream = st.st.ID
 	}
-	r := model.StreamRoute{Upstream: up}
 	if r.Destinations = []string{pod}; pod == "" {
 		r.Destinations = b.destinations(svc, port)
 	}
@@ -291,6 +285,53 @@ func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, s
 	st.st.Spec.Routes = append(st.st.Spec.Routes, r)
 	st.sources = append(st.sources, source)
 	b.from(st.st.ID, source)
+}
+
+// streamTo is a stream route to bs, by weight: a split lookup names the
+// upstream of each connection. A backend that cannot be used closes its
+// share; false when none can.
+func (b *builder) streamTo(bs []backend, source string) (model.StreamRoute, bool) {
+	var total int64
+	names, usable := make([]string, len(bs)), ""
+	for i, be := range bs {
+		total += int64(be.weight)
+		if be.invalid {
+			continue
+		}
+		// TLS to the endpoints is the client's own, or a DestinationRule's.
+		be.l4, be.weight = true, 1
+		id, err := b.upstream([]backend{be}, source)
+		if err != "" {
+			continue
+		}
+		names[i], usable = b.upstreams[id].Name, id
+	}
+	if usable == "" {
+		return model.StreamRoute{}, false
+	}
+	if len(bs) == 1 {
+		return model.StreamRoute{Upstream: usable}, true
+	}
+	key := fmt.Sprintf("%s/%v", source, bs)
+	lk := &model.Lookup{Meta: meta(model.LookupKind, "tcp-split", "lookup/"+key)}
+	lk.Spec = model.LookupSpec{Type: model.LookupSplit, Variable: "k8s_split_" + hash(key, 12), Source: "$request_id", Split: &model.SplitClients{}}
+	for i, be := range bs {
+		bp := int64(be.weight) * 10000 / total
+		percent := fmt.Sprintf("%d.%02d%%", bp/100, bp%100)
+		if i == len(bs)-1 {
+			percent = "*"
+		} else if bp == 0 {
+			continue
+		}
+		lk.Spec.Split.Buckets = append(lk.Spec.Split.Buckets, model.SplitBucket{Percent: percent, Value: cmp.Or(names[i], "-")})
+	}
+	b.lookups[lk.ID] = lk
+	// A target needs an upstream without fixed ones; each name is that of
+	// another upstream.
+	dyn := &model.Upstream{Meta: meta(model.UpstreamKind, "tcp-split", "upstream/tcp-split"), Spec: model.UpstreamSpec{Dynamic: true}}
+	b.upstreams[dyn.ID] = dyn
+	b.from(dyn.ID, source)
+	return model.StreamRoute{Upstream: dyn.ID, Target: "$" + lk.Spec.Variable}, true
 }
 
 // forWorkloads reports whether istiod sends connections to pod addresses

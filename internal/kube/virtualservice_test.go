@@ -194,12 +194,46 @@ func TestVirtualServiceDelegate(t *testing.T) {
 func TestVirtualServiceTCP(t *testing.T) {
 	b, _ := virtual(t, `{"metadata":{"namespace":"shop","name":"vs"},"spec":{"hosts":["api"],"tcp":[
 		{"match":[{"port":5432}],"route":[{"destination":{"host":"api","subset":"v2"}}]},
-		{"route":[{"destination":{"host":"web"},"weight":50},{"destination":{"host":"api"},"weight":50}]}]}}`)
+		{"match":[{"port":6000}],"route":[{"destination":{"host":"api","subset":"v1"},"weight":25},{"destination":{"host":"gone"},"weight":25},{"destination":{"host":"api","subset":"v2"},"weight":50},{"destination":{"host":"web"},"weight":0}]}]}}`)
 	svc := b.w.services["shop/api"]
-	if be, _, ok := b.virtualStream(b.gateway, svc, 5432); !ok || be.invalid || be.port != 5432 || !slices.Equal(be.podLabels, []string{"app=api", "version=v2"}) {
-		t.Errorf("%+v", be)
+	six := svc.Spec.Ports[1]
+	six.Name, six.Port = "tcp-six", 6000
+	svc.Spec.Ports = append(svc.Spec.Ports, six)
+	b.w.services["shop/api"] = svc
+	bs, source, ok := b.virtualStream(b.gateway, svc, 5432)
+	if !ok || len(bs) != 1 || bs[0].invalid || bs[0].port != 5432 || !slices.Equal(bs[0].podLabels, []string{"app=api", "version=v2"}) {
+		t.Fatalf("%+v", bs)
 	}
-	if be, _, ok := b.virtualStream(b.gateway, svc, 6000); !ok || !be.invalid || b.vsProblems["shop/vs"] == "" {
-		t.Errorf("weights: %+v, %v", be, b.vsProblems)
+	if r, ok := b.streamTo(bs, source); !ok || r.Target != "" || b.upstreams[r.Upstream] == nil {
+		t.Errorf("one destination: %+v", r)
+	}
+
+	bs, source, ok = b.virtualStream(b.gateway, svc, 6000)
+	if !ok || len(bs) != 3 || !bs[1].invalid || b.vsProblems["shop/vs"] == "" {
+		t.Fatalf("%+v, %v", bs, b.vsProblems)
+	}
+	r, ok := b.streamTo(bs, source)
+	if !ok || !b.upstreams[r.Upstream].Spec.Dynamic || len(b.lookups) != 1 {
+		t.Fatalf("%+v, lookups %v", r, b.lookups)
+	}
+	names := map[string]bool{}
+	for _, u := range b.upstreams {
+		names[u.Name] = true
+	}
+	for _, lk := range b.lookups {
+		bk := lk.Spec.Split.Buckets
+		if r.Target != "$"+lk.Spec.Variable || len(bk) != 3 || bk[0].Percent != "25.00%" || bk[1].Percent != "25.00%" || bk[2].Percent != "*" {
+			t.Fatalf("%+v, %+v", r, bk)
+		}
+		// The share of the unknown destination goes nowhere.
+		if !names[bk[0].Value] || bk[1].Value != "-" || !names[bk[2].Value] || bk[0].Value == bk[2].Value {
+			t.Errorf("%+v", bk)
+		}
+		if es := model.Validate(lk); len(es) > 0 {
+			t.Error(es.Err())
+		}
+	}
+	if _, ok := b.streamTo([]backend{{invalid: true, weight: 1}, {invalid: true, weight: 1}}, source); ok {
+		t.Error("a route without a usable destination")
 	}
 }

@@ -673,9 +673,9 @@ func (b *builder) warn(vs *virtualService, p problem) {
 	}
 }
 
-// virtualStream is where the VirtualServices send the connections to a port
-// of svc that is not HTTP; false when none says.
-func (b *builder) virtualStream(g *gateway, svc service, port int32) (backend, string, bool) {
+// virtualStream are the destinations the VirtualServices give the connections
+// to a port of svc that is not HTTP; false when none says.
+func (b *builder) virtualStream(g *gateway, svc service, port int32) ([]backend, string, bool) {
 	for _, vs := range b.virtualServices(g, svc) {
 		for _, r := range vs.Spec.TCP {
 			if len(r.Match) > 0 && !slices.ContainsFunc(r.Match, func(m vsL4Match) bool {
@@ -683,29 +683,31 @@ func (b *builder) virtualStream(g *gateway, svc service, port int32) (backend, s
 			}) {
 				continue
 			}
-			source := "VirtualService/" + vs.Metadata.key()
-			to := r.Route
-			if len(to) > 1 {
-				to = slices.DeleteFunc(slices.Clone(to), func(d vsRoute) bool { return d.Weight == 0 })
+			var out []backend
+			for _, d := range r.Route {
+				weight := d.Weight
+				if len(r.Route) == 1 {
+					weight = 1
+				}
+				if weight == 0 {
+					continue
+				}
+				ref, p := b.destination(d.Destination, vs.Metadata.Namespace, port)
+				var be backend
+				if p.ok() {
+					be, p = b.backend(vs.Metadata, "VirtualService", ref)
+				}
+				if !p.ok() {
+					b.warn(vs, p)
+					be.invalid = true
+				}
+				be.weight = weight
+				out = append(out, be)
 			}
-			if len(to) != 1 {
-				b.warn(vs, problem{"UnsupportedValue", "a tcp rule takes one destination; its connections are closed"})
-				return backend{invalid: true}, source, true
-			}
-			ref, p := b.destination(to[0].Destination, vs.Metadata.Namespace, port)
-			var be backend
-			if p.ok() {
-				be, p = b.backend(vs.Metadata, "VirtualService", ref)
-			}
-			if !p.ok() {
-				b.warn(vs, p)
-				be.invalid = true
-			}
-			be.weight = 1
-			return be, source, true
+			return out, "VirtualService/" + vs.Metadata.key(), true
 		}
 	}
-	return backend{}, "", false
+	return nil, "", false
 }
 
 // rewrite replaces what c matched of the path, its prefix or all of it.

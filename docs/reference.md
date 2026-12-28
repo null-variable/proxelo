@@ -724,8 +724,9 @@ How Kubernetes objects map to Proxelo:
     istiod's configuration, and `AUDIT` does nothing.
   - VirtualServices for the `mesh` gateway, in the Service's namespace or the
     waypoint's, apply to Services without an HTTPRoute or GRPCRoute, with the
-    subsets of DestinationRules. A `tcp` rule takes one destination. What
-    cannot be converted becomes a `NotConverted` Event on the VirtualService.
+    subsets of DestinationRules. The share of a `tcp` rule's destination that
+    cannot be used is closed. What cannot be converted becomes a `NotConverted`
+    Event on the VirtualService.
   - The `trafficPolicy` of a DestinationRule sets the upstream of the Service,
     for the port and the subset: load balancing, connection pool limits and
     timeouts, outlier detection, `retryBudget` and TLS, whose Secrets are read
