@@ -6,6 +6,12 @@
 package main
 
 import (
+	"crypto"
+	"crypto/rsa"
+	_ "crypto/sha1"
+	_ "crypto/sha256"
+	_ "crypto/sha512"
+	"crypto/x509"
 	"encoding/base64"
 	"errors"
 	"strconv"
@@ -350,17 +356,21 @@ var streamMethods = map[string]lua.LGFunction{
 		if s.noBody && !l.ToBool(2) {
 			return 0
 		}
-		var b []byte
-		if s.bodySize > 0 {
-			var err error
-			if s.response {
-				b, err = proxywasm.GetHttpResponseBody(0, s.bodySize)
-			} else {
-				b, err = proxywasm.GetHttpRequestBody(0, s.bodySize)
+		l.Push(s.body(l))
+		return 1
+	},
+	// The body is there whole, so it is one chunk.
+	"bodyChunks": func(l *lua.LState) int {
+		s := self[*stream](l)
+		done := s.noBody
+		l.Push(l.NewFunction(func(l *lua.LState) int {
+			if done {
+				return 0
 			}
-			check(l, err)
-		}
-		l.Push(object(l, &buffer{s, b}, s.p.class(bufferMethods)))
+			done = true
+			l.Push(s.body(l))
+			return 1
+		}))
 		return 1
 	},
 	"respond": func(l *lua.LState) int {
@@ -406,13 +416,100 @@ var streamMethods = map[string]lua.LGFunction{
 		l.Push(lua.LNumber(time.Now().UnixMilli()))
 		return 1
 	},
-	"httpCall":        call,
-	"bodyChunks":      unsupported("bodyChunks"),
-	"trailers":        unsupported("trailers"),
-	"metadata":        unsupported("metadata"),
-	"connection":      unsupported("connection"),
-	"importPublicKey": unsupported("importPublicKey"),
-	"verifySignature": unsupported("verifySignature"),
+	"httpCall": call,
+	"trailers": unsupported("trailers"),
+	"metadata": unsupported("metadata"),
+	"connection": func(l *lua.LState) int {
+		s := self[*stream](l)
+		l.Push(object(l, s, s.p.class(connectionMethods)))
+		return 1
+	},
+	"importPublicKey": importPublicKey,
+	"verifySignature": verifySignature,
+}
+
+// connectionMethods: a waypoint gets requests out of ztunnel's tunnel, so
+// the connection itself has no TLS, for which Envoy gives nil too.
+var connectionMethods = map[string]lua.LGFunction{
+	"ssl": func(l *lua.LState) int {
+		l.Push(lua.LNil)
+		return 1
+	},
+}
+
+// publicKey is what importPublicKey made of a DER key; nil if it is none.
+type publicKey struct{ key *rsa.PublicKey }
+
+// sized is the string argument i cut to the length in the argument after it.
+func sized(l *lua.LState, i int) string {
+	v, n := l.CheckString(i), l.CheckInt(i+1)
+	if n < 0 || n > len(v) {
+		l.ArgError(i+1, "longer than the string")
+	}
+	return v[:n]
+}
+
+func importPublicKey(l *lua.LState) int {
+	s := self[*stream](l)
+	k := &publicKey{}
+	if key, err := x509.ParsePKIXPublicKey([]byte(sized(l, 2))); err == nil {
+		k.key, _ = key.(*rsa.PublicKey)
+	}
+	l.Push(object(l, k, s.p.class(nil)))
+	return 1
+}
+
+var hashes = map[string]crypto.Hash{
+	"sha1": crypto.SHA1, "sha224": crypto.SHA224, "sha256": crypto.SHA256,
+	"sha384": crypto.SHA384, "sha512": crypto.SHA512,
+}
+
+// verifySignature takes a hash's name, a key, a signature and the data, the
+// latter two with their lengths. It returns whether the signature is right
+// and, if not, why.
+func verifySignature(l *lua.LState) int {
+	self[*stream](l)
+	fail := func(why string) int {
+		l.Push(lua.LFalse)
+		l.Push(lua.LString(why))
+		return 2
+	}
+	name := l.CheckString(2)
+	k, ok := l.CheckUserData(3).Value.(*publicKey)
+	if !ok {
+		l.ArgError(3, "not a public key")
+	}
+	signature, data := sized(l, 4), sized(l, 6)
+	hash, ok := hashes[strings.ToLower(name)]
+	if !ok {
+		return fail(name + " is not supported.")
+	}
+	if k.key == nil {
+		return fail("Failed to initialize digest verify.")
+	}
+	h := hash.New()
+	h.Write([]byte(data))
+	if rsa.VerifyPKCS1v15(k.key, hash, h.Sum(nil), []byte(signature)) != nil {
+		return fail("Failed to verify digest.")
+	}
+	l.Push(lua.LTrue)
+	l.Push(lua.LString(""))
+	return 2
+}
+
+// body is the buffered body, as the script has it now.
+func (s *stream) body(l *lua.LState) *lua.LUserData {
+	var b []byte
+	if s.bodySize > 0 {
+		var err error
+		if s.response {
+			b, err = proxywasm.GetHttpResponseBody(0, s.bodySize)
+		} else {
+			b, err = proxywasm.GetHttpRequestBody(0, s.bodySize)
+		}
+		check(l, err)
+	}
+	return object(l, &buffer{s, b}, s.p.class(bufferMethods))
 }
 
 // buffer is the body of s's request or response.
@@ -462,6 +559,7 @@ var infoMethods = map[string]lua.LGFunction{
 	"downstreamRemoteAddress":       property("source", "address"),
 	"downstreamDirectRemoteAddress": property("source", "address"),
 	"downstreamLocalAddress":        property("destination", "address"),
+	"downstreamSslConnection":       connectionMethods["ssl"],
 	"dynamicMetadata": func(l *lua.LState) int {
 		s := self[*stream](l)
 		l.Push(object(l, s, s.p.class(metadataMethods)))

@@ -1,6 +1,12 @@
 package main
 
 import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -130,6 +136,70 @@ end`)
 	host.CallOnResponseHeaders(id, [][2]string{{":status", "204"}}, true)
 	if got := values(host.GetCurrentResponseHeaders(id), "x-body"); got != "none" {
 		t.Errorf("without a body: %q", got)
+	}
+}
+
+func TestBodyChunks(t *testing.T) {
+	host := start(t, `
+function envoy_on_request(h)
+  local out = ""
+  for c in h:bodyChunks() do out = out .. c:length() .. c:getBytes(0, c:length()) end
+  h:headers():add("x-chunks", out .. ".")
+end`)
+	id := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, false)
+	host.CallOnRequestBody(id, []byte("abcd"), true)
+	if got := values(host.GetCurrentRequestHeaders(id), "x-chunks"); got != "4abcd." {
+		t.Errorf("x-chunks = %q; %v", got, host.GetErrorLogs())
+	}
+	id = host.InitializeHttpContext()
+	host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+	if got := values(host.GetCurrentRequestHeaders(id), "x-chunks"); got != "." {
+		t.Errorf("without a body: %q", got)
+	}
+}
+
+func TestVerifySignature(t *testing.T) {
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("data"))
+	sig, err := rsa.SignPKCS1v15(nil, key, crypto.SHA256, sum[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	host := start(t, fmt.Sprintf(`
+local function bytes(hex) return (hex:gsub("..", function(c) return string.char(tonumber(c, 16)) end)) end
+local der, sig = bytes("%x"), bytes("%x")
+function envoy_on_request(h)
+  local out = {}
+  local function try(hash, key, data)
+    local ok, why = h:verifySignature(hash, h:importPublicKey(key, #key), sig, #sig, data, #data)
+    out[#out + 1] = tostring(ok) .. " " .. why
+  end
+  try("SHA256", der, "data")
+  try("sha256", der, "other")
+  try("sha512", der, "data")
+  try("md4", der, "data")
+  try("sha256", "junk", "data")
+  h:headers():add("x-verify", table.concat(out, "|"))
+  h:headers():add("x-ssl", tostring(h:connection():ssl()) .. tostring(h:streamInfo():downstreamSslConnection()))
+end`, der, sig))
+	id := host.InitializeHttpContext()
+	host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+	hs := host.GetCurrentRequestHeaders(id)
+	want := "true |false Failed to verify digest.|false Failed to verify digest.|" +
+		"false md4 is not supported.|false Failed to initialize digest verify."
+	if got := values(hs, "x-verify"); got != want {
+		t.Errorf("x-verify = %q; %v", got, host.GetErrorLogs())
+	}
+	if got := values(hs, "x-ssl"); got != "nilnil" {
+		t.Errorf("x-ssl = %q; %v", got, host.GetErrorLogs())
 	}
 }
 
