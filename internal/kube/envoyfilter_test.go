@@ -143,3 +143,30 @@ func TestEnvoyFilterProblems(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvoyFilterLua(t *testing.T) {
+	lua := func(code string) string {
+		c, _ := json.Marshal(code)
+		return envoyHTTPFilter(luaFilterType, `,"inlineCode":`+string(c))
+	}
+	one := "function envoy_on_request(h) h:headers():add('a', '1') end"
+	two := "function envoy_on_request(h) h:logInfo(h:body():length()) end"
+	first := strings.Replace(lua("-- first"), "INSERT_BEFORE", "INSERT_FIRST", 1)
+	first = strings.Replace(first, `,"subFilter":{"name":"envoy.filters.http.router"}`, "", 1)
+	b, g, svc := envoyBuilder(t, lua(one), lua(two), first, lua("function ("))
+	b.luaModule = func() (string, error) { return strings.Repeat("a", 64), nil }
+	r := b.envoyFilters(g, svc, 80)
+	if len(r.policies) != 3 {
+		t.Fatalf("policies = %v, problems %v", r.policies, b.efProblems)
+	}
+	for i, want := range []string{"-- first", one, two} {
+		w := b.policies[r.policies[i]].Spec.Wasm
+		if w.Configuration != want || w.RequestBody != (want == two) || !w.FailLate || w.FailOpen {
+			t.Errorf("%d: %+v", i, w)
+		}
+	}
+	if p := b.efProblems["shop/f"]; !strings.Contains(p, "configPatches[3]: lua: ") {
+		t.Errorf("problems = %q", p)
+	}
+	checkPolicies(t, b)
+}

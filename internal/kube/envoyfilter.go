@@ -11,6 +11,9 @@ import (
 	"time"
 	"unicode"
 
+	lua "github.com/yuin/gopher-lua"
+	"github.com/yuin/gopher-lua/parse"
+
 	"github.com/null-variable/proxelo/internal/model"
 )
 
@@ -23,6 +26,7 @@ const (
 	routerFilter    = "envoy.filters.http.router"
 	localLimitType  = "envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit"
 	faultFilterType = "envoy.extensions.filters.http.fault.v3.HTTPFault"
+	luaFilterType   = "envoy.extensions.filters.http.lua.v3.Lua"
 )
 
 type envoyFilter struct {
@@ -121,6 +125,11 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	}
 	var limits []limit
 	var routeLimit *limit
+	type script struct {
+		from *envoyFilter
+		code string
+	}
+	var scripts []script
 	for _, f := range fs {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
@@ -154,6 +163,17 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			switch typ, conf := typedConfig(value["typed_config"]); typ {
 			case localLimitType:
 				limits = append(limits, limit{f, conf})
+			case luaFilterType:
+				code, err := envoyLua(conf)
+				warn(err)
+				if err == nil && code != "" {
+					// Without a filter to go before, it goes first.
+					at := 0
+					if p.Patch.Operation == "ADD" || p.subFilter() == routerFilter {
+						at = len(scripts)
+					}
+					scripts = slices.Insert(scripts, at, script{f, code})
+				}
 			case faultFilterType:
 				fault, err := envoyFault(conf)
 				warn(err)
@@ -187,6 +207,17 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 		if err != nil {
 			b.warnEnvoy(l.from, "local_ratelimit: "+err.Error())
+		}
+	}
+	for i, s := range scripts {
+		sha, err := b.luaModule()
+		if err == nil {
+			err = add("lua"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{
+				Module: sha, Configuration: s.code, FailLate: true, RequestBody: strings.Contains(s.code, "body"),
+			}})
+		}
+		if err != nil {
+			b.warnEnvoy(s.from, "lua: "+err.Error())
 		}
 	}
 	if h := headers; len(h.Request.Set)+len(h.Request.Add)+len(h.Request.Remove)+len(h.Response.Set)+len(h.Response.Add)+len(h.Response.Remove) > 0 {
@@ -261,6 +292,14 @@ func (p *envoyPatch) matches(port int32) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("applyTo %s is not supported", p.ApplyTo)
+}
+
+// subFilter is the HTTP filter p is placed by.
+func (p *envoyPatch) subFilter() string {
+	if l := p.Match.Listener; l != nil && l.FilterChain != nil && l.FilterChain.Filter != nil && l.FilterChain.Filter.SubFilter != nil {
+		return l.FilterChain.Filter.SubFilter.Name
+	}
+	return ""
 }
 
 // snakeKeys names the fields of v as the proto does: protobuf JSON takes
@@ -519,4 +558,37 @@ func envoyFault(conf map[string]any) (*model.Fault, error) {
 		return nil, nil
 	}
 	return &out, nil
+}
+
+// envoyLua is the script of a Lua filter. One that does not compile is left
+// out: Envoy would refuse it too.
+func envoyLua(conf map[string]any) (string, error) {
+	if err := only(conf, "inline_code", "default_source_code", "stat_prefix"); err != nil {
+		return "", fmt.Errorf("lua: %w", err)
+	}
+	var c struct {
+		Inline  string `json:"inline_code"`
+		Default struct {
+			Inline string `json:"inline_string"`
+			Bytes  []byte `json:"inline_bytes"`
+		} `json:"default_source_code"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return "", fmt.Errorf("lua: %w", err)
+	}
+	code := cmp.Or(c.Default.Inline, string(c.Default.Bytes), c.Inline)
+	if code == "" {
+		if len(conf) > 0 && conf["default_source_code"] != nil {
+			return "", fmt.Errorf("lua: default_source_code is only supported inline")
+		}
+		return "", nil
+	}
+	tree, err := parse.Parse(strings.NewReader(code), "script")
+	if err == nil {
+		_, err = lua.Compile(tree, "script")
+	}
+	if err != nil {
+		return "", fmt.Errorf("lua: %w", err)
+	}
+	return code, nil
 }

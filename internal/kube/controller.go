@@ -310,6 +310,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	var endWasm func()
 	b.wasmModule, endWasm = k.wasm.session(ctx)
 	defer endWasm()
+	b.luaModule = func() (string, error) { return k.wasm.lua(ctx) }
 	ingProblems := b.ingresses(k.cfg.HTTPPort, k.cfg.HTTPSPort)
 	gwResults, routeResults := b.gateways()
 	b.prune()

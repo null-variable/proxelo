@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/null-variable/proxelo/internal/luafilter"
 	"github.com/null-variable/proxelo/internal/model"
 	"github.com/null-variable/proxelo/internal/store"
 )
@@ -388,4 +391,24 @@ func (m *wasmModules) load(ctx context.Context, key, ns, rawURL, sum, pullSecret
 		return "", err
 	}
 	return mod.SHA256, nil
+}
+
+// lua stores the plugin that runs Envoy's Lua filters, unless it is there,
+// and returns its SHA-256.
+func (m *wasmModules) lua(ctx context.Context) (string, error) {
+	b, err := luafilter.Module()
+	if err != nil {
+		return "", err
+	}
+	sum := sha256.Sum256(b)
+	sha := hex.EncodeToString(sum[:])
+	stored, err := m.st.WasmModules(ctx)
+	if err != nil {
+		return "", err
+	}
+	if slices.ContainsFunc(stored, func(w *store.WasmModule) bool { return w.SHA256 == sha }) {
+		return sha, nil
+	}
+	_, err = m.st.PutWasm(ctx, "envoy-lua", b)
+	return sha, err
 }

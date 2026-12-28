@@ -119,6 +119,9 @@ type builder struct {
 	// cannot be had, it returns the error, with the policy the plugin ran
 	// with before, if any.
 	wasmModule func(*wasmPlugin, model.WasmPolicy) (*model.WasmPolicy, error)
+	// luaModule stores the plugin that runs Lua filters and returns its
+	// SHA-256.
+	luaModule func() (string, error)
 
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
