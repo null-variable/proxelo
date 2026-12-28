@@ -2,6 +2,7 @@ package kube
 
 import (
 	"cmp"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -33,6 +34,9 @@ const (
 	luaFilterType    = "envoy.extensions.filters.http.lua.v3.Lua"
 	extAuthzType     = "envoy.extensions.filters.http.ext_authz.v3.ExtAuthz"
 	compressorType   = "envoy.extensions.filters.http.compressor.v3.Compressor"
+	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
+	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
+	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
 	corsFilterType   = "envoy.extensions.filters.http.cors.v3.Cors"
 	corsPolicyType   = "envoy.extensions.filters.http.cors.v3.CorsPolicy"
 )
@@ -93,6 +97,8 @@ type envoyPatch struct {
 type envoyResult struct {
 	policies []string
 	fault    *model.Fault
+	// Request bodies at most, in bytes. Zero: no limit.
+	maxBody uint32
 }
 
 func (b *builder) warnEnvoy(f *envoyFilter, msg string) {
@@ -147,7 +153,15 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	var globalFrom *envoyFilter
 	var auth *model.ForwardAuthPolicy
 	var authFrom *envoyFilter
-	// An ext_authz filter that cannot run refuses every request.
+	var basic *model.BasicAuthPolicy
+	var basicFrom *envoyFilter
+	var userHeader string
+	type mutation struct {
+		from *envoyFilter
+		ops  model.HeadersPolicy
+	}
+	var before, after []mutation
+	// An ext_authz or basic_auth filter that cannot run refuses every request.
 	authDeny := false
 	var compress *model.CompressionPolicy
 	var compressFrom *envoyFilter
@@ -265,6 +279,31 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			if c, err = envoyCompressor(e.conf, compress); err == nil {
 				compress, compressFrom = c, e.from
 			}
+		case headerFilterType:
+			var req, resp []model.HeaderOps
+			req, resp, err = b.envoyHeaderMutation(e.conf)
+			for _, o := range req {
+				before = append(before, mutation{e.from, model.HeadersPolicy{Request: o}})
+			}
+			// Responses pass the filters in reverse, after the router.
+			var ms []mutation
+			for _, o := range resp {
+				ms = append(ms, mutation{e.from, model.HeadersPolicy{Response: o}})
+			}
+			after = append(ms, after...)
+		case bufferFilterType:
+			var n uint32
+			if n, err = envoyBuffer(e.conf); err == nil && (out.maxBody == 0 || n < out.maxBody) {
+				out.maxBody = n
+			}
+		case basicAuthType:
+			if basic != nil {
+				err = fmt.Errorf("a second basic_auth filter is not supported")
+			} else {
+				basic, userHeader, err = envoyBasicAuth(e.conf, svc.Metadata.Name+"."+svc.Metadata.Namespace)
+				basicFrom = e.from
+			}
+			authDeny = authDeny || err != nil
 		case corsFilterType:
 			// istiod's chain has it already; routes hold the settings.
 		default:
@@ -315,6 +354,17 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			authDeny = authDeny || !auth.FailureModeAllow
 		}
 	}
+	if basic != nil {
+		if err := add("basic-auth", model.PolicySpec{Type: model.PolicyBasicAuth, BasicAuth: basic}); err != nil {
+			b.warnEnvoy(basicFrom, "basic_auth: "+err.Error())
+			authDeny = true
+		} else if userHeader != "" {
+			h := &model.HeadersPolicy{Request: model.HeaderOps{Set: map[string]string{userHeader: "$remote_user"}}}
+			if err := add("basic-auth-user", model.PolicySpec{Type: model.PolicyHeaders, Headers: h}); err != nil {
+				b.warnEnvoy(basicFrom, "basic_auth: forward_username_header: "+err.Error())
+			}
+		}
+	}
 	if authDeny {
 		// Always valid.
 		_ = add("ext-authz-deny", model.PolicySpec{Type: model.PolicyAuthorization, Authorization: &model.AuthorizationPolicy{Deny: []string{"true"}}})
@@ -338,6 +388,14 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			b.warnEnvoy(s.from, "lua: "+err.Error())
 		}
 	}
+	mutate := func(kind string, ms []mutation) {
+		for i, m := range ms {
+			if err := add(kind+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyHeaders, Headers: &m.ops}); err != nil {
+				b.warnEnvoy(m.from, "header_mutation: "+err.Error())
+			}
+		}
+	}
+	mutate("mutate-request", before)
 	if h := headers; len(h.Request.Set)+len(h.Request.Add)+len(h.Request.Remove)+len(h.Response.Set)+len(h.Response.Add)+len(h.Response.Remove) > 0 {
 		if err := add("headers", model.PolicySpec{Type: model.PolicyHeaders, Headers: &h}); err != nil {
 			for _, f := range fs {
@@ -345,6 +403,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			}
 		}
 	}
+	mutate("mutate-response", after)
 	return out
 }
 
@@ -631,38 +690,147 @@ func (b *builder) envoyHeaders(value map[string]any, h *model.HeadersPolicy) err
 			return fmt.Errorf("%s_headers_to_remove: %w", d.prefix, err)
 		}
 		for _, a := range add {
-			k, v := a.Header.Key, a.Header.Value
-			if v == "" {
-				continue // Envoy leaves out empty values
-			}
-			v, err := b.envoyValue(v)
-			if err != nil {
-				return fmt.Errorf("header %s: %w", k, err)
-			}
-			action := a.AppendAction
-			if a.Append != nil && !*a.Append {
-				action = "OVERWRITE_IF_EXISTS_OR_ADD"
-			}
-			switch action {
-			case "", "APPEND_IF_EXISTS_OR_ADD":
-				d.ops.Add = append(d.ops.Add, model.HeaderValue{Name: k, Value: v, Always: d.resp})
-			case "OVERWRITE_IF_EXISTS_OR_ADD":
-				if d.ops.Set == nil {
-					d.ops.Set = map[string]string{}
-				}
-				d.ops.Set[k] = v
-				d.ops.Always = d.resp
-			case "ADD_IF_ABSENT":
-				d.ops.Add = append(d.ops.Add, model.HeaderValue{Name: k, Value: v, Always: d.resp, When: model.HeaderAbsent})
-			case "OVERWRITE_IF_EXISTS":
-				d.ops.Add = append(d.ops.Add, model.HeaderValue{Name: k, Value: v, Always: d.resp, When: model.HeaderPresent})
-			default:
-				return fmt.Errorf("header %s: append_action %s is not supported", k, action)
+			if err := b.envoyHeaderOp(a, d.ops, d.resp); err != nil {
+				return err
 			}
 		}
 		d.ops.Remove = append(d.ops.Remove, remove...)
 	}
 	return nil
+}
+
+// envoyHeaderOp adds the change a makes to ops, of responses when resp.
+func (b *builder) envoyHeaderOp(a envoyHeader, ops *model.HeaderOps, resp bool) error {
+	k, v := a.Header.Key, a.Header.Value
+	if v == "" {
+		return nil // Envoy leaves out empty values
+	}
+	v, err := b.envoyValue(v)
+	if err != nil {
+		return fmt.Errorf("header %s: %w", k, err)
+	}
+	action := a.AppendAction
+	if a.Append != nil && !*a.Append {
+		action = "OVERWRITE_IF_EXISTS_OR_ADD"
+	}
+	switch action {
+	case "", "APPEND_IF_EXISTS_OR_ADD":
+		ops.Add = append(ops.Add, model.HeaderValue{Name: k, Value: v, Always: resp})
+	case "OVERWRITE_IF_EXISTS_OR_ADD":
+		if ops.Set == nil {
+			ops.Set = map[string]string{}
+		}
+		ops.Set[k] = v
+		ops.Always = resp
+	case "ADD_IF_ABSENT":
+		ops.Add = append(ops.Add, model.HeaderValue{Name: k, Value: v, Always: resp, When: model.HeaderAbsent})
+	case "OVERWRITE_IF_EXISTS":
+		ops.Add = append(ops.Add, model.HeaderValue{Name: k, Value: v, Always: resp, When: model.HeaderPresent})
+	default:
+		return fmt.Errorf("header %s: append_action %s is not supported", k, action)
+	}
+	return nil
+}
+
+// envoyHeaderMutation is what a header_mutation filter does to requests and
+// to responses. Each list applies in order.
+func (b *builder) envoyHeaderMutation(conf map[string]any) (req, resp []model.HeaderOps, err error) {
+	mutations, _ := conf["mutations"].(map[string]any)
+	if err := cmp.Or(only(conf, "mutations"), only(mutations, "request_mutations", "response_mutations")); err != nil {
+		return nil, nil, fmt.Errorf("header_mutation: %w", err)
+	}
+	if req, err = b.envoyMutations(mutations["request_mutations"], false); err == nil {
+		resp, err = b.envoyMutations(mutations["response_mutations"], true)
+	}
+	if err != nil {
+		return nil, nil, fmt.Errorf("header_mutation: %w", err)
+	}
+	return req, resp, nil
+}
+
+func (b *builder) envoyMutations(v any, resp bool) ([]model.HeaderOps, error) {
+	var ms []map[string]any
+	if err := decode(v, &ms); err != nil {
+		return nil, err
+	}
+	var out []model.HeaderOps
+	seen := map[string]bool{}
+	for _, m := range ms {
+		if err := only(m, "remove", "append"); err != nil {
+			return nil, err
+		}
+		var a envoyHeader
+		if err := decode(m["append"], &a); err != nil {
+			return nil, err
+		}
+		remove, _ := m["remove"].(string)
+		name := strings.ToLower(cmp.Or(remove, a.Header.Key))
+		if name == "" {
+			return nil, fmt.Errorf("a mutation needs remove or append")
+		}
+		// One HeaderOps has no order between changes of the same header.
+		if len(out) == 0 || seen[name] {
+			out = append(out, model.HeaderOps{})
+			clear(seen)
+		}
+		seen[name] = true
+		ops := &out[len(out)-1]
+		if remove != "" {
+			ops.Remove = append(ops.Remove, remove)
+		} else if err := b.envoyHeaderOp(a, ops, resp); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// envoyBuffer is the request body limit of a buffer filter, in bytes.
+func envoyBuffer(conf map[string]any) (uint32, error) {
+	var n uint32
+	if err := cmp.Or(only(conf, "max_request_bytes"), decode(conf["max_request_bytes"], &n)); err != nil {
+		return 0, fmt.Errorf("buffer: %w", err)
+	}
+	if n == 0 {
+		return 0, fmt.Errorf("buffer: max_request_bytes is required")
+	}
+	return n, nil
+}
+
+// envoyBasicAuth is the policy of a basic_auth filter and the request header
+// that gets the user's name, if any. Envoy's default realm is the request's
+// URL; the proxy's realms are fixed, so host stands in.
+func envoyBasicAuth(conf map[string]any, host string) (*model.BasicAuthPolicy, string, error) {
+	fail := func(err error) (*model.BasicAuthPolicy, string, error) {
+		return nil, "", fmt.Errorf("basic_auth: %w", err)
+	}
+	users, _ := conf["users"].(map[string]any)
+	if err := cmp.Or(only(conf, "users", "forward_username_header", "realm"), only(users, "inline_string", "inline_bytes")); err != nil {
+		return fail(err)
+	}
+	list, _ := users["inline_string"].(string)
+	if v, ok := users["inline_bytes"].(string); ok {
+		raw, err := base64.StdEncoding.DecodeString(v)
+		if err != nil {
+			return fail(fmt.Errorf("users: %w", err))
+		}
+		list = string(raw)
+	}
+	realm, _ := conf["realm"].(string)
+	out := &model.BasicAuthPolicy{Realm: cmp.Or(realm, "http://"+host)}
+	for line := range strings.Lines(list) {
+		line = strings.TrimSpace(line)
+		if line == "" || line[0] == '#' {
+			continue
+		}
+		name, hash, _ := strings.Cut(line, ":")
+		// Envoy takes no other hash either.
+		if !strings.HasPrefix(hash, "{SHA}") {
+			return fail(fmt.Errorf("users: only {SHA} hashes are supported"))
+		}
+		out.Users = append(out.Users, model.BasicUser{Name: name, Hash: hash})
+	}
+	header, _ := conf["forward_username_header"].(string)
+	return out, header, nil
 }
 
 // envoyValue is a header value with Envoy's %OPERATORS% as a template.

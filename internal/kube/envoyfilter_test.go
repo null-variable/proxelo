@@ -496,3 +496,84 @@ func TestEnvoyCORS(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvoyHeaderMutation(t *testing.T) {
+	b, g, svc := envoyBuilder(t, envoyHTTPFilter(headerFilterType, `,"mutations":{
+		"request_mutations":[{"remove":"x-a"},{"append":{"header":{"key":"X-A","value":"1"}}},{"append":{"header":{"key":"x-b","value":"2"},"append_action":"OVERWRITE_IF_EXISTS_OR_ADD"}}],
+		"response_mutations":[{"append":{"header":{"key":"x-c","value":"3"}}},{"remove":"x-c"}]}`))
+	var req, resp []model.HeaderOps
+	for _, id := range b.envoyFilters(g, svc, 80).policies {
+		h := b.policies[id].Spec.Headers
+		if o := h.Request; len(o.Remove)+len(o.Add)+len(o.Set) > 0 {
+			req = append(req, o)
+		} else {
+			resp = append(resp, h.Response)
+		}
+	}
+	if len(req) != 2 || !slices.Equal(req[0].Remove, []string{"x-a"}) || len(req[1].Add) != 1 || req[1].Add[0].Value != "1" || req[1].Set["x-b"] != "2" {
+		t.Errorf("request = %+v", req)
+	}
+	if len(resp) != 2 || len(resp[0].Add) != 1 || !resp[0].Add[0].Always || !slices.Equal(resp[1].Remove, []string{"x-c"}) {
+		t.Errorf("response = %+v", resp)
+	}
+	if p := b.efProblems["shop/f"]; p != "" {
+		t.Errorf("problem = %q", p)
+	}
+	for _, bad := range []string{`"query_parameter_mutations":[{}]`, `"request_mutations":[{"remove_on_match":{}}]`, `"request_mutations":[{}]`} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(headerFilterType, `,"mutations":{`+bad+`}`))
+		if got := b.envoyFilters(g, svc, 80); len(got.policies) != 0 || b.efProblems["shop/f"] == "" {
+			t.Errorf("%s: policies %v, problem %q", bad, got.policies, b.efProblems["shop/f"])
+		}
+	}
+}
+
+func TestEnvoyBuffer(t *testing.T) {
+	b, g, svc := envoyBuilder(t, envoyHTTPFilter(bufferFilterType, `,"max_request_bytes":2048`), envoyHTTPFilter(bufferFilterType, `,"max_request_bytes":1024`))
+	if got := b.envoyFilters(g, svc, 80).maxBody; got != 1024 {
+		t.Errorf("maxBody = %d", got)
+	}
+	b, g, svc = envoyBuilder(t, envoyHTTPFilter(bufferFilterType, ""))
+	if got := b.envoyFilters(g, svc, 80).maxBody; got != 0 || !strings.Contains(b.efProblems["shop/f"], "max_request_bytes") {
+		t.Errorf("maxBody = %d, problem %q", got, b.efProblems["shop/f"])
+	}
+}
+
+func TestEnvoyBasicAuth(t *testing.T) {
+	const sha = "{SHA}qUqP5cyxm6YcTAhz05Hph5gvu9M="
+	for _, c := range []struct {
+		conf, realm, header string
+		deny                bool
+	}{
+		{`"users":{"inlineString":"# users\nann:` + sha + `\n"},"realm":"a$b","forwardUsernameHeader":"x-user"`, "a$b", "x-user", false},
+		{`"users":{"inlineString":"ann:` + sha + `"}`, "http://api.shop", "", false},
+		{`"users":{"inlineString":"ann:$apr1$x$y"}`, "", "", true},
+		{`"users":{"filename":"/etc/users"}`, "", "", true},
+		{`"users":{"inlineString":""}`, "", "", true},
+		{`"users":{"inlineString":"ann:` + sha + `"},"allow_missing":true`, "", "", true},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(basicAuthType, ","+c.conf))
+		var got *model.BasicAuthPolicy
+		header, deny := "", false
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			switch p := b.policies[id].Spec; p.Type {
+			case model.PolicyBasicAuth:
+				got = p.BasicAuth
+			case model.PolicyAuthorization:
+				deny = slices.Equal(p.Authorization.Deny, []string{"true"})
+			case model.PolicyHeaders:
+				for k, v := range p.Headers.Request.Set {
+					if v == "$remote_user" {
+						header = k
+					}
+				}
+			}
+		}
+		if deny != c.deny || header != c.header || (got != nil) == c.deny {
+			t.Errorf("%s: policy %+v, header %q, deny %v, problem %q", c.conf, got, header, deny, b.efProblems["shop/f"])
+			continue
+		}
+		if got != nil && (got.Realm != c.realm || len(got.Users) != 1 || got.Users[0] != (model.BasicUser{Name: "ann", Hash: sha})) {
+			t.Errorf("%s: %+v", c.conf, got)
+		}
+	}
+}

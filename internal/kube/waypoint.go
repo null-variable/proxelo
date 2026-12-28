@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/null-variable/proxelo/internal/model"
@@ -197,6 +198,8 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	s.Spec.Policies = append(s.Spec.Policies, b.wasmPolicies(b.gateway, p.svc, p.port)...)
 	ef := b.envoyFilters(b.gateway, p.svc, p.port)
 	s.Spec.Policies = append(s.Spec.Policies, ef.policies...)
+	// Unlike nginx, a mesh limits no request body by itself; "0" is no limit.
+	s.Spec.HTTP = &model.HTTPSettings{MaxBodySize: strconv.FormatUint(uint64(ef.maxBody), 10)}
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault}
 	b.sites[key] = sb
 	return sb

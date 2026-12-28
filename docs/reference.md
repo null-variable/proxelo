@@ -783,7 +783,11 @@ How Kubernetes objects map to Proxelo:
     `local_ratelimit` (buckets per proxy, with descriptors), `ratelimit`,
     `fault`, `lua`, `ext_authz` (gRPC or HTTP; exact header names; one that
     cannot be converted refuses every request unless `failure_mode_allow`),
-    `compressor` (gzip, brotli, zstd; responses only) and `cors` (a route's
+    `compressor` (gzip, brotli, zstd; responses only), `header_mutation`
+    (headers, not trailers or query parameters), `buffer` (the smallest
+    `max_request_bytes`; without one, request bodies have no limit),
+    `basic_auth` (inline `{SHA}` users; refuses every request when it cannot be
+    converted; without `realm` it is the Service's address) and `cors` (a route's
     `CorsPolicy` with exact origins). Filters can be added, inserted, replaced, removed and
     merged by the name of another patch's filter or the router's; the filters
     istiod adds itself are not there to name. `rate_limits` of routes take the
