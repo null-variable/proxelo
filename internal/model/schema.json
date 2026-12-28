@@ -283,6 +283,57 @@
         "types"
       ]
     },
+    "AdmissionPolicy": {
+      "type": "object",
+      "description": "AdmissionPolicy turns a growing share of the requests for an upstream away with 503 while too few succeed, as Envoy's admission_control filter. Each proxy counts for itself, over all routes under the policy. The closest policy applies.",
+      "properties": {
+        "aggression": {
+          "type": "number",
+          "description": "At least 1, the default: the share grows linearly. Higher turns more away at the same success rate."
+        },
+        "grpcSuccess": {
+          "type": "array",
+          "description": "The grpc-status values that are successes, for gRPC responses. By default all but 4, 8, 10, 13, 14 and 15.",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "httpSuccess": {
+          "type": "array",
+          "description": "Statuses that are successes, below 500 by default.",
+          "items": {
+            "$ref": "#/$defs/StatusRange"
+          }
+        },
+        "maxRejection": {
+          "type": "string",
+          "description": "Share turned away at most, \"80%\" by default."
+        },
+        "minRps": {
+          "type": "integer",
+          "description": "None is turned away below this many requests per second on average.",
+          "minimum": 0
+        },
+        "threshold": {
+          "type": "string",
+          "description": "Success rate below which requests are turned away, \"95%\" by default."
+        },
+        "window": {
+          "type": "string",
+          "description": "How long a request counts, \"30s\" by default."
+        }
+      },
+      "x-order": [
+        "window",
+        "threshold",
+        "aggression",
+        "minRps",
+        "maxRejection",
+        "httpSuccess",
+        "grpcSuccess"
+      ]
+    },
     "AuthorizationPolicy": {
       "type": "object",
       "description": "AuthorizationPolicy answers 403 to requests its CEL expressions do not let pass, after basicAuth, jwt and oidc. Expressions read `request`, as route conditions do, and `auth`: user (basicAuth), claims (jwt), oidc_subject and oidc_email (oidc), cert_subject and cert_issuer of a verified client certificate, and of the connection principal (the SPIFFE ID of a mesh client), source_ip, destination_ip, destination_port and server_name, and request_path (before rewrites). Every authorization policy on the site and the route must let the request pass, also with satisfyAny.",
@@ -3933,6 +3984,10 @@
           "$ref": "#/$defs/AccessLogPolicy",
           "x-nullable": true
         },
+        "admission": {
+          "$ref": "#/$defs/AdmissionPolicy",
+          "x-nullable": true
+        },
         "authorization": {
           "$ref": "#/$defs/AuthorizationPolicy",
           "x-nullable": true
@@ -4024,7 +4079,8 @@
             "tracing",
             "globalRateLimit",
             "cors",
-            "authorization"
+            "authorization",
+            "admission"
           ]
         },
         "waf": {
@@ -4057,7 +4113,8 @@
         "tracing",
         "globalRateLimit",
         "cors",
-        "authorization"
+        "authorization",
+        "admission"
       ],
       "required": [
         "type"
@@ -5229,6 +5286,28 @@
       ],
       "required": [
         "root"
+      ]
+    },
+    "StatusRange": {
+      "type": "object",
+      "description": "StatusRange is the statuses from First to Last, both included.",
+      "properties": {
+        "first": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "last": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "first",
+        "last"
+      ],
+      "required": [
+        "first",
+        "last"
       ]
     },
     "Sticky": {

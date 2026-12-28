@@ -438,9 +438,14 @@ func TestCompileAccessPolicies(t *testing.T) {
 		pol("pol_bw", model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "100k", After: "1m"}}),
 		pol("pol_share", model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "1m", Shared: "request"}}),
 		pol("pol_real", model.PolicySpec{Type: model.PolicyRealIP, RealIP: &model.RealIPPolicy{From: []string{"10.0.0.0/8"}, Header: "X-Forwarded-For", Recursive: true}}),
+		pol("pol_adm", model.PolicySpec{Type: model.PolicyAdmission, Admission: &model.AdmissionPolicy{}}),
+		pol("pol_adm2", model.PolicySpec{Type: model.PolicyAdmission, Admission: &model.AdmissionPolicy{
+			Window: "10s", Threshold: "99.5%", Aggression: 1.5, MinRPS: 5, MaxRejection: "0%",
+			HTTPSuccess: []model.StatusRange{{First: 200, Last: 299}}, GRPCSuccess: []uint32{0},
+		}}),
 	}
-	cfg.Sites[0].Spec.Policies = []string{"pol_real", "pol_rate", "pol_deny"}
-	cfg.Routes[0].Spec.Policies = []string{"pol_rate", "pol_conn", "pol_auth", "pol_fwd", "pol_bw", "pol_share"}
+	cfg.Sites[0].Spec.Policies = []string{"pol_real", "pol_rate", "pol_deny", "pol_adm"}
+	cfg.Routes[0].Spec.Policies = []string{"pol_rate", "pol_conn", "pol_auth", "pol_fwd", "pol_bw", "pol_share", "pol_adm2"}
 	snap, err := Compile(cfg, 1)
 	if err != nil {
 		t.Fatal(err)
@@ -487,6 +492,21 @@ func TestCompileAccessPolicies(t *testing.T) {
 	if s := api.GetSharedBandwidths(); len(s) != 1 || s[0].GetZone() != 0 || !s[0].GetRequest() || s[0].GetResponse() {
 		t.Fatalf("shared bandwidths = %v", s)
 	}
+	// The route's policy instead of the site's.
+	zone := func(r *snapshotv1.Route) *snapshotv1.AdmissionZone {
+		if r.Admission == nil {
+			t.Fatalf("%s has no admission zone", r.GetId())
+		}
+		return snap.GetAdmissionZones()[r.GetAdmission()]
+	}
+	if z := zone(api); z.GetId() != "pol_adm2" || z.GetWindowMs() != 10_000 || z.GetThresholdBp() != 9950 || z.GetAggression() != 1.5 ||
+		z.GetMinRps() != 5 || z.GetMaxRejectionBp() != 0 || z.GetHttpSuccess()[0].GetLast() != 299 || len(z.GetGrpcSuccess()) != 1 {
+		t.Fatalf("admission = %v", z)
+	}
+	if z := zone(root); z.GetId() != "pol_adm" || z.GetWindowMs() != 30_000 || z.GetThresholdBp() != 9500 || z.GetAggression() != 1 ||
+		z.GetMaxRejectionBp() != 8000 || z.GetHttpSuccess()[0].GetLast() != 499 || len(z.GetGrpcSuccess()) != 11 {
+		t.Fatalf("default admission = %v", z)
+	}
 	if ra := root.GetAccess(); len(ra.GetRules()) != 2 || ra.GetBasicAuth() != nil || root.GetBandwidth() != nil {
 		t.Fatalf("root access = %v", ra)
 	}
@@ -517,6 +537,12 @@ func TestValidateAccessPolicies(t *testing.T) {
 		{Type: model.PolicyRateLimit, RateLimit: &model.RateLimitPolicy{Rate: "10r/s", Burst: 1, Delay: 2}},
 		{Type: model.PolicyConnLimit, ConnLimit: &model.ConnLimitPolicy{}},
 		{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "0"}},
+		{Type: model.PolicyAdmission, Admission: &model.AdmissionPolicy{Threshold: "0%"}},
+		{Type: model.PolicyAdmission, Admission: &model.AdmissionPolicy{MaxRejection: "100.5%"}},
+		{Type: model.PolicyAdmission, Admission: &model.AdmissionPolicy{Aggression: 0.5}},
+		{Type: model.PolicyAdmission, Admission: &model.AdmissionPolicy{Window: "0s"}},
+		{Type: model.PolicyAdmission, Admission: &model.AdmissionPolicy{HTTPSuccess: []model.StatusRange{{First: 300, Last: 200}}}},
+		{Type: model.PolicyAdmission, Admission: &model.AdmissionPolicy{GRPCSuccess: []uint32{17}}},
 		{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "1k", Shared: "all"}},
 		{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "1k", After: "1k", Shared: "both"}},
 		{Type: model.PolicyIPAccess, IPAccess: &model.IPAccessPolicy{Rules: []model.IPRule{{Action: "allow", From: "10.0.0.0/33"}}}},

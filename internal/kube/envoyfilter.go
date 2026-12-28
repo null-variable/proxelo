@@ -39,6 +39,7 @@ const (
 	compressorType   = "envoy.extensions.filters.http.compressor.v3.Compressor"
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
 	bandwidthType    = "envoy.extensions.filters.http.bandwidth_limit.v3.BandwidthLimit"
+	admissionType    = "envoy.extensions.filters.http.admission_control.v3.AdmissionControl"
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
 	transcoderType   = "envoy.extensions.filters.http.grpc_json_transcoder.v3.GrpcJsonTranscoder"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
@@ -176,6 +177,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		pol  *model.BandwidthPolicy
 	}
 	var bandwidths []bandwidth
+	var admission *model.AdmissionPolicy
+	var admissionFrom *envoyFilter
 	// The routes' metadata by the name of the filter it is for.
 	metadata := map[string]map[string]any{}
 	chain := envoyChain{{name: routerFilter}}
@@ -410,6 +413,15 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			if bw, err = envoyBandwidth(conf); bw != nil {
 				bandwidths = append(bandwidths, bandwidth{e.from, bw})
 			}
+		case admissionType:
+			var a *model.AdmissionPolicy
+			if a, err = envoyAdmission(e.conf); a != nil {
+				if admission != nil {
+					err = fmt.Errorf("a second admission_control filter is not supported")
+				} else {
+					admission, admissionFrom = a, e.from
+				}
+			}
 		case bufferFilterType:
 			var n uint32
 			if n, err = envoyBuffer(e.conf); err == nil && (out.maxBody == 0 || n < out.maxBody) {
@@ -501,6 +513,11 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	for i, l := range bandwidths {
 		if err := add("bandwidth"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: l.pol}); err != nil {
 			b.warnEnvoy(l.from, "bandwidth_limit: "+err.Error())
+		}
+	}
+	if admission != nil {
+		if err := add("admission", model.PolicySpec{Type: model.PolicyAdmission, Admission: admission}); err != nil {
+			b.warnEnvoy(admissionFrom, "admission_control: "+err.Error())
 		}
 	}
 	// Without rate_limits the filter has nothing to ask about.
@@ -1123,6 +1140,87 @@ func envoyBandwidth(conf map[string]any) (*model.BandwidthPolicy, error) {
 	pol := &model.BandwidthPolicy{Rate: strconv.FormatUint(kbps, 10) + "k", Shared: shared}
 	if c.Trailers {
 		return pol, fmt.Errorf("bandwidth_limit: enable_response_trailers is not supported; the limit applies without them")
+	}
+	return pol, nil
+}
+
+// envoyAdmission is the policy of an admission_control filter, nil when it is
+// off.
+func envoyAdmission(conf map[string]any) (*model.AdmissionPolicy, error) {
+	fail := func(err error) (*model.AdmissionPolicy, error) {
+		return nil, fmt.Errorf("admission_control: %w", err)
+	}
+	type percent struct {
+		Default struct {
+			Value float64 `json:"value"`
+		} `json:"default_value"`
+	}
+	var c struct {
+		Enabled struct {
+			Default *bool `json:"default_value"`
+		} `json:"enabled"`
+		Criteria *struct {
+			HTTP *struct {
+				Status []struct {
+					Start uint32 `json:"start"`
+					End   uint32 `json:"end"`
+				} `json:"http_success_status"`
+			} `json:"http_criteria"`
+			GRPC *struct {
+				Status []uint32 `json:"grpc_success_status"`
+			} `json:"grpc_criteria"`
+		} `json:"success_criteria"`
+		Window     string `json:"sampling_window"`
+		Aggression *struct {
+			Default float64 `json:"default_value"`
+		} `json:"aggression"`
+		Threshold *percent `json:"sr_threshold"`
+		RPS       struct {
+			Default uint32 `json:"default_value"`
+		} `json:"rps_threshold"`
+		MaxRejection *percent `json:"max_rejection_probability"`
+	}
+	if err := cmp.Or(only(conf, "enabled", "success_criteria", "sampling_window", "aggression", "sr_threshold", "rps_threshold",
+		"max_rejection_probability"), decode(conf, &c)); err != nil {
+		return fail(err)
+	}
+	if c.Enabled.Default != nil && !*c.Enabled.Default {
+		return nil, nil
+	}
+	if c.Criteria == nil {
+		return fail(fmt.Errorf("success_criteria is required"))
+	}
+	pol := &model.AdmissionPolicy{Window: c.Window, MinRPS: c.RPS.Default}
+	if h := c.Criteria.HTTP; h != nil {
+		if len(h.Status) == 0 {
+			return fail(fmt.Errorf("http_success_status is required"))
+		}
+		for _, r := range h.Status {
+			// The end is not part of an Envoy range.
+			if r.Start < 100 || r.End > 600 || r.Start >= r.End {
+				return fail(fmt.Errorf("http_success_status [%d, %d) is not a range of statuses", r.Start, r.End))
+			}
+			pol.HTTPSuccess = append(pol.HTTPSuccess, model.StatusRange{First: r.Start, Last: r.End - 1})
+		}
+	}
+	if g := c.Criteria.GRPC; g != nil {
+		if len(g.Status) == 0 {
+			return fail(fmt.Errorf("grpc_success_status is required"))
+		}
+		pol.GRPCSuccess = g.Status
+	}
+	if c.Aggression != nil {
+		// Envoy takes less than 1 as 1.
+		pol.Aggression = max(c.Aggression.Default, 1)
+	}
+	if t := c.Threshold; t != nil {
+		if t.Default.Value < 1 {
+			return fail(fmt.Errorf("sr_threshold must be at least 1%%"))
+		}
+		pol.Threshold = fmt.Sprintf("%.2f%%", min(t.Default.Value, 100))
+	}
+	if m := c.MaxRejection; m != nil {
+		pol.MaxRejection = fmt.Sprintf("%.2f%%", min(m.Default.Value, 100))
 	}
 	return pol, nil
 }

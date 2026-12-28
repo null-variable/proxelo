@@ -71,6 +71,7 @@ type effect struct {
 	access    *snapshotv1.Access
 	bandwidth *snapshotv1.Bandwidth
 	shared    []*snapshotv1.SharedBandwidth
+	admission *uint32
 	cors      *snapshotv1.Cors
 }
 
@@ -79,6 +80,7 @@ type zones struct {
 	rate      map[string]uint32
 	conn      map[string]uint32
 	bandwidth map[string]uint32
+	admission map[string]uint32
 	cache     map[string]uint32
 	// Module index by SHA-256.
 	wasm map[string]uint32
@@ -206,6 +208,11 @@ func (st *site) effective(all []*model.Policy) effect {
 				}
 				after, _ := model.ParseSize(b.After)
 				e.bandwidth = &snapshotv1.Bandwidth{Rate: rate, After: after}
+			}
+		case model.PolicyAdmission:
+			if p.Spec.Admission != nil {
+				i := st.admissionZone(p)
+				e.admission = &i
 			}
 		case model.PolicyIPAccess:
 			if p.Spec.IPAccess.Replace {
@@ -349,6 +356,37 @@ func (st *site) bandwidthZone(id string, rate uint64) uint32 {
 	i := uint32(len(st.snap.BandwidthZones))
 	st.snap.BandwidthZones = append(st.snap.BandwidthZones, &snapshotv1.BandwidthZone{Id: id, Rate: rate})
 	st.zones.bandwidth[id] = i
+	return i
+}
+
+// admissionZone returns the index of p's admission zone, adding it on first
+// use. The defaults are Envoy's.
+func (st *site) admissionZone(p *model.Policy) uint32 {
+	if i, ok := st.zones.admission[p.ID]; ok {
+		return i
+	}
+	a := p.Spec.Admission
+	z := &snapshotv1.AdmissionZone{
+		Id:          p.ID,
+		WindowMs:    millis(cmp.Or(a.Window, "30s")),
+		Aggression:  cmp.Or(a.Aggression, 1),
+		MinRps:      a.MinRPS,
+		GrpcSuccess: a.GRPCSuccess,
+	}
+	z.ThresholdBp, _ = model.ParsePercent(cmp.Or(a.Threshold, "95%"))
+	z.MaxRejectionBp, _ = model.ParsePercent(cmp.Or(a.MaxRejection, "80%"))
+	for _, r := range a.HTTPSuccess {
+		z.HttpSuccess = append(z.HttpSuccess, &snapshotv1.AdmissionZone_StatusRange{First: r.First, Last: r.Last})
+	}
+	if len(z.HttpSuccess) == 0 {
+		z.HttpSuccess = []*snapshotv1.AdmissionZone_StatusRange{{First: 100, Last: 499}}
+	}
+	if len(z.GrpcSuccess) == 0 {
+		z.GrpcSuccess = []uint32{0, 1, 2, 3, 5, 6, 7, 9, 11, 12, 16}
+	}
+	i := uint32(len(st.snap.AdmissionZones))
+	st.snap.AdmissionZones = append(st.snap.AdmissionZones, z)
+	st.zones.admission[p.ID] = i
 	return i
 }
 

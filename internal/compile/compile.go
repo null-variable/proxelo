@@ -154,7 +154,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		snap.Listeners = append(snap.Listeners, out)
 	}
 	logs := map[logKey]uint32{}
-	zs := zones{rate: map[string]uint32{}, conn: map[string]uint32{}, bandwidth: map[string]uint32{}, cache: map[string]uint32{}, wasm: map[string]uint32{}}
+	zs := zones{rate: map[string]uint32{}, conn: map[string]uint32{}, bandwidth: map[string]uint32{}, admission: map[string]uint32{}, cache: map[string]uint32{}, wasm: map[string]uint32{}}
 
 	// Hostnames must be unique per listener, as nginx server_name selection
 	// would otherwise depend on declaration order.
@@ -1048,7 +1048,7 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 	out.ResponseHeaders, out.RequestHeaders, out.AccessLog = eff.response, eff.request, eff.log
 	out.Tracer, out.Cors = eff.tracer, eff.cors
 	out.ResponseTrailers = eff.trailers
-	out.Access, out.Bandwidth, out.SharedBandwidths = eff.access, eff.bandwidth, eff.shared
+	out.Access, out.Bandwidth, out.SharedBandwidths, out.Admission = eff.access, eff.bandwidth, eff.shared, eff.admission
 	out.Compression = compression(pols)
 	out.Filters = filters(pols)
 	out.Internal = r.Spec.Internal

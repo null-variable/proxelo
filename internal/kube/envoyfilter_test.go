@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"cmp"
 	"encoding/base64"
 	"encoding/json"
 	"reflect"
@@ -591,6 +592,46 @@ func TestEnvoyBandwidth(t *testing.T) {
 		if got := b.efProblems["shop/f"]; (got == "") != (c.problem == "") || !strings.Contains(got, c.problem) {
 			t.Errorf("%s: problem %q", c.conf, got)
 		}
+	}
+}
+
+func TestEnvoyAdmission(t *testing.T) {
+	const criteria = `,"success_criteria":{}`
+	for _, c := range []struct {
+		conf    string
+		want    *model.AdmissionPolicy
+		problem string
+	}{
+		{criteria, &model.AdmissionPolicy{}, ""},
+		{`,"enabled":{"default_value":true,"runtime_key":"a"},"sampling_window":"10s","aggression":{"default_value":1.5},
+			"sr_threshold":{"default_value":{"value":99.5}},"rps_threshold":{"default_value":5},"max_rejection_probability":{"default_value":{"value":0}},
+			"success_criteria":{"http_criteria":{"http_success_status":[{"start":100,"end":400},{"start":404,"end":405}]},"grpc_criteria":{"grpc_success_status":[0,1]}}`,
+			&model.AdmissionPolicy{
+				Window: "10s", Threshold: "99.50%", Aggression: 1.5, MinRPS: 5, MaxRejection: "0.00%",
+				HTTPSuccess: []model.StatusRange{{First: 100, Last: 399}, {First: 404, Last: 404}}, GRPCSuccess: []uint32{0, 1},
+			}, ""},
+		{criteria + `,"aggression":{"default_value":0.5}`, &model.AdmissionPolicy{Aggression: 1}, ""},
+		{criteria + `,"enabled":{"default_value":false}`, nil, ""},
+		{"", nil, "success_criteria is required"},
+		{criteria + `,"sr_threshold":{"default_value":{"value":0.5}}`, nil, "sr_threshold"},
+		{`,"success_criteria":{"http_criteria":{"http_success_status":[{"start":200,"end":200}]}}`, nil, "[200, 200)"},
+		{`,"success_criteria":{"grpc_criteria":{"grpc_success_status":[17]}}`, nil, "grpcSuccess[0]"},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(admissionType, c.conf))
+		var got *model.AdmissionPolicy
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			got = cmp.Or(b.policies[id].Spec.Admission, got)
+		}
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v", c.conf, got)
+		}
+		if p := b.efProblems["shop/f"]; (p == "") != (c.problem == "") || !strings.Contains(p, c.problem) {
+			t.Errorf("%s: problem %q", c.conf, p)
+		}
+	}
+	b, g, svc := envoyBuilder(t, envoyHTTPFilter(admissionType, criteria), envoyHTTPFilter(admissionType, criteria))
+	if got := b.envoyFilters(g, svc, 80); len(got.policies) != 1 || !strings.Contains(b.efProblems["shop/f"], "a second admission_control") {
+		t.Errorf("policies %v, problem %q", got.policies, b.efProblems["shop/f"])
 	}
 }
 

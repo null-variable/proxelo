@@ -22,7 +22,7 @@ require (
 	github.com/libdns/rfc2136 v1.0.1
 	github.com/libdns/route53 v1.6.3
 	github.com/mholt/acmez/v3 v3.1.7
-	github.com/null-variable/proxelo-api v0.110.0
+	github.com/null-variable/proxelo-api v0.111.0
 	github.com/oklog/ulid/v2 v2.1.2
 	github.com/proxy-wasm/proxy-wasm-go-sdk v0.0.0-20260105142703-44c7d5847745
 	github.com/yuin/gopher-lua v1.1.2

@@ -3,7 +3,7 @@
 import type { Kind } from "../api/types";
 
 export interface Schema {
-  type?: "object" | "array" | "string" | "integer" | "boolean";
+  type?: "object" | "array" | "string" | "integer" | "number" | "boolean";
   $ref?: string;
   description?: string;
   format?: string;

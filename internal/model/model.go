@@ -1956,6 +1956,7 @@ const (
 	PolicyGlobalRateLimit PolicyType = "globalRateLimit"
 	PolicyCORS            PolicyType = "cors"
 	PolicyAuthorization   PolicyType = "authorization"
+	PolicyAdmission       PolicyType = "admission"
 )
 
 // PolicySpec carries the settings for Type and nothing else.
@@ -1982,6 +1983,7 @@ type PolicySpec struct {
 	GlobalRateLimit *GlobalRateLimitPolicy `json:"globalRateLimit,omitempty"`
 	CORS            *CORSPolicy            `json:"cors,omitempty"`
 	Authorization   *AuthorizationPolicy   `json:"authorization,omitempty"`
+	Admission       *AdmissionPolicy       `json:"admission,omitempty"`
 }
 
 // AuthorizationPolicy answers 403 to requests its CEL expressions do not
@@ -2203,6 +2205,35 @@ type ConnLimitPolicy struct {
 	Status  uint32 `json:"status,omitempty"`
 	DryRun  bool   `json:"dryRun,omitempty"`
 	MaxKeys uint32 `json:"maxKeys,omitempty"`
+}
+
+// AdmissionPolicy turns a growing share of the requests for an upstream away
+// with 503 while too few succeed, as Envoy's admission_control filter. Each
+// proxy counts for itself, over all routes under the policy. The closest
+// policy applies.
+type AdmissionPolicy struct {
+	// How long a request counts, "30s" by default.
+	Window string `json:"window,omitempty"`
+	// Success rate below which requests are turned away, "95%" by default.
+	Threshold string `json:"threshold,omitempty"`
+	// At least 1, the default: the share grows linearly. Higher turns more
+	// away at the same success rate.
+	Aggression float64 `json:"aggression,omitempty"`
+	// None is turned away below this many requests per second on average.
+	MinRPS uint32 `json:"minRps,omitempty"`
+	// Share turned away at most, "80%" by default.
+	MaxRejection string `json:"maxRejection,omitempty"`
+	// Statuses that are successes, below 500 by default.
+	HTTPSuccess []StatusRange `json:"httpSuccess,omitempty"`
+	// The grpc-status values that are successes, for gRPC responses. By
+	// default all but 4, 8, 10, 13, 14 and 15.
+	GRPCSuccess []uint32 `json:"grpcSuccess,omitempty"`
+}
+
+// StatusRange is the statuses from First to Last, both included.
+type StatusRange struct {
+	First uint32 `json:"first"`
+	Last  uint32 `json:"last"`
 }
 
 // BandwidthPolicy is nginx limit_rate and limit_rate_after: the response

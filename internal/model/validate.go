@@ -676,6 +676,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		PolicyGlobalRateLimit: s.GlobalRateLimit != nil,
 		PolicyCORS:            s.CORS != nil,
 		PolicyAuthorization:   s.Authorization != nil,
+		PolicyAdmission:       s.Admission != nil,
 	}
 	for _, t := range slices.Sorted(maps.Keys(set)) {
 		if set[t] && t != s.Type {
@@ -756,6 +757,33 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		}
 		checkLimitStatus(es, "spec.connLimit.status", c.Status)
 		checkOneLine(es, "spec.connLimit.key", c.Key)
+	case PolicyAdmission:
+		a := s.Admission
+		checkDuration(es, "spec.admission.window", a.Window)
+		if a.Threshold != "" {
+			if n, ok := ParsePercent(a.Threshold); !ok || n == 0 || n > 10_000 {
+				es.add("spec.admission.threshold", "must be a percentage above 0%% such as \"95%%\"")
+			}
+		}
+		if a.MaxRejection != "" {
+			if n, ok := ParsePercent(a.MaxRejection); !ok || n > 10_000 {
+				es.add("spec.admission.maxRejection", "must be a percentage such as \"80%%\"")
+			}
+		}
+		// NaN is neither.
+		if a.Aggression != 0 && !(a.Aggression >= 1 && a.Aggression <= math.MaxFloat64) {
+			es.add("spec.admission.aggression", "must be at least 1")
+		}
+		for i, r := range a.HTTPSuccess {
+			if r.First < 100 || r.Last > 599 || r.First > r.Last {
+				es.add(fmt.Sprintf("spec.admission.httpSuccess[%d]", i), "must be a range within 100-599")
+			}
+		}
+		for i, c := range a.GRPCSuccess {
+			if c > 16 {
+				es.add(fmt.Sprintf("spec.admission.grpcSuccess[%d]", i), "must be at most 16")
+			}
+		}
 	case PolicyBandwidth:
 		b := s.Bandwidth
 		if n, err := ParseSize(b.Rate); err != nil || n == 0 {

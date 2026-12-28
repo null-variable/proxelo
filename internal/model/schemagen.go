@@ -265,6 +265,8 @@ func (g *gen) typeSchema(e ast.Expr) (*schema, []string) {
 		case "uint", "uint8", "uint16", "uint32", "uint64":
 			zero := 0
 			return &schema{Type: "integer", Minimum: &zero}, nil
+		case "float64":
+			return &schema{Type: "number"}, nil
 		}
 		if g.strs[t.Name] {
 			return &schema{Type: "string", Enum: g.enums[t.Name], Description: g.docs[t.Name]}, nil

@@ -166,9 +166,9 @@ function Scalar({ id, ctx, s, value, onChange, err, nullable, label: name, secre
     }
     return <div><Toggle checked={!!value} label={name} onChange={onChange} /></div>;
   }
-  if (s.type === "integer") {
+  if (s.type === "integer" || s.type === "number") {
     return (
-      <input id={id} className={cls} type="number" min={s.minimum} step={1} value={(value as number) ?? ""}
+      <input id={id} className={cls} type="number" min={s.minimum} step={s.type === "integer" ? 1 : "any"} value={(value as number) ?? ""}
         onChange={(e) => onChange(e.target.value === "" ? undefined : Number(e.target.value))} aria-invalid={!!err} />
     );
   }
@@ -188,7 +188,7 @@ function ArrayField({ ctx, title, desc, s, value, onChange, path, err }: { ctx: 
     [n[i], n[i + d]] = [n[i + d], n[i]];
     onChange(n);
   };
-  const blank = item.type === "object" ? {} : item.type === "integer" ? 0 : "";
+  const blank = item.type === "object" ? {} : item.type === "integer" || item.type === "number" ? 0 : "";
   const cols = tableColumns(ctx, item);
   if (cols) {
     return (
@@ -285,7 +285,7 @@ function tableColumns(ctx: Ctx, item: Schema): [string, Schema][] | undefined {
   const keys = item["x-order"] ?? Object.keys(item.properties);
   if (keys.length < 2 || keys.length > 4) return undefined;
   const cols = keys.map((k) => [k, resolve(ctx.root, item.properties![k]!)] as [string, Schema]);
-  return cols.every(([, c]) => c.type === "string" || c.type === "integer" || c.type === "boolean") ? cols : undefined;
+  return cols.every(([, c]) => c.type === "string" || c.type === "integer" || c.type === "number" || c.type === "boolean") ? cols : undefined;
 }
 
 function MapField({ ctx, s, value, onChange, path }: { ctx: Ctx; s: Schema; value: Obj; onChange: (v: Obj) => void; path: string }) {
