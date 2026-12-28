@@ -750,7 +750,19 @@ How Kubernetes objects map to Proxelo:
     whose format becomes a template, and `opentelemetry` with `http`. A request
     is logged once. What has no counterpart logs `-`, bytes received include
     the request's head, and `metrics` does nothing.
-  - EnvoyFilter and WasmPlugin are not read.
+  - WasmPlugins with `targetRefs` run on HTTP requests, by `phase`, then
+    `priority`. The control plane downloads the module (`http`, `https` or
+    `oci`, 64 MiB at most, not from loopback or link-local addresses) and hands
+    it to the proxies. Until it is there, requests are denied, or pass with
+    `failStrategy: FAIL_OPEN`; a changed plugin runs as it was meanwhile.
+    `FAIL_RELOAD` is `FAIL_CLOSE`. A plugin that does not start, for example
+    because it refuses its configuration, answers 500 or passes requests, and
+    the reason is in the proxy's log. Plugins see request bodies only with the
+    annotation `proxelo.io/wasm-request-body: 1m`, which sets the largest body
+    accepted. `type: NETWORK`, `valueFrom: HOST` and `verificationKey` are not
+    supported and become a `NotConverted` Event; with a `verificationKey` the
+    plugin runs unverified.
+  - EnvoyFilter is not read.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Hostname precedence**: routes a listener narrows to the same name rank by
   their own hostnames first. On a listener for `abc.example.com`, a route for

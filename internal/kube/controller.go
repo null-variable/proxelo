@@ -55,11 +55,25 @@ type Controller struct {
 	// the node token of each pool.
 	infraApplied map[string]applied
 	poolTokens   map[string]string
+
+	// wake asks Run for a sync.
+	wake chan struct{}
+	wasm *wasmModules
 }
 
 func New(c *Client, cfg Config, st *store.Store, dep *deploy.Manager, log *slog.Logger) *Controller {
-	return &Controller{c: c, cfg: cfg, st: st, dep: dep, log: log.With("component", "kubernetes"), reported: map[string]string{},
-		infraApplied: map[string]applied{}, poolTokens: map[string]string{}}
+	k := &Controller{c: c, cfg: cfg, st: st, dep: dep, log: log.With("component", "kubernetes"), reported: map[string]string{},
+		infraApplied: map[string]applied{}, poolTokens: map[string]string{}, wake: make(chan struct{}, 1)}
+	k.wasm = &wasmModules{c: c, st: st, fetch: newWasmFetcher().fetch, kick: k.kick, entries: map[string]*wasmEntry{}, last: map[string]model.WasmPolicy{}}
+	return k
+}
+
+// kick asks Run for a sync.
+func (k *Controller) kick() {
+	select {
+	case k.wake <- struct{}{}:
+	default:
+	}
 }
 
 // paths are the collections watched: those always read and, with
@@ -94,6 +108,7 @@ var collections = []string{
 	authorizationPoliciesPath,
 	requestAuthenticationsPath,
 	telemetriesPath,
+	wasmPluginsPath,
 	virtualServicesPath,
 	destinationRulesPath,
 	headlessSlicesPath,
@@ -102,15 +117,8 @@ var collections = []string{
 // Run syncs on every change a watch reports, at most once per settle
 // period, and every Interval regardless, until ctx ends.
 func (k *Controller) Run(ctx context.Context) {
-	wake := make(chan struct{}, 1)
-	kick := func() {
-		select {
-		case wake <- struct{}{}:
-		default:
-		}
-	}
 	for _, path := range k.paths() {
-		go k.watchLoop(ctx, path, kick)
+		go k.watchLoop(ctx, path, k.kick)
 	}
 	t := time.NewTicker(k.cfg.Interval)
 	defer t.Stop()
@@ -122,7 +130,7 @@ func (k *Controller) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-		case <-wake:
+		case <-k.wake:
 			// Let a burst of changes, such as kubectl apply of several
 			// objects, land in one revision.
 			select {
@@ -251,6 +259,9 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if w.telemetries, err = list[telemetry](ctx, k.c, telemetriesPath); err != nil {
 		return nil, err
 	}
+	if w.wasmPlugins, err = list[wasmPlugin](ctx, k.c, wasmPluginsPath); err != nil {
+		return nil, err
+	}
 	var istio configMap
 	if err := k.c.get(ctx, istioConfigPath, &istio); err != nil && !errors.Is(err, errNotFound) {
 		return nil, err
@@ -292,6 +303,9 @@ func (k *Controller) Sync(ctx context.Context) error {
 	if k.cfg.GatewayProxies != nil {
 		b.gatewayPool = gatewayPool
 	}
+	var endWasm func()
+	b.wasmModule, endWasm = k.wasm.session(ctx)
+	defer endWasm()
 	ingProblems := b.ingresses(k.cfg.HTTPPort, k.cfg.HTTPSPort)
 	gwResults, routeResults := b.gateways()
 	b.prune()
@@ -347,7 +361,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, b.telProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, b.telProblems, b.wasmProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -510,7 +524,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, tels map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, tels, wasms map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -558,6 +572,13 @@ func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, t
 		if problems := ras[r.Metadata.key()]; problems != "" {
 			seen[fmt.Sprintf("%s/%d", r.Metadata.UID, r.Metadata.Generation)] = true
 			k.event(ctx, r.Metadata, "RequestAuthentication", "security.istio.io/v1", problems)
+		}
+	}
+
+	for _, p := range w.wasmPlugins {
+		if problems := wasms[p.Metadata.key()]; problems != "" {
+			seen[fmt.Sprintf("%s/%d", p.Metadata.UID, p.Metadata.Generation)] = true
+			k.event(ctx, p.Metadata, "WasmPlugin", "extensions.istio.io/v1alpha1", problems)
 		}
 	}
 

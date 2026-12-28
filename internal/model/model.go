@@ -2708,12 +2708,22 @@ type CachePolicy struct {
 type WasmPolicy struct {
 	// SHA-256 of an uploaded module, lowercase hex.
 	Module string `json:"module"`
-	// Plugin name, its root ID. Default the policy name.
+	// Root ID, which picks one of several plugins in a module, and the
+	// plugin's name. Default: no root ID, and the policy's name.
 	PluginName string `json:"pluginName,omitempty"`
 	// Plugin configuration, often JSON.
 	Configuration string `json:"configuration,omitempty"`
 	// VM configuration.
 	VMConfiguration string `json:"vmConfiguration,omitempty"`
+	// Environment variables of the plugin's VM.
+	Env map[string]string `json:"env,omitempty"`
+	// When the plugin sees the request: "authn" before tokens are
+	// verified, "authz" after that and before authorization. Default: after
+	// every access check. Within a phase plugins run outermost first.
+	Phase string `json:"phase,omitempty"`
+	// A plugin that does not start fails its requests, as failOpen says,
+	// instead of having the proxies refuse the revision.
+	FailLate bool `json:"failLate,omitempty"`
 	// Buffer the request body for the plugin, up to maxBody (default "1m").
 	RequestBody bool   `json:"requestBody,omitempty"`
 	MaxBody     string `json:"maxBody,omitempty"`

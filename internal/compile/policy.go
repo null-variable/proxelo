@@ -567,8 +567,20 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 		return n
 	}
 	if w := p.Spec.Wasm; p.Spec.Type == model.PolicyWasm && w != nil {
+		var env []string
+		for _, name := range slices.Sorted(maps.Keys(w.Env)) {
+			env = append(env, name+"="+w.Env[name])
+		}
+		phase := snapshotv1.WasmFilter_PHASE_UNSPECIFIED
+		switch w.Phase {
+		case model.WasmAuthn:
+			phase = snapshotv1.WasmFilter_PHASE_AUTHN
+		case model.WasmAuthz:
+			phase = snapshotv1.WasmFilter_PHASE_AUTHZ
+		}
 		return &snapshotv1.WasmFilter{
 			Module: st.wasmModule(w.Module), Name: cmp.Or(w.PluginName, p.Name),
+			RootId: w.PluginName, Environment: env, Phase: phase, FailLate: w.FailLate,
 			Configuration: []byte(w.Configuration), VmConfiguration: []byte(w.VMConfiguration),
 			FailOpen: w.FailOpen, RequestBody: w.RequestBody, MaxBody: size(w.MaxBody),
 			MaxMemory: size(w.MaxMemory), TimeoutMs: millis(w.Timeout),

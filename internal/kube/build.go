@@ -45,6 +45,7 @@ type world struct {
 	virtualServices  []virtualService
 	destinationRules []destinationRule
 	telemetries      []telemetry
+	wasmPlugins      []wasmPlugin
 	// mesh is istiod's configuration, empty without it.
 	mesh meshConfig
 	// headless are the endpoints of headless Services.
@@ -109,6 +110,12 @@ type builder struct {
 	raProblems map[string]string
 	// telProblems are the same of each Telemetry.
 	telProblems map[string]string
+	// wasmProblems are the same of each WasmPlugin.
+	wasmProblems map[string]string
+	// wasmModule completes a plugin's policy with its module. While that
+	// cannot be had, it returns the error, with the policy the plugin ran
+	// with before, if any.
+	wasmModule func(*wasmPlugin, model.WasmPolicy) (*model.WasmPolicy, error)
 
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
@@ -137,7 +144,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{}, wasmProblems: map[string]string{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,

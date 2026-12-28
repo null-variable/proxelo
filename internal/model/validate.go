@@ -561,6 +561,12 @@ const (
 	WAFBlock  = "block"
 )
 
+// Phases of a wasm policy.
+const (
+	WasmAuthn = "authn"
+	WasmAuthz = "authz"
+)
+
 // IsModuleHash reports whether s is a SHA-256 in lowercase hex.
 func IsModuleHash(s string) bool {
 	if len(s) != 64 {
@@ -874,6 +880,14 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		checkSizeField(es, "spec.wasm.maxBody", w.MaxBody)
 		checkSizeField(es, "spec.wasm.maxMemory", w.MaxMemory)
 		checkDuration(es, "spec.wasm.timeout", w.Timeout)
+		if w.Phase != "" && w.Phase != WasmAuthn && w.Phase != WasmAuthz {
+			es.add("spec.wasm.phase", "must be %q or %q", WasmAuthn, WasmAuthz)
+		}
+		for name, v := range w.Env {
+			if name == "" || strings.ContainsAny(name, "=\x00") || strings.Contains(v, "\x00") {
+				es.add("spec.wasm.env", "%q: a name must not be empty or contain =, and neither it nor the value a NUL", name)
+			}
+		}
 	case PolicyWAF:
 		w := s.WAF
 		if !IsModuleHash(w.Module) {

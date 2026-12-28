@@ -194,6 +194,7 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 		b.policies[pol.ID] = pol
 		s.Spec.Policies = append(s.Spec.Policies, pol.ID)
 	}
+	s.Spec.Policies = append(s.Spec.Policies, b.wasmPolicies(b.gateway, p.svc, p.port)...)
 	sb := &siteBuild{site: s, routes: map[string]bool{}}
 	b.sites[key] = sb
 	return sb

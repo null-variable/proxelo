@@ -836,6 +836,7 @@ func TestCompileWasmAndWAF(t *testing.T) {
 		}}},
 		{Meta: meta("pol_wasm", "plug"), Spec: model.PolicySpec{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{
 			Module: sha, Configuration: "{}", Timeout: "200ms", MaxMemory: "64m", FailOpen: true,
+			Phase: model.WasmAuthz, Env: map[string]string{"B": "2", "A": "1=x"},
 		}}},
 	}
 	cfg.Routes[0].Spec.Policies = []string{"pol_waf", "pol_wasm"}
@@ -880,6 +881,8 @@ func TestValidateWasmAndWAF(t *testing.T) {
 	bad := []model.PolicySpec{
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: "nope"}},
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, MaxMemory: "lots"}},
+		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, Phase: "stats"}},
+		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, Env: map[string]string{"A=B": "1"}}},
 		{Type: model.PolicyWAF, WAF: &model.WAFPolicy{Module: sha, Mode: "deny"}},
 		{Type: model.PolicyWAF, WAF: &model.WAFPolicy{Module: sha, Paranoia: 5}},
 		{Type: model.PolicyWAF, WAF: &model.WAFPolicy{Module: sha, NoCRS: true, Paranoia: 2}},

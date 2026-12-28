@@ -40,6 +40,9 @@ rules:
   - apiGroups: [telemetry.istio.io]
     resources: [telemetries]
     verbs: [get, list, watch]
+  - apiGroups: [extensions.istio.io]
+    resources: [wasmplugins]
+    verbs: [get, list, watch]
   # The pods of a DestinationRule's subset.
   - apiGroups: [""]
     resources: [pods]

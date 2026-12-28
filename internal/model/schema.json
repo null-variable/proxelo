@@ -6203,6 +6203,17 @@
           "type": "string",
           "description": "Plugin configuration, often JSON."
         },
+        "env": {
+          "type": "object",
+          "description": "Environment variables of the plugin's VM.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "failLate": {
+          "type": "boolean",
+          "description": "A plugin that does not start fails its requests, as failOpen says, instead of having the proxies refuse the revision."
+        },
         "failOpen": {
           "type": "boolean",
           "description": "When the plugin fails, pass the request on instead of answering 500."
@@ -6218,9 +6229,13 @@
           "type": "string",
           "description": "SHA-256 of an uploaded module, lowercase hex."
         },
+        "phase": {
+          "type": "string",
+          "description": "When the plugin sees the request: \"authn\" before tokens are verified, \"authz\" after that and before authorization. Default: after every access check. Within a phase plugins run outermost first."
+        },
         "pluginName": {
           "type": "string",
-          "description": "Plugin name, its root ID. Default the policy name."
+          "description": "Root ID, which picks one of several plugins in a module, and the plugin's name. Default: no root ID, and the policy's name."
         },
         "requestBody": {
           "type": "boolean",
@@ -6240,6 +6255,9 @@
         "pluginName",
         "configuration",
         "vmConfiguration",
+        "env",
+        "phase",
+        "failLate",
         "requestBody",
         "maxBody",
         "maxMemory",
