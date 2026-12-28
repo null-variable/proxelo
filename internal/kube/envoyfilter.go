@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"regexp"
 	"slices"
 	"strconv"
@@ -26,6 +27,7 @@ const envoyFiltersPath = "/apis/networking.istio.io/v1alpha3/envoyfilters"
 const (
 	hcmFilter    = "envoy.filters.network.http_connection_manager"
 	routerFilter = "envoy.filters.http.router"
+	hcmType      = "envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager"
 	// waypointListener is the name istiod gives a waypoint's listener.
 	waypointListener = "main_internal"
 	localLimitType   = "envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit"
@@ -100,6 +102,8 @@ type envoyResult struct {
 	fault    *model.Fault
 	// Request bodies at most, in bytes. Zero: no limit.
 	maxBody uint32
+	// How long connections of clients last.
+	http model.HTTPSettings
 }
 
 func (b *builder) warnEnvoy(f *envoyFilter, msg string) {
@@ -131,6 +135,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	})
 
 	var out envoyResult
+	var server string
+	var serverFrom *envoyFilter
 	var headers model.HeadersPolicy
 	// A route's local_ratelimit settings replace those of the filter, and
 	// do nothing without it.
@@ -193,6 +199,14 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				warn(err)
 				if err == nil {
 					clusters[name] = addr
+				}
+				continue
+			}
+			if p.ApplyTo == "NETWORK_FILTER" {
+				name, err := envoyConnections(value, &out.http)
+				warn(err)
+				if name != "" {
+					server, serverFrom = name, f
 				}
 				continue
 			}
@@ -423,6 +437,19 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 	}
 	mutate("mutate-response", after)
+	// Envoy sets it last, whatever the filters did.
+	if server != "" {
+		// A plain string: its % starts no variable.
+		v, err := b.envoyValue(strings.ReplaceAll(server, "%", "%%"))
+		if err == nil {
+			err = add("server", model.PolicySpec{Type: model.PolicyHeaders, Headers: &model.HeadersPolicy{
+				Response: model.HeaderOps{Set: map[string]string{"Server": v}, Always: true},
+			}})
+		}
+		if err != nil {
+			b.warnEnvoy(serverFrom, "server_name: "+err.Error())
+		}
+	}
 	return out
 }
 
@@ -450,7 +477,10 @@ func (p *envoyPatch) matches(svc service, port int32) (bool, error) {
 	}
 	op := p.Patch.Operation
 	switch p.ApplyTo {
-	case "HTTP_FILTER":
+	case "HTTP_FILTER", "NETWORK_FILTER":
+		if p.ApplyTo == "NETWORK_FILTER" && op != "MERGE" && op != "MERGE_AND_REPLACE_LIST" {
+			return false, fmt.Errorf("operation %s of NETWORK_FILTER is not supported", op)
+		}
 		if l := m.Listener; l != nil {
 			if l.Name != "" && l.Name != waypointListener {
 				return false, nil
@@ -491,6 +521,68 @@ func (p *envoyPatch) matches(svc service, port int32) (bool, error) {
 		return true, nil
 	}
 	return false, fmt.Errorf("applyTo %s is not supported", p.ApplyTo)
+}
+
+// envoyConnections reads what a patch of the HTTP connection manager says of
+// the connections of clients into h, and returns its server_name.
+func envoyConnections(value map[string]any, h *model.HTTPSettings) (string, error) {
+	typ, conf := typedConfig(value["typed_config"])
+	if typ != hcmType {
+		return "", fmt.Errorf("network filter %q is not supported", typ)
+	}
+	common, _ := conf["common_http_protocol_options"].(map[string]any)
+	if err := cmp.Or(
+		only(conf, "server_name", "server_header_transformation", "common_http_protocol_options", "stat_prefix"),
+		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection"),
+	); err != nil {
+		return "", fmt.Errorf("http_connection_manager: %w", err)
+	}
+	var c struct {
+		Server         string `json:"server_name"`
+		Transformation string `json:"server_header_transformation"`
+		Common         struct {
+			Idle     *string `json:"idle_timeout"`
+			Duration *string `json:"max_connection_duration"`
+			Requests *uint32 `json:"max_requests_per_connection"`
+		} `json:"common_http_protocol_options"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return "", fmt.Errorf("http_connection_manager: %w", err)
+	}
+	if t := c.Transformation; t != "" && t != "OVERWRITE" {
+		return "", fmt.Errorf("http_connection_manager: server_header_transformation %s is not supported", t)
+	}
+	// The longest the proxy counts, about 49 days.
+	const longest = math.MaxUint32 * time.Millisecond
+	span := func(name string, v *string, zero time.Duration) (string, error) {
+		if v == nil {
+			return "", nil
+		}
+		d, err := time.ParseDuration(*v)
+		if err == nil && d == 0 {
+			d = zero
+		}
+		if err != nil || d < time.Millisecond {
+			return "", fmt.Errorf("http_connection_manager: %s %q is not supported", name, *v)
+		}
+		return min(d, longest).Truncate(time.Millisecond).String(), nil
+	}
+	// Zero turns the idle timeout off.
+	idle, err := span("idle_timeout", c.Common.Idle, longest)
+	if err != nil {
+		return "", err
+	}
+	duration, err := span("max_connection_duration", c.Common.Duration, 0)
+	if err != nil {
+		return "", err
+	}
+	h.KeepaliveTimeout = cmp.Or(idle, h.KeepaliveTimeout)
+	h.KeepaliveTime = cmp.Or(duration, h.KeepaliveTime)
+	if n := c.Common.Requests; n != nil {
+		// Zero is no limit.
+		h.KeepaliveRequests = cmp.Or(*n, math.MaxUint32)
+	}
+	return c.Server, nil
 }
 
 // envoyEntry is an HTTP filter of a chain and the patch it is from; the

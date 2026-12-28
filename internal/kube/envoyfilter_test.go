@@ -612,3 +612,46 @@ func TestEnvoyBasicAuth(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvoyConnectionManager(t *testing.T) {
+	hcm := func(op, conf string) string {
+		return `{"applyTo":"NETWORK_FILTER","match":{"context":"SIDECAR_INBOUND","listener":{"filterChain":{"filter":{"name":"` + hcmFilter + `"}}}},
+			"patch":{"operation":"` + op + `","value":{"name":"` + hcmFilter + `","typed_config":{"@type":"type.googleapis.com/` + hcmType + `",` + conf + `}}}}`
+	}
+	b, g, svc := envoyBuilder(t,
+		hcm("MERGE", `"serverName":"first","common_http_protocol_options":{"idle_timeout":"30s","max_connection_duration":"600s"}`),
+		hcm("MERGE", `"server_name":"100% $mine","common_http_protocol_options":{"max_requests_per_connection":5}`))
+	r := b.envoyFilters(g, svc, 80)
+	if len(r.policies) != 1 || len(b.efProblems) != 0 {
+		t.Fatalf("policies = %v, problems %v", r.policies, b.efProblems)
+	}
+	if h := r.http; h.KeepaliveTimeout != "30s" || h.KeepaliveTime != "10m0s" || h.KeepaliveRequests != 5 {
+		t.Errorf("http = %+v", h)
+	}
+	want, err := b.envoyValue("100%% $mine")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o := b.policies[r.policies[0]].Spec.Headers.Response; o.Set["Server"] != want || !o.Always {
+		t.Errorf("response = %+v, want %q", o, want)
+	}
+
+	b, g, svc = envoyBuilder(t, hcm("MERGE", `"common_http_protocol_options":{"idle_timeout":"0s","max_requests_per_connection":0}`))
+	if h := b.envoyFilters(g, svc, 80).http; h.KeepaliveTimeout != "1193h2m47.295s" || h.KeepaliveRequests != 1<<32-1 {
+		t.Errorf("without limits: %+v, problems %v", h, b.efProblems)
+	}
+
+	for want, patch := range map[string]string{
+		"operation REMOVE":       hcm("REMOVE", `"server_name":"x"`),
+		"PASS_THROUGH is not":    hcm("MERGE", `"server_header_transformation":"PASS_THROUGH"`),
+		"via not supported":      hcm("MERGE", `"via":"x"`),
+		"max_headers_count not":  hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":5}`),
+		"max_connection_duratio": hcm("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),
+		"network filter":         strings.Replace(hcm("MERGE", `"server_name":"x"`), hcmType, "a.B", 1),
+	} {
+		b, g, svc := envoyBuilder(t, patch)
+		if r := b.envoyFilters(g, svc, 80); len(r.policies) != 0 || r.http.KeepaliveTime != "" || !strings.Contains(b.efProblems["shop/f"], want) {
+			t.Errorf("want %q: policies %v, problems %v", want, r.policies, b.efProblems)
+		}
+	}
+}

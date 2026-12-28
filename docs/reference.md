@@ -793,7 +793,11 @@ How Kubernetes objects map to Proxelo:
     `CorsPolicy` with exact origins). Filters can be added, inserted, replaced, removed and
     merged by the name of another patch's filter or the router's; the filters
     istiod adds itself are not there to name. `rate_limits` of routes take the
-    actions `request_headers`, `remote_address` and `generic_key`. `ratelimit`
+    actions `request_headers`, `remote_address` and `generic_key`. A
+    `NETWORK_FILTER` patch can merge `server_name` and, in
+    `common_http_protocol_options`, `idle_timeout`, `max_connection_duration`
+    (the connection closes after the first response past it) and
+    `max_requests_per_connection` into the `http_connection_manager`. `ratelimit`
     asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
     or one a `CLUSTER` patch adds, with endpoints of priority 0 and 1
     and `ROUND_ROBIN`, `LEAST_REQUEST` or `RANDOM` between several (`RING_HASH`
