@@ -73,22 +73,25 @@ func TestWasmPluginOrder(t *testing.T) {
 		`{"metadata":{"namespace":"shop","name":"all"},"spec":{}}`,
 		`{"metadata":{"namespace":"other","name":"api"},"spec":{`+toAPI+`}}`,
 	)
-	names := func(port int32) string {
+	names := func(port int32, network bool) string {
 		var out []string
-		for _, id := range b.wasmPolicies(g, svc, port) {
+		for _, id := range b.wasmPolicies(g, svc, port, network) {
 			// The name ends in a hash.
 			n := strings.TrimPrefix(b.policies[id].Name, "k8s-mesh-wasm-shop-")
 			out = append(out, n[:strings.LastIndex(n, "-")])
 		}
 		return strings.Join(out, " ")
 	}
-	if got, want := names(80), "high low none authz stats last"; got != want {
+	if got, want := names(80, false), "high low none authz stats last"; got != want {
 		t.Errorf("port 80: %q, want %q", got, want)
 	}
-	if got, want := names(81), "high low none authz stats last port"; got != want {
+	if got, want := names(81, false), "high low none authz stats last port"; got != want {
 		t.Errorf("port 81: %q, want %q", got, want)
 	}
-	if !strings.Contains(b.wasmProblems["shop/tcp"], "NETWORK") || len(b.wasmProblems) != 1 {
+	if got, want := names(80, true), "tcp"; got != want {
+		t.Errorf("not HTTP: %q, want %q", got, want)
+	}
+	if len(b.wasmProblems) != 0 {
 		t.Errorf("problems = %v", b.wasmProblems)
 	}
 	checkPolicies(t, b)
@@ -98,7 +101,7 @@ func TestWasmPluginSpec(t *testing.T) {
 	b, g, svc := wasmBuilder(t, `{"metadata":{"namespace":"shop","name":"p","annotations":{"proxelo.io/wasm-request-body":"2m"}},"spec":{`+toAPI+`,
 		"phase":"AUTHZ","pluginName":"root","failStrategy":"FAIL_OPEN","verificationKey":"k","pluginConfig":{"a": [1, "x"]},
 		"vmConfig":{"env":[{"name":"A","value":"1"},{"name":"H","valueFrom":"HOST"},{"name":"PROXELO_NODE_TOKEN","valueFrom":"HOST"}]}}}`)
-	ids := b.wasmPolicies(g, svc, 80)
+	ids := b.wasmPolicies(g, svc, 80, false)
 	if len(ids) != 1 {
 		t.Fatalf("policies = %v", ids)
 	}
@@ -121,7 +124,7 @@ func TestWasmPluginMissingModule(t *testing.T) {
 		`{"metadata":{"namespace":"shop","name":"closed"},"spec":{`+toAPI+`}}`,
 		`{"metadata":{"namespace":"shop","name":"open"},"spec":{`+toAPI+`,"failStrategy":"FAIL_OPEN"}}`)
 	b.wasmModule = func(*wasmPlugin, model.WasmPolicy) (*model.WasmPolicy, error) { return nil, errFetching }
-	ids := b.wasmPolicies(g, svc, 80)
+	ids := b.wasmPolicies(g, svc, 80, false)
 	if len(ids) != 1 {
 		t.Fatalf("policies = %v", ids)
 	}
@@ -369,7 +372,7 @@ func TestTrafficExtensions(t *testing.T) {
 		}
 		b.w.wasmPlugins = append(b.w.wasmPlugins, e.wasmPlugin)
 	}
-	ids := b.wasmPolicies(g, svc, 80)
+	ids := b.wasmPolicies(g, svc, 80, false)
 	if len(ids) != 3 {
 		t.Fatalf("policies = %v, problems %v", ids, b.wasmProblems)
 	}

@@ -771,8 +771,10 @@ How Kubernetes objects map to Proxelo:
     them; with both, the larger holds for both. They can call the clusters of istiod's their `pluginConfig` names
     in full, such as `outbound|80||auth.default.svc.cluster.local`.
     `valueFrom: HOST` takes a variable of the proxy's own environment, except
-    `PROXELO_NODE_TOKEN`. `type: NETWORK` and `verificationKey` are not
-    supported and become a `NotConverted` Event; with a `verificationKey` the
+    `PROXELO_NODE_TOKEN`. Those of `type: NETWORK` run on the ports that are
+    not HTTP and see the connection's bytes in both directions; while their
+    module is missing, connections are closed, or pass with `FAIL_OPEN`.
+    `verificationKey` is not supported and becomes a `NotConverted` Event; the
     plugin runs unverified.
   - TrafficExtensions, which take the place of WasmPlugins, run among them in
     the same order: `wasm` as above, `lua` as in an EnvoyFilter below.

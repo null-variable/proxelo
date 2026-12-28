@@ -825,7 +825,8 @@ func (b *builder) drop(bad map[string]bool) {
 			continue
 		}
 		for i := len(st.st.Spec.Routes) - 1; i >= 0; i-- {
-			if r := st.st.Spec.Routes[i]; bad[r.Upstream] || r.TLS != nil && bad[r.TLS.DefaultCertificate] {
+			if r := st.st.Spec.Routes[i]; bad[r.Upstream] || r.TLS != nil && bad[r.TLS.DefaultCertificate] ||
+				slices.ContainsFunc(r.Policies, func(p string) bool { return bad[p] }) {
 				st.st.Spec.Routes = slices.Delete(st.st.Spec.Routes, i, i+1)
 				st.sources = slices.Delete(st.sources, i, i+1)
 			}

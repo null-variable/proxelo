@@ -359,6 +359,9 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 				es.add(fmt.Sprintf("spec.routes[%d].destinations[%d]", i, j), "must be ip:port")
 			}
 		}
+		if len(r.Policies) > 0 && s.Protocol == StreamUDP {
+			es.add(fmt.Sprintf("spec.routes[%d].policies", i), "only for tcp")
+		}
 		for j := range r.Authorizations {
 			r.Authorizations[j].validate(es, fmt.Sprintf("spec.routes[%d].authorizations[%d]", i, j))
 		}

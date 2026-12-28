@@ -5288,6 +5288,14 @@
             "type": "string"
           }
         },
+        "policies": {
+          "type": "array",
+          "description": "Policy IDs, on tcp streams: authorization, and wasm, whose plugins see the session's bytes in order. Those of phase authn and authz see the connection before the authorizations are checked, the others after.",
+          "items": {
+            "type": "string",
+            "x-ref": "policies"
+          }
+        },
         "serverNames": {
           "type": "array",
           "description": "SNI names, like a site's hostnames (nginx map $ssl_preread_server_name or server_name in a stream server). Empty: every session.",
@@ -5314,6 +5322,7 @@
         "serverNames",
         "destinations",
         "authorizations",
+        "policies",
         "upstream",
         "target",
         "tls"

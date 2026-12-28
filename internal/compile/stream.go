@@ -67,6 +67,25 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 			for _, z := range r.Authorizations {
 				sr.Authorizations = append(sr.Authorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})
 			}
+			for j, id := range r.Policies {
+				at := fmt.Sprintf("%s.routes[%d].policies[%d]", base, i, j)
+				pi, ok := st.policies.resolve(st.c, at, "policy", id)
+				if !ok {
+					continue
+				}
+				switch p := st.policies.items[pi]; p.Spec.Type {
+				case model.PolicyWasm:
+					if f := st.wasmFilter(p); f != nil {
+						sr.Wasm = append(sr.Wasm, f)
+					}
+				case model.PolicyAuthorization:
+					if z := p.Spec.Authorization; z != nil {
+						sr.Authorizations = append(sr.Authorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})
+					}
+				default:
+					st.c.add(at, "%s policy %q does not apply to stream routes", p.Spec.Type, id)
+				}
+			}
 			for _, h := range r.ServerNames {
 				if kind, ok := hostKinds[h.Type]; ok {
 					sr.ServerNames = append(sr.ServerNames, &snapshotv1.HostMatch{Kind: kind, Value: h.Value})

@@ -3278,6 +3278,44 @@ func TestStreamRouteTLS(t *testing.T) {
 	}
 }
 
+// TestStreamPolicies: a stream route takes wasm and authorization policies,
+// on tcp only, and no others.
+func TestStreamPolicies(t *testing.T) {
+	sha := strings.Repeat("ab", 32)
+	cfg := validConfig()
+	cfg.Policies = append(cfg.Policies,
+		&model.Policy{Meta: meta("pol_l4", "l4"), Spec: model.PolicySpec{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, FailOpen: true}}},
+		&model.Policy{Meta: meta("pol_no", "no"), Spec: model.PolicySpec{Type: model.PolicyAuthorization, Authorization: &model.AuthorizationPolicy{Deny: []string{"true"}}}},
+		&model.Policy{Meta: meta("pol_gz", "gz"), Spec: model.PolicySpec{Type: model.PolicyCompression, Compression: &model.CompressionPolicy{Gunzip: true}}},
+	)
+	s := &model.Stream{Meta: meta("st_x", "x"), Spec: model.StreamSpec{Address: "0.0.0.0:9000",
+		Routes: []model.StreamRoute{{Upstream: "up_api", Policies: []string{"pol_l4", "pol_no"}}}}}
+	cfg.Streams = []*model.Stream{s}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := snap.GetStreams()[0].GetRoutes()[0]
+	if len(r.GetWasm()) != 1 || !r.GetWasm()[0].GetFailOpen() || snap.GetWasmModules()[r.GetWasm()[0].GetModule()].GetSha256() != sha {
+		t.Errorf("wasm = %v", r.GetWasm())
+	}
+	if len(r.GetAuthorizations()) != 1 || !slices.Equal(r.GetAuthorizations()[0].GetDeny(), []string{"true"}) {
+		t.Errorf("authorizations = %v", r.GetAuthorizations())
+	}
+	if !slices.ContainsFunc(model.Refs(s), func(r model.Ref) bool { return r.ID == "pol_l4" }) {
+		t.Error("the policy is not a reference")
+	}
+
+	s.Spec.Routes[0].Policies = []string{"pol_gz"}
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "does not apply to stream routes") {
+		t.Errorf("compression on a stream: %v", err)
+	}
+	s.Spec.Protocol = model.StreamUDP
+	if got := fmt.Sprint(model.Validate(s)); !strings.Contains(got, "spec.routes[0].policies: only for tcp") {
+		t.Errorf("udp: %s", got)
+	}
+}
+
 // TestRouteTier: routes with the same path may differ by tier alone; nested
 // routes have none.
 func TestRouteTier(t *testing.T) {

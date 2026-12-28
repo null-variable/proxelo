@@ -179,15 +179,13 @@ func (b *builder) warnWasm(p *wasmPlugin, msg string) {
 }
 
 // wasmPolicies are the plugins of svc's site for port, in the order they
-// run: by phase, then the highest priority first, then the oldest.
-func (b *builder) wasmPolicies(g *gateway, svc service, port int32) []string {
+// run: by phase, then the highest priority first, then the oldest. As in
+// istiod, ports that are not HTTP run those of type NETWORK, others the rest.
+func (b *builder) wasmPolicies(g *gateway, svc service, port int32, network bool) []string {
 	var ps []*wasmPlugin
 	for _, p := range sortedRoutes(b.w.wasmPlugins, func(p *wasmPlugin) objectMeta { return p.Metadata }) {
-		if !b.targets(p.Metadata.Namespace, p.Spec.TargetRef, p.Spec.TargetRefs, g, svc) || !p.matches(port) {
-			continue
-		}
-		if p.Spec.Type == "NETWORK" {
-			b.warnWasm(p, "type: NETWORK plugins are not supported")
+		if (p.Spec.Type == "NETWORK") != network || !p.matches(port) ||
+			!b.targets(p.Metadata.Namespace, p.Spec.TargetRef, p.Spec.TargetRefs, g, svc) {
 			continue
 		}
 		ps = append(ps, p)

@@ -2934,6 +2934,10 @@ type StreamRoute struct {
 	// Every one must let the session pass, else it is closed. Expressions
 	// read `auth`; of `request` only remote_addr is set.
 	Authorizations []AuthorizationPolicy `json:"authorizations,omitempty"`
+	// Policy IDs, on tcp streams: authorization, and wasm, whose plugins see
+	// the session's bytes in order. Those of phase authn and authz see the
+	// connection before the authorizations are checked, the others after.
+	Policies []string `json:"policies,omitempty"`
 	// Upstream ID.
 	Upstream string `json:"upstream"`
 	// A target chosen per session (nginx stream proxy_pass with variables):
@@ -3344,6 +3348,7 @@ func Refs(r Resource) []Ref {
 		}
 		for i, rt := range r.Spec.Routes {
 			add(UpstreamKind, fmt.Sprintf("spec.routes[%d].upstream", i), rt.Upstream)
+			add(PolicyKind, fmt.Sprintf("spec.routes[%d].policies", i), rt.Policies...)
 			if t := rt.TLS; t != nil {
 				add(CertificateKind, fmt.Sprintf("spec.routes[%d].tls.defaultCertificate", i), t.DefaultCertificate)
 			}
