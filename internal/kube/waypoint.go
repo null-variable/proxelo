@@ -86,14 +86,26 @@ func (b *builder) waypointListener(g *gateway, ls gatewayListener) (*model.Liste
 	}
 	l.Spec.Address = netJoin(host, ls.Port)
 	l.Spec.ProxyProtocol = true
-	l.Spec.RequestHead = meshHead()
+	l.Spec.RequestHead = b.meshHead()
 	return l, problem{}
 }
 
 // meshHead is how a waypoint reads request heads: as Envoy, not nginx, with
-// any name HTTP allows and up to 60 KiB, in one header too.
-func meshHead() *model.RequestHead {
-	return &model.RequestHead{Underscores: true, TokenNames: true, MaxSize: "60k", LineSize: "60k"}
+// any name HTTP allows and up to 60 KiB, in one header too. Paths are
+// normalized as the mesh's configuration says.
+func (b *builder) meshHead() *model.RequestHead {
+	h := &model.RequestHead{Underscores: true, TokenNames: true, MaxSize: "60k", LineSize: "60k"}
+	mode := b.w.mesh.PathNormalization.Normalization
+	h.NormalizePath = mode != "NONE"
+	h.UnescapeSlashes = mode == "DECODE_AND_MERGE_SLASHES"
+	mergeSlashes(h, h.UnescapeSlashes || mode == "MERGE_SLASHES")
+	return h
+}
+
+// mergeSlashes has h merge slashes both to match paths and to send them on,
+// or neither.
+func mergeSlashes(h *model.RequestHead, on bool) {
+	h.MergeSlashes, h.MergeTargetSlashes = &on, on
 }
 
 // waypointOf is the "namespace/name" of the waypoint a Service uses, by its

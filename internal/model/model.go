@@ -200,6 +200,14 @@ type RequestHead struct {
 	// Header names may have any other character HTTP allows in them, such
 	// as dots.
 	TokenNames bool `json:"tokenNames,omitempty"`
+	// Rewrites the path of the request itself, as Envoy does, so upstreams
+	// get what was matched: dot segments are resolved and "\" becomes "/".
+	// Other escapes stay as sent; a path with %00 gets 400.
+	NormalizePath bool `json:"normalizePath,omitempty"`
+	// Makes runs of slashes in the request's path one, for upstreams too.
+	MergeTargetSlashes bool `json:"mergeTargetSlashes,omitempty"`
+	// Decodes %2F and %5C in the request's path, before the other two.
+	UnescapeSlashes bool `json:"unescapeSlashes,omitempty"`
 	// False answers 400 to a header name other than letters, digits and
 	// hyphens instead of dropping the header.
 	IgnoreInvalidHeaders *bool `json:"ignoreInvalidHeaders,omitempty"`

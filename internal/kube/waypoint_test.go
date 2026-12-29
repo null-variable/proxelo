@@ -164,3 +164,22 @@ func TestWaypointShared(t *testing.T) {
 		t.Errorf("%+v, %+v", lr, a)
 	}
 }
+
+// TestMeshPaths: istiod's pathNormalization, BASE unless set.
+func TestMeshPaths(t *testing.T) {
+	for conf, want := range map[string][3]bool{
+		"{}": {true, false, false},
+		"pathNormalization: {normalization: NONE}":                     {false, false, false},
+		"pathNormalization: {normalization: MERGE_SLASHES}":            {true, true, false},
+		"pathNormalization: {normalization: DECODE_AND_MERGE_SLASHES}": {true, true, true},
+	} {
+		m, err := parseMeshConfig(conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := (&builder{w: &world{mesh: m}}).meshHead()
+		if got := [3]bool{h.NormalizePath, h.MergeTargetSlashes, h.UnescapeSlashes}; got != want || *h.MergeSlashes != want[1] {
+			t.Errorf("%s: %+v", conf, h)
+		}
+	}
+}

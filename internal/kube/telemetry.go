@@ -84,8 +84,11 @@ type telemetryTag struct {
 	} `json:"formatter,omitempty"`
 }
 
-// meshConfig is what of istiod's configuration logs and traces need.
+// meshConfig is what of istiod's configuration paths, logs and traces need.
 type meshConfig struct {
+	PathNormalization struct {
+		Normalization string `json:"normalization"`
+	} `json:"pathNormalization"`
 	AccessLogFile      string               `json:"accessLogFile"`
 	AccessLogFormat    string               `json:"accessLogFormat"`
 	AccessLogEncoding  string               `json:"accessLogEncoding"`

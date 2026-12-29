@@ -975,7 +975,7 @@ func TestEnvoyConnectionManager(t *testing.T) {
 
 	// How heads are read, on top of what every Service has.
 	head := func(change func(h *model.RequestHead)) *model.RequestHead {
-		h := meshHead()
+		h := (&builder{w: &world{}}).meshHead()
 		change(h)
 		return h
 	}
@@ -983,6 +983,10 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		`"server_name":"x"`: nil,
 		`"max_request_headers_kb":96,"common_http_protocol_options":{"max_headers_count":5}`: head(func(h *model.RequestHead) {
 			h.MaxSize, h.LineSize, h.MaxHeaders = "96k", "96k", 5
+		}),
+		`"normalize_path":false,"merge_slashes":true,"path_with_escaped_slashes_action":"UNESCAPE_AND_FORWARD"`: head(func(h *model.RequestHead) {
+			h.NormalizePath, h.UnescapeSlashes = false, true
+			mergeSlashes(h, true)
 		}),
 		`"request_headers_timeout":"5s"`: head(func(h *model.RequestHead) {
 			h.Timeout = "5s"
@@ -1032,16 +1036,17 @@ func TestEnvoyConnectionManager(t *testing.T) {
 	}
 
 	for want, patch := range map[string]string{
-		"operation REMOVE":       hcm("REMOVE", `"server_name":"x"`),
-		"needs a server_name":    hcm("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
-		"transformation X is":    hcm("MERGE", `"server_header_transformation":"X"`),
-		"proxy_100_continue not": hcm("MERGE", `"proxy_100_continue":true`),
-		"max_headers_count 0":    hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
-		"max_request_headers_kb": hcm("MERGE", `"max_request_headers_kb":9000`),
-		"stream_idle_timeout":    hcm("MERGE", `"stream_idle_timeout":"-1s"`),
-		"max_stream_duration":    hcm("MERGE", `"common_http_protocol_options":{"max_stream_duration":"5s"}`),
-		"max_connection_duratio": hcm("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),
-		"network filter":         strings.Replace(hcm("MERGE", `"server_name":"x"`), hcmType, "a.B", 1),
+		"operation REMOVE":                 hcm("REMOVE", `"server_name":"x"`),
+		"needs a server_name":              hcm("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
+		"transformation X is":              hcm("MERGE", `"server_header_transformation":"X"`),
+		"proxy_100_continue not":           hcm("MERGE", `"proxy_100_continue":true`),
+		"max_headers_count 0":              hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
+		"max_request_headers_kb":           hcm("MERGE", `"max_request_headers_kb":9000`),
+		"path_with_escaped_slashes_action": hcm("MERGE", `"path_with_escaped_slashes_action":"UNESCAPE_AND_REDIRECT"`),
+		"stream_idle_timeout":              hcm("MERGE", `"stream_idle_timeout":"-1s"`),
+		"max_stream_duration":              hcm("MERGE", `"common_http_protocol_options":{"max_stream_duration":"5s"}`),
+		"max_connection_duratio":           hcm("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),
+		"network filter":                   strings.Replace(hcm("MERGE", `"server_name":"x"`), hcmType, "a.B", 1),
 	} {
 		b, g, svc := envoyBuilder(t, patch)
 		if r := b.envoyFilters(g, svc, 80); len(r.policies) != 0 || r.http.KeepaliveTime != "" || !strings.Contains(b.efProblems["shop/f"], want) {

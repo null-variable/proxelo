@@ -274,7 +274,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			}
 			if p.ApplyTo == "NETWORK_FILTER" {
 				before := ident
-				warn(envoyConnections(value, &out, &ident))
+				warn(b.envoyConnections(value, &out, &ident))
 				if ident != before {
 					identFrom = f
 				}
@@ -1036,7 +1036,7 @@ const longestTimeout = math.MaxUint32 * time.Millisecond
 
 // envoyConnections reads what a patch of the HTTP connection manager says of
 // the connections of clients into out, and of its own name into id.
-func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity) error {
+func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity) error {
 	h := &out.http
 	typ, conf := typedConfig(value["typed_config"])
 	if typ != hcmType {
@@ -1045,7 +1045,7 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 	common, _ := conf["common_http_protocol_options"].(map[string]any)
 	if err := cmp.Or(
 		only(conf, "server_name", "server_header_transformation", "via", "max_request_headers_kb", "stream_idle_timeout",
-			"request_headers_timeout", "common_http_protocol_options", "stat_prefix"),
+			"request_headers_timeout", "normalize_path", "merge_slashes", "path_with_escaped_slashes_action", "common_http_protocol_options", "stat_prefix"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1057,6 +1057,9 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 		Via            string  `json:"via"`
 		HeadersKB      *uint32 `json:"max_request_headers_kb"`
 		StreamIdle     *string `json:"stream_idle_timeout"`
+		Normalize      *bool   `json:"normalize_path"`
+		Merge          *bool   `json:"merge_slashes"`
+		Escaped        string  `json:"path_with_escaped_slashes_action"`
 		HeadersTimeout *string `json:"request_headers_timeout"`
 		Common         struct {
 			Headers     *uint32 `json:"max_headers_count"`
@@ -1079,6 +1082,11 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 	case "", "ALLOW", "REJECT_REQUEST", "DROP_HEADER":
 	default:
 		return fmt.Errorf("http_connection_manager: headers_with_underscores_action %s is not supported", a)
+	}
+	switch a := c.Escaped; a {
+	case "", "IMPLEMENTATION_SPECIFIC_DEFAULT", "KEEP_UNCHANGED", "UNESCAPE_AND_FORWARD":
+	default:
+		return fmt.Errorf("http_connection_manager: path_with_escaped_slashes_action %s is not supported", a)
 	}
 	switch t := c.Transformation; t {
 	case "", "OVERWRITE", "APPEND_IF_ABSENT", "PASS_THROUGH":
@@ -1123,8 +1131,18 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 		// Zero is no limit.
 		h.KeepaliveRequests = cmp.Or(*n, math.MaxUint32)
 	}
-	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" {
-		out.head = cmp.Or(out.head, meshHead())
+	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" ||
+		c.Normalize != nil || c.Merge != nil || c.Escaped != "" {
+		out.head = cmp.Or(out.head, b.meshHead())
+	}
+	if n := c.Normalize; n != nil {
+		out.head.NormalizePath = *n
+	}
+	if m := c.Merge; m != nil {
+		mergeSlashes(out.head, *m)
+	}
+	if c.Escaped != "" {
+		out.head.UnescapeSlashes = c.Escaped == "UNESCAPE_AND_FORWARD"
 	}
 	if n := c.HeadersKB; n != nil {
 		out.head.MaxSize = fmt.Sprintf("%dk", *n)
