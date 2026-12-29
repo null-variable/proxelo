@@ -3267,6 +3267,20 @@ func TestGrpcWeb(t *testing.T) {
 	}
 }
 
+func TestGrpcHTTP1Bridge(t *testing.T) {
+	cfg := validConfig()
+	cfg.Routes[0].Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{
+		ProxyAction: model.ProxyAction{Upstream: "up_api"}, HTTP1Bridge: &model.GrpcHTTP1Bridge{UpgradeProtobuf: true},
+	}}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.GetSites()[0].GetRoutes()[0].GetAction().GetGrpc().GetHttp1Bridge(); !got.GetUpgradeProtobuf() || got.GetIgnoreQuery() {
+		t.Errorf("bridge %v", got)
+	}
+}
+
 // The grpc action's transcoder reaches the snapshot, decoded.
 func TestGrpcTranscoder(t *testing.T) {
 	opts := &descriptorpb.MethodOptions{}

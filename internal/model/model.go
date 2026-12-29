@@ -1099,6 +1099,21 @@ type GrpcAction struct {
 	// Answer HTTP requests with JSON from the upstream's gRPC methods. Nil:
 	// off.
 	Transcoder *GrpcTranscoder `json:"transcoder,omitempty"`
+	// Answer gRPC calls of HTTP/1.x clients, which may not read trailers, in
+	// one piece. Nil: off.
+	HTTP1Bridge *GrpcHTTP1Bridge `json:"http1Bridge,omitempty"`
+}
+
+// GrpcHTTP1Bridge holds the response of a gRPC call made over HTTP/1.x until
+// its trailers came: grpc-status and grpc-message become response headers,
+// and a status other than 0 is answered 503.
+type GrpcHTTP1Bridge struct {
+	// Requests with Content-Type application/protobuf or
+	// application/x-protobuf are calls too. Their body is the message without
+	// its gRPC frame, and so is the response's.
+	UpgradeProtobuf bool `json:"upgradeProtobuf,omitempty"`
+	// Leave the query out of the path the upstream gets.
+	IgnoreQuery bool `json:"ignoreQuery,omitempty"`
 }
 
 type StaticAction struct {

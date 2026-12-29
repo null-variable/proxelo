@@ -42,6 +42,31 @@ func TestEnvoySession(t *testing.T) {
 	}
 }
 
+func TestEnvoyHTTP1Bridge(t *testing.T) {
+	for _, c := range []struct {
+		conf, problem string
+		want          *model.GrpcHTTP1Bridge
+	}{
+		{"", "", &model.GrpcHTTP1Bridge{}},
+		{`,"upgrade_protobuf_to_grpc":true,"ignore_query_parameters":true`, "", &model.GrpcHTTP1Bridge{UpgradeProtobuf: true, IgnoreQuery: true}},
+		{`,"other":1`, "other", nil},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(http1BridgeType, c.conf))
+		got := b.envoyFilters(g, svc, 80).http1Bridge
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v", c.conf, got)
+		}
+		if p := b.efProblems["shop/f"]; !strings.Contains(p, c.problem) || (c.problem == "") != (p == "") {
+			t.Errorf("%s: problems %q", c.conf, p)
+		}
+		a := model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{}}
+		(&siteBuild{http1Bridge: got}).transcode(&a)
+		if a.Grpc.HTTP1Bridge != got {
+			t.Errorf("%s: action %+v", c.conf, a.Grpc)
+		}
+	}
+}
+
 // The site gets an upstream of its own; the shared one stays as it is.
 func TestOwnUpstream(t *testing.T) {
 	b, _, _ := envoyBuilder(t, envoyHTTPFilter(grpcWebType, ""))

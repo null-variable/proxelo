@@ -2098,6 +2098,11 @@
             "type": "string"
           }
         },
+        "http1Bridge": {
+          "$ref": "#/$defs/GrpcHTTP1Bridge",
+          "description": "Answer gRPC calls of HTTP/1.x clients, which may not read trailers, in one piece. Nil: off.",
+          "x-nullable": true
+        },
         "interceptErrors": {
           "type": "boolean",
           "description": "Upstream responses of 300 or more that the route has an error page for get the page (nginx proxy_intercept_errors and the like). Not for memcached."
@@ -2192,10 +2197,29 @@
         "passTrailers",
         "store",
         "web",
-        "transcoder"
+        "transcoder",
+        "http1Bridge"
       ],
       "required": [
         "upstream"
+      ]
+    },
+    "GrpcHTTP1Bridge": {
+      "type": "object",
+      "description": "GrpcHTTP1Bridge holds the response of a gRPC call made over HTTP/1.x until its trailers came: grpc-status and grpc-message become response headers, and a status other than 0 is answered 503.",
+      "properties": {
+        "ignoreQuery": {
+          "type": "boolean",
+          "description": "Leave the query out of the path the upstream gets."
+        },
+        "upgradeProtobuf": {
+          "type": "boolean",
+          "description": "Requests with Content-Type application/protobuf or application/x-protobuf are calls too. Their body is the message without its gRPC frame, and so is the response's."
+        }
+      },
+      "x-order": [
+        "upgradeProtobuf",
+        "ignoreQuery"
       ]
     },
     "GrpcTranscoder": {

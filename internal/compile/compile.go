@@ -1156,6 +1156,9 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 			return nil
 		}
 		g := &snapshotv1.GrpcAction{Proxy: pa, Web: a.Grpc.Web}
+		if h := a.Grpc.HTTP1Bridge; h != nil {
+			g.Http1Bridge = &snapshotv1.GrpcHttp1Bridge{UpgradeProtobuf: h.UpgradeProtobuf, IgnoreQuery: h.IgnoreQuery}
+		}
 		if t := a.Grpc.Transcoder; t != nil {
 			// Validated.
 			b, _ := base64.StdEncoding.DecodeString(t.Descriptors)

@@ -113,6 +113,14 @@ gRPC service without a proxy of its own: the request becomes gRPC, and the
 trailers come back as the last frame of the body. Pages on another origin
 need a `cors` policy that exposes `grpc-status` and `grpc-message`.
 
+With `http1Bridge` they answer gRPC calls made over HTTP/1.x in one piece,
+for clients that do not read trailers: `grpc-status` and `grpc-message` come
+as response headers, with `Content-Length`, and a status other than 0 is
+answered 503. `upgradeProtobuf` also takes requests with Content-Type
+`application/protobuf` or `application/x-protobuf`, whose body is the
+message without its gRPC frame, as is the response's; `ignoreQuery` leaves
+the query out of the upstream's path.
+
 With `transcoder` they answer HTTP requests with JSON from gRPC methods, as
 grpc-gateway and Envoy's gRPC-JSON transcoder do. The methods'
 `google.api.http` options give the paths; `descriptors` is the services'
@@ -839,7 +847,7 @@ How Kubernetes objects map to Proxelo:
     or on responses, which pass the filters in reverse, before it;
     a route's rules replace the filter's), `json_to_metadata` (likewise; the
     body is buffered, whatever its type), `set_metadata` (not `typed_value`),
-    `grpc_web` (for gRPC ports), `stateful_session` (cookies for the path `/`,
+    `grpc_web` and `grpc_http1_bridge` (for gRPC ports), `stateful_session` (cookies for the path `/`,
     not `strict`; the cookie's value is the proxy's own, and weighted backends
     get none), `custom_response` (a `local_response_policy` in place of what an
     upstream answered, not of the proxy's own errors; no `redirect_policy`;

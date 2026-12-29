@@ -10,10 +10,25 @@ import (
 
 const (
 	grpcWebType      = "envoy.extensions.filters.http.grpc_web.v3.GrpcWeb"
+	http1BridgeType  = "envoy.extensions.filters.http.grpc_http1_bridge.v3.Config"
 	sessionType      = "envoy.extensions.filters.http.stateful_session.v3.StatefulSession"
 	sessionRouteType = "envoy.extensions.filters.http.stateful_session.v3.StatefulSessionPerRoute"
 	cookieStateType  = "envoy.extensions.http.stateful_session.cookie.v3.CookieBasedSessionState"
 )
+
+func envoyHTTP1Bridge(conf map[string]any) (*model.GrpcHTTP1Bridge, error) {
+	if err := only(conf, "upgrade_protobuf_to_grpc", "ignore_query_parameters"); err != nil {
+		return nil, fmt.Errorf("grpc_http1_bridge: %w", err)
+	}
+	var in struct {
+		Upgrade     bool `json:"upgrade_protobuf_to_grpc"`
+		IgnoreQuery bool `json:"ignore_query_parameters"`
+	}
+	if err := decode(conf, &in); err != nil {
+		return nil, fmt.Errorf("grpc_http1_bridge: %w", err)
+	}
+	return &model.GrpcHTTP1Bridge{UpgradeProtobuf: in.Upgrade, IgnoreQuery: in.IgnoreQuery}, nil
+}
 
 // envoySession is the session cookie of a stateful_session filter, or of a
 // route's settings, which replace the filter's; nil for none.

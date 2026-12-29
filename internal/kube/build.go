@@ -148,6 +148,8 @@ type siteBuild struct {
 	transcoder *model.GrpcTranscoder
 	// grpcWeb has the gRPC routes take gRPC-Web, from EnvoyFilters.
 	grpcWeb bool
+	// http1Bridge is for the gRPC routes, from EnvoyFilters.
+	http1Bridge *model.GrpcHTTP1Bridge
 	// sticky is the session cookie stickyFrom asks for.
 	sticky     *model.Sticky
 	stickyFrom *envoyFilter
@@ -156,11 +158,12 @@ type siteBuild struct {
 	adaptiveFrom *envoyFilter
 }
 
-// transcode gives a gRPC action the site's transcoder and gRPC-Web.
+// transcode gives a gRPC action the site's transcoder, gRPC-Web and HTTP/1
+// bridge.
 func (s *siteBuild) transcode(a *model.Action) {
-	if (s.transcoder != nil || s.grpcWeb) && a.Type == model.ActionGrpc {
+	if (s.transcoder != nil || s.grpcWeb || s.http1Bridge != nil) && a.Type == model.ActionGrpc {
 		g := *a.Grpc
-		g.Transcoder, g.Web = s.transcoder, g.Web || s.grpcWeb
+		g.Transcoder, g.Web, g.HTTP1Bridge = s.transcoder, g.Web || s.grpcWeb, s.http1Bridge
 		a.Grpc = &g
 	}
 }

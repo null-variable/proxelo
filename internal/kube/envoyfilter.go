@@ -113,6 +113,8 @@ type envoyResult struct {
 	transcoder *model.GrpcTranscoder
 	// gRPC ports take gRPC-Web too.
 	grpcWeb bool
+	// gRPC ports answer HTTP/1.x clients without trailers.
+	http1Bridge *model.GrpcHTTP1Bridge
 	// The cookie that keeps a client on one endpoint.
 	sticky     *model.Sticky
 	stickyFrom *envoyFilter
@@ -469,6 +471,12 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		case grpcWebType:
 			if err = only(e.conf); err == nil {
 				out.grpcWeb = true
+			}
+		case http1BridgeType:
+			if out.http1Bridge != nil {
+				err = fmt.Errorf("a second grpc_http1_bridge filter is not supported")
+			} else {
+				out.http1Bridge, err = envoyHTTP1Bridge(e.conf)
 			}
 		case sessionType:
 			if out.stickyFrom != nil {
