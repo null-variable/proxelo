@@ -59,8 +59,25 @@ jobs:
             *) version=edge ;;
           esac
           docker buildx create --use --driver docker-container
+          # Resolve the platform digest first: edge can move during the build.
+          # If the proxy workflow hasn't published this commit yet, build it here.
+          set -- --build-context proxy=proxy
+          image="$IMAGE-proxy"
+          rev=$(git -C proxy rev-parse HEAD)
+          digest=$(docker buildx imagetools inspect "$image:$version" --format '{{json .Manifest}}' |
+            jq -er '.manifests[] | select(.platform.os == "linux" and .platform.architecture == "${{ matrix.arch }}") |
+              .digest | select(test("^sha256:[0-9a-f]{64}$"))' || true)
+          if [ -n "$digest" ] &&
+             [ "$(grep '^ARG OPENSSL_' src/Dockerfile)" = "$(grep '^ARG OPENSSL_' proxy/Dockerfile)" ] &&
+             docker buildx imagetools inspect "$image@$digest" --format '{{json .Image}}' |
+               jq -e --arg rev "$rev" '.config.Labels["org.opencontainers.image.revision"] == $rev' >/dev/null; then
+            echo "Using $image@$digest for $rev"
+            set -- "$@" --build-context "proxy-runtime=docker-image://$image@$digest"
+          else
+            echo "Building proxy $rev from source"
+          fi
           docker buildx build src \
-            --build-context proxy=proxy \
+            "$@" \
             --build-arg VERSION="$version" \
             --platform linux/${{ matrix.arch }} \
             --label org.opencontainers.image.source="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \

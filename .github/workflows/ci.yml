@@ -8,8 +8,21 @@ on:
     # Weekly, so a new nginx release shows up as missing directives.
     - cron: "0 3 * * 1"
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# These binaries only run functional tests. Image builds keep the proxy's
+# production release profile.
+env:
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_PROFILE_RELEASE_OPT_LEVEL: "1"
+
 jobs:
   go:
+    needs: helm
+    if: needs.helm.outputs.skip_backend != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -26,14 +39,34 @@ jobs:
           git diff --exit-code -- internal/model/schema.json
   helm:
     runs-on: ubuntu-latest
+    outputs:
+      skip_backend: ${{ steps.changes.outputs.skip_backend }}
+      skip_web: ${{ steps.changes.outputs.skip_web }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - name: Check the PR merge against its first parent
+        id: changes
+        if: github.event_name == 'pull_request'
+        run: |
+          # Only skip known unrelated paths. Unknown inputs and diff errors
+          # leave the full suite enabled. Include both sides of renames.
+          exclude=(':(exclude,glob)*.md' ':(exclude)docs' ':(exclude)charts')
+          if git diff --quiet --no-renames HEAD^ HEAD -- . "${exclude[@]}" ':(exclude)web'; then
+            echo 'skip_backend=true' >> "$GITHUB_OUTPUT"
+          fi
+          if git diff --quiet --no-renames HEAD^ HEAD -- . "${exclude[@]}"; then
+            echo 'skip_web=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: azure/setup-helm@v5
       - run: helm lint charts/proxelo
       - run: helm template t charts/proxelo --set kubernetes.gatewayClass.create=true --set nodePort.enabled=true > /dev/null
       - run: helm template t charts/proxelo --set proxy.deployment.enabled=true > /dev/null
 
   web:
+    needs: helm
+    if: needs.helm.outputs.skip_web != 'true'
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -63,6 +96,8 @@ jobs:
   # latest release: every compiled configuration loads in the proxy and
   # routes to the site it was compiled for.
   integration:
+    needs: helm
+    if: needs.helm.outputs.skip_backend != 'true'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -82,6 +117,7 @@ jobs:
             echo "ref=main" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/checkout@v7
+        id: proxy
         with:
           repository: null-variable/proxelo-proxy
           ref: ${{ steps.ref.outputs.ref }}
@@ -89,27 +125,43 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - run: echo "RUNNER_IMAGE=$ImageOS" >> "$GITHUB_ENV"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: binary
+        with:
+          path: ${{ runner.temp }}/proxelo-proxy
+          key: proxy-${{ env.RUNNER_IMAGE }}-${{ runner.arch }}-${{ steps.proxy.outputs.commit }}-${{ hashFiles('.github/workflows/ci.yml') }}
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.binary.outputs.cache-hit != 'true'
       - uses: Swatinem/rust-cache@v2
+        if: steps.binary.outputs.cache-hit != 'true'
         with:
           workspaces: proxy
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgd-dev libxslt1-dev
-      - run: cargo build --release --manifest-path proxy/Cargo.toml -p proxelo-proxy
+      - name: Build the integration proxy
+        if: steps.binary.outputs.cache-hit != 'true'
+        run: |
+          cargo build --locked --release --manifest-path proxy/Cargo.toml -p proxelo-proxy
+          cp proxy/target/release/proxelo-proxy "$RUNNER_TEMP/proxelo-proxy"
       - name: IR round trip
-        run: PROXELO_PROXY=$PWD/proxy/target/release/proxelo-proxy go test ./internal/compile -run TestRoundTrip -v
+        run: PROXELO_PROXY="$RUNNER_TEMP/proxelo-proxy" go test ./internal/compile -run TestRoundTrip -count=1 -v
       - name: Compiled examples load in the proxy
         run: |
+          go build -o "$RUNNER_TEMP/proxelo" ./cmd/proxelo
           for f in examples/*.json; do
-            go run ./cmd/proxelo compile "$f" /tmp/snapshot.bin
-            proxy/target/release/proxelo-proxy check /tmp/snapshot.bin
+            "$RUNNER_TEMP/proxelo" compile "$f" /tmp/snapshot.bin
+            "$RUNNER_TEMP/proxelo-proxy" check /tmp/snapshot.bin
           done
 
   # Differential test against nginx and directive coverage.
   conformance:
+    needs: helm
+    if: needs.helm.outputs.skip_backend != 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
+        id: proxy
         with:
           repository: null-variable/proxelo-proxy
           path: proxy
@@ -122,11 +174,17 @@ jobs:
           git clone --depth 1 -b "release-$version" https://github.com/nginx/nginx /tmp/nginx
           go run ./test/conformance/directives -src /tmp/nginx -check
       - name: Directives of the latest nginx release
+        if: github.event_name == 'schedule'
         continue-on-error: true
         run: |
           latest=$(git ls-remote --tags --refs https://github.com/nginx/nginx 'release-*' | sed 's|.*/release-||' | sort -V | tail -1)
           git clone --depth 1 -b "release-$latest" https://github.com/nginx/nginx /tmp/nginx-latest
           go run ./test/conformance/directives -src /tmp/nginx-latest -check
+      - run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/conformance" ./test/conformance
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/trixie-proxy
+          key: proxy-trixie-${{ runner.arch }}-${{ steps.proxy.outputs.commit }}-${{ hashFiles('.github/workflows/ci.yml') }}
       # The proxy is built and run on Debian trixie, as the nginx image:
       # image_filter's output is libgd's and libjpeg's, which must be the
       # ones nginx links. The nginx containers it starts run beside it on
@@ -135,19 +193,23 @@ jobs:
         run: |
           docker run --rm --network host -v /var/run/docker.sock:/var/run/docker.sock \
             -v "$PWD:$PWD" -w "$PWD" -e TMPDIR="$RUNNER_TEMP" -v "$RUNNER_TEMP:$RUNNER_TEMP" \
+            -e CARGO_PROFILE_RELEASE_LTO -e CARGO_PROFILE_RELEASE_CODEGEN_UNITS -e CARGO_PROFILE_RELEASE_OPT_LEVEL \
             golang:1.27-trixie sh -ec '
               apt-get update -q
               apt-get install -y -q --no-install-recommends libgd-dev libxslt1-dev libssl-dev pkg-config docker-cli >/dev/null
-              curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal
-              . "$HOME/.cargo/env"
-              cargo build -q --release --manifest-path proxy/Cargo.toml -p proxelo-proxy
-              go run ./test/conformance -proxy proxy/target/release/proxelo-proxy -report conformance.md
+              if [ ! -x "$TMPDIR/trixie-proxy" ]; then
+                curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal
+                . "$HOME/.cargo/env"
+                cargo build --locked -q --release --manifest-path proxy/Cargo.toml -p proxelo-proxy
+                cp proxy/target/release/proxelo-proxy "$TMPDIR/trixie-proxy"
+              fi
+              "$TMPDIR/conformance" -proxy "$TMPDIR/trixie-proxy" -report conformance.md
             '
       - if: always()
         run: test -f conformance.md && cat conformance.md >> "$GITHUB_STEP_SUMMARY" || true
 
   validate:
-    if: always() && github.event_name == 'pull_request'
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     needs: [go, helm, web, integration, conformance]
     runs-on: ubuntu-latest
     permissions: {}
@@ -157,4 +219,10 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: |
           jq 'map_values(.result)' <<< "$NEEDS"
-          jq -e 'all(.[]; .result == "success")' <<< "$NEEDS"
+          jq -e '
+            def expected($skip): if $skip == "true" then "skipped" else "success" end;
+            expected(.helm.outputs.skip_backend) as $backend |
+            .helm.result == "success" and
+            .web.result == expected(.helm.outputs.skip_web) and
+            .go.result == $backend and .integration.result == $backend and .conformance.result == $backend
+          ' <<< "$NEEDS"
