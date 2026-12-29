@@ -178,7 +178,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		guard bool
 	}
 	var scripts []script
-	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeSession, routeBandwidth map[string]any
+	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeSession, routeBandwidth, routeCustom map[string]any
 	tagged := false
 	type bandwidth struct {
 		from *envoyFilter
@@ -280,6 +280,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 							routeSession = conf
 						case bandwidthType:
 							routeBandwidth = conf
+						case customResponseType:
+							routeCustom = conf
 						case corsPolicyType:
 							c, err := envoyCORS(conf)
 							warn(err)
@@ -337,7 +339,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				scripts = append(scripts, script{from: e.from, name: e.name, code: code, upstreams: ups})
 			}
 		case csrfFilterType, apiKeyType, healthFilterType, toMetadataType,
-			setMetadataType, jsonMetadataType, cdnLoopType, ipTaggingType:
+			setMetadataType, jsonMetadataType, cdnLoopType, ipTaggingType, customResponseType:
 			var code string
 			guard := e.typ == csrfFilterType || e.typ == apiKeyType
 			switch e.typ {
@@ -360,6 +362,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 					conf = routeJSONMetadata
 				}
 				code, err = envoyJSONMetadata(conf)
+			case customResponseType:
+				code, err = envoyCustomResponse(e.conf, routeCustom)
 			case cdnLoopType:
 				code, err = envoyCDNLoop(e.conf)
 			case ipTaggingType:
@@ -941,9 +945,9 @@ func snakeKeys(v any) any {
 		for k, e := range v {
 			k = snakeKey(k)
 			switch m, _ := e.(map[string]any); {
-			case m != nil && k == "key_values":
+			case m != nil && (k == "key_values" || k == "json_format"):
 				out[k] = m
-			case m != nil && slices.Contains([]string{"providers", "requirement_map", "policies"}, k):
+			case m != nil && slices.Contains([]string{"providers", "requirement_map", "policies", "map"}, k):
 				// Maps, whose keys are names the user chose.
 				named := make(map[string]any, len(m))
 				for name, e := range m {
