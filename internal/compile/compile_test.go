@@ -695,6 +695,18 @@ func TestValidateLookupsAndCompression(t *testing.T) {
 		}
 	}
 	big := uint32(12)
+	for i, ds := range [][]model.Decoder{
+		nil,
+		{{Encoding: "deflate", Request: true}},
+		{{Encoding: "gzip"}},
+		{{Encoding: "gzip", Request: true, Advertise: true}},
+		{{Encoding: "gzip", Request: true}, {Encoding: "gzip", Response: true}},
+	} {
+		sp := model.PolicySpec{Type: model.PolicyDecompression, Decompression: &model.DecompressionPolicy{Decoders: ds}}
+		if es := model.Validate(&model.Policy{Meta: meta("pol_x", "x"), Spec: sp}); len(es) == 0 {
+			t.Errorf("decompression case %d: no error", i)
+		}
+	}
 	badC := []model.CompressionPolicy{
 		{},
 		{Encodings: []string{"deflate"}},
@@ -3433,5 +3445,26 @@ func TestUpstreamAltNames(t *testing.T) {
 		if got := fmt.Sprint(model.Validate(&u)); !strings.Contains(got, want) {
 			t.Errorf("got %q, want %q", got, want)
 		}
+	}
+}
+
+func TestDecompressors(t *testing.T) {
+	pol := func(ds ...model.Decoder) *model.Policy {
+		return &model.Policy{Spec: model.PolicySpec{Type: model.PolicyDecompression, Decompression: &model.DecompressionPolicy{Decoders: ds}}}
+	}
+	if got := decompressors(nil); got != nil {
+		t.Errorf("without a policy: %v", got)
+	}
+	got := decompressors([]*model.Policy{
+		pol(model.Decoder{Encoding: "zstd", Request: true}),
+		pol(model.Decoder{Encoding: "gzip", Request: true, RequestNoTransform: true},
+			model.Decoder{Encoding: "br", Response: true, ResponseNoTransform: true, Advertise: true}),
+	})
+	want := []*snapshotv1.Decompressor{
+		{Encoding: snapshotv1.Compression_ENCODING_GZIP, Request: true, RequestNoTransform: true},
+		{Encoding: snapshotv1.Compression_ENCODING_BROTLI, Response: true, ResponseNoTransform: true, Advertise: true},
+	}
+	if !slices.EqualFunc(got, want, func(a, b *snapshotv1.Decompressor) bool { return proto.Equal(a, b) }) {
+		t.Errorf("decompressors = %v", got)
 	}
 }

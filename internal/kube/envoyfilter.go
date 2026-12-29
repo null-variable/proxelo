@@ -37,6 +37,7 @@ const (
 	luaFilter        = "envoy.filters.http.lua"
 	extAuthzType     = "envoy.extensions.filters.http.ext_authz.v3.ExtAuthz"
 	compressorType   = "envoy.extensions.filters.http.compressor.v3.Compressor"
+	decompressorType = "envoy.extensions.filters.http.decompressor.v3.Decompressor"
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
 	bandwidthType    = "envoy.extensions.filters.http.bandwidth_limit.v3.BandwidthLimit"
 	adaptiveType     = "envoy.extensions.filters.http.adaptive_concurrency.v3.AdaptiveConcurrency"
@@ -216,6 +217,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	authDeny := false
 	var compress *model.CompressionPolicy
 	var compressFrom *envoyFilter
+	var decompress *model.DecompressionPolicy
+	var decompressFrom *envoyFilter
 	var cors *model.CORSPolicy
 	var corsFrom *envoyFilter
 	for _, f := range fs {
@@ -405,6 +408,18 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			if c, err = envoyCompressor(e.conf, compress); err == nil {
 				compress, compressFrom = c, e.from
 			}
+		case decompressorType:
+			var d *model.Decoder
+			if d, err = envoyDecompressor(e.conf); d != nil {
+				if decompress == nil {
+					decompress = &model.DecompressionPolicy{}
+				}
+				if slices.ContainsFunc(decompress.Decoders, func(o model.Decoder) bool { return o.Encoding == d.Encoding }) {
+					err = fmt.Errorf("a second %s decompressor is not supported", d.Encoding)
+				} else {
+					decompress.Decoders, decompressFrom = append(decompress.Decoders, *d), e.from
+				}
+			}
 		case headerFilterType:
 			var req, resp []model.HeaderOps
 			req, resp, err = b.envoyHeaderMutation(e.conf)
@@ -582,6 +597,11 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	if compress != nil {
 		if err := add("compressor", model.PolicySpec{Type: model.PolicyCompression, Compression: compress}); err != nil {
 			b.warnEnvoy(compressFrom, "compressor: "+err.Error())
+		}
+	}
+	if decompress != nil {
+		if err := add("decompressor", model.PolicySpec{Type: model.PolicyDecompression, Decompression: decompress}); err != nil {
+			b.warnEnvoy(decompressFrom, "decompressor: "+err.Error())
 		}
 	}
 	if cors != nil {
@@ -2219,6 +2239,59 @@ func envoyCompressor(conf map[string]any, prev *model.CompressionPolicy) (*model
 	}
 	out.Encodings = append(out.Encodings, encoding)
 	return out, nil
+}
+
+// envoyDecompressor is the decoder of a decompressor filter, nil when it is
+// off in both directions.
+func envoyDecompressor(conf map[string]any) (*model.Decoder, error) {
+	fail := func(err error) (*model.Decoder, error) { return nil, fmt.Errorf("decompressor: %w", err) }
+	lib, _ := conf["decompressor_library"].(map[string]any)
+	req, _ := conf["request_direction_config"].(map[string]any)
+	resp, _ := conf["response_direction_config"].(map[string]any)
+	if err := cmp.Or(only(conf, "decompressor_library", "request_direction_config", "response_direction_config"),
+		only(req, "common_config", "advertise_accept_encoding"), only(resp, "common_config")); err != nil {
+		return fail(err)
+	}
+	type direction struct {
+		Common struct {
+			Enabled struct {
+				Default *bool `json:"default_value"`
+			} `json:"enabled"`
+			Ignore bool `json:"ignore_no_transform_header"`
+		} `json:"common_config"`
+		Advertise *bool `json:"advertise_accept_encoding"`
+	}
+	var in, out direction
+	if err := cmp.Or(decode(req, &in), decode(resp, &out)); err != nil {
+		return fail(err)
+	}
+	// Everything is on by default.
+	on := func(b *bool) bool { return b == nil || *b }
+	d := &model.Decoder{Request: on(in.Common.Enabled.Default), Response: on(out.Common.Enabled.Default)}
+	d.RequestNoTransform = d.Request && in.Common.Ignore
+	d.ResponseNoTransform = d.Response && out.Common.Ignore
+	d.Advertise = d.Response && on(in.Advertise)
+
+	typ, l := typedConfig(lib["typed_config"])
+	// Window and chunk sizes change no result.
+	var err error
+	switch typ {
+	case "envoy.extensions.compression.gzip.decompressor.v3.Gzip":
+		d.Encoding, err = "gzip", only(l, "window_bits", "chunk_size")
+	case "envoy.extensions.compression.brotli.decompressor.v3.Brotli":
+		d.Encoding, err = "br", only(l, "disable_ring_buffer_reallocation", "chunk_size")
+	case "envoy.extensions.compression.zstd.decompressor.v3.Zstd":
+		d.Encoding, err = "zstd", only(l, "chunk_size")
+	default:
+		err = fmt.Errorf("decompressor_library %q is not supported", typ)
+	}
+	if err != nil {
+		return fail(err)
+	}
+	if !d.Request && !d.Response {
+		return nil, nil
+	}
+	return d, nil
 }
 
 // envoyCORS is a route's CorsPolicy.

@@ -1963,6 +1963,7 @@ const (
 	PolicyAdmission       PolicyType = "admission"
 	// An Envoy external processing service sees and changes requests and responses.
 	PolicyExternalProcessor PolicyType = "externalProcessor"
+	PolicyDecompression     PolicyType = "decompression"
 )
 
 // PolicySpec carries the settings for Type and nothing else.
@@ -1991,6 +1992,7 @@ type PolicySpec struct {
 	Authorization     *AuthorizationPolicy     `json:"authorization,omitempty"`
 	Admission         *AdmissionPolicy         `json:"admission,omitempty"`
 	ExternalProcessor *ExternalProcessorPolicy `json:"externalProcessor,omitempty"`
+	Decompression     *DecompressionPolicy     `json:"decompression,omitempty"`
 }
 
 // AuthorizationPolicy answers 403 to requests its CEL expressions do not
@@ -2472,6 +2474,29 @@ type RealIPPolicy struct {
 	Header string `json:"header,omitempty"`
 	// Skip trusted addresses from the right of the header.
 	Recursive bool `json:"recursive,omitempty"`
+}
+
+// DecompressionPolicy decodes encoded bodies as they pass, as Envoy's
+// decompressor filter: requests before the plugins see them, responses after.
+// The closest policy applies.
+type DecompressionPolicy struct {
+	// At most one for each encoding.
+	Decoders []Decoder `json:"decoders"`
+}
+
+// Decoder decodes the bodies of one encoding.
+type Decoder struct {
+	// "gzip", "br" or "zstd".
+	Encoding string `json:"encoding"`
+	// Which bodies to decode, at least one of the two.
+	Request  bool `json:"request,omitempty"`
+	Response bool `json:"response,omitempty"`
+	// Decode in spite of Cache-Control: no-transform.
+	RequestNoTransform  bool `json:"requestNoTransform,omitempty"`
+	ResponseNoTransform bool `json:"responseNoTransform,omitempty"`
+	// Add the encoding to the Accept-Encoding the upstream gets. Needs
+	// response.
+	Advertise bool `json:"advertise,omitempty"`
 }
 
 // CompressionPolicy is nginx gzip, gzip_static and gunzip, plus brotli and

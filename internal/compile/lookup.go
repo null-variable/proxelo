@@ -387,6 +387,27 @@ func lower(ts []string) []string {
 	return out
 }
 
+// decompressors returns the closest decompression policy as the proxy takes it.
+func decompressors(pols []*model.Policy) []*snapshotv1.Decompressor {
+	var d *model.DecompressionPolicy
+	for _, p := range pols {
+		if p.Spec.Type == model.PolicyDecompression && p.Spec.Decompression != nil {
+			d = p.Spec.Decompression
+		}
+	}
+	if d == nil {
+		return nil
+	}
+	var out []*snapshotv1.Decompressor
+	for _, c := range d.Decoders {
+		out = append(out, &snapshotv1.Decompressor{
+			Encoding: encodings[c.Encoding], Request: c.Request, Response: c.Response,
+			RequestNoTransform: c.RequestNoTransform, ResponseNoTransform: c.ResponseNoTransform, Advertise: c.Advertise,
+		})
+	}
+	return out
+}
+
 // compression returns the closest compression policy as the proxy takes it.
 func compression(pols []*model.Policy) *snapshotv1.Compression {
 	var c *model.CompressionPolicy

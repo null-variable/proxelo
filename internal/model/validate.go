@@ -678,6 +678,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		PolicyAuthorization:     s.Authorization != nil,
 		PolicyAdmission:         s.Admission != nil,
 		PolicyExternalProcessor: s.ExternalProcessor != nil,
+		PolicyDecompression:     s.Decompression != nil,
 	}
 	for _, t := range slices.Sorted(maps.Keys(set)) {
 		if set[t] && t != s.Type {
@@ -1051,6 +1052,8 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		}
 	case PolicyCompression:
 		s.Compression.validate(es)
+	case PolicyDecompression:
+		s.Decompression.validate(es)
 	case PolicyFilters:
 		s.Filters.validate(es)
 	case PolicyTracing:
@@ -1437,6 +1440,29 @@ var CompressionEncodings = []string{"gzip", "br", "zstd"}
 
 // CompressionProxied are the gzip_proxied flags.
 var CompressionProxied = []string{"expired", "no-cache", "no-store", "private", "no_last_modified", "no_etag", "auth", "any"}
+
+func (d *DecompressionPolicy) validate(es *FieldErrors) {
+	if len(d.Decoders) == 0 {
+		es.add("spec.decompression.decoders", "is required")
+	}
+	seen := map[string]bool{}
+	for i, c := range d.Decoders {
+		p := fmt.Sprintf("spec.decompression.decoders[%d]", i)
+		if !slices.Contains(CompressionEncodings, c.Encoding) {
+			es.add(p+".encoding", "must be one of %s", strings.Join(CompressionEncodings, ", "))
+		}
+		if seen[c.Encoding] {
+			es.add(p+".encoding", "duplicate encoding %q", c.Encoding)
+		}
+		seen[c.Encoding] = true
+		if !c.Request && !c.Response {
+			es.add(p, "needs request or response")
+		}
+		if c.Advertise && !c.Response {
+			es.add(p+".advertise", "needs response")
+		}
+	}
+}
 
 func (c *CompressionPolicy) validate(es *FieldErrors) {
 	seen := map[string]bool{}

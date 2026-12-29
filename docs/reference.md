@@ -258,6 +258,12 @@ control, while fewer than `threshold` (95%) of those in the last `window`
 (30s) succeeded: at most `maxRejection` (80%), none below `minRps`, and more
 steeply with a higher `aggression` (1). `httpSuccess` ranges (100-499) and
 `grpcSuccess` codes say what a success is; each proxy counts for itself.
+`decompression` decodes encoded bodies as they pass: each of its `decoders`
+takes one `encoding` (gzip, br, zstd) in `request` bodies, before the plugins
+see them, in `response` bodies, after the plugins, or in both. Bodies under
+`Cache-Control: no-transform` stay encoded unless `requestNoTransform` or
+`responseNoTransform` is set, `maxBodySize` holds for the decoded size too, and
+`advertise` adds the encoding to the Accept-Encoding the upstream gets.
 `realIp`, on sites, takes the client address from a
 header set by trusted proxies. Refusals go through the error pages.
 
@@ -809,7 +815,8 @@ How Kubernetes objects map to Proxelo:
     `local_ratelimit` (buckets per proxy, with descriptors), `ratelimit`,
     `fault`, `lua`, `ext_authz` (gRPC or HTTP; exact header names; one that
     cannot be converted refuses every request unless `failure_mode_allow`),
-    `compressor` (gzip, brotli, zstd; responses only), `header_mutation`
+    `compressor` (gzip, brotli, zstd; responses only), `decompressor` (one for
+    each of these encodings; no `max_inflate_ratio` or `dictionaries`), `header_mutation`
     (headers, not trailers or query parameters), `buffer` (the smallest
     `max_request_bytes`; without one, request bodies have no limit),
     `bandwidth_limit` (one rate per proxy for the Service's port; a route's

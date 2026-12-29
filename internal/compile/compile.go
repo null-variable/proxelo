@@ -1051,6 +1051,7 @@ func (st *site) route(r *model.Route, pols []*model.Policy) *snapshotv1.Route {
 	out.ResponseTrailers = eff.trailers
 	out.Access, out.Bandwidth, out.SharedBandwidths, out.Admission = eff.access, eff.bandwidth, eff.shared, eff.admission
 	out.Compression = compression(pols)
+	out.Decompressors = decompressors(pols)
 	out.Filters = filters(pols)
 	out.Internal = r.Spec.Internal
 	if m := r.Spec.Mirror; m != nil {

@@ -1282,6 +1282,64 @@
         "methods"
       ]
     },
+    "Decoder": {
+      "type": "object",
+      "description": "Decoder decodes the bodies of one encoding.",
+      "properties": {
+        "advertise": {
+          "type": "boolean",
+          "description": "Add the encoding to the Accept-Encoding the upstream gets. Needs response."
+        },
+        "encoding": {
+          "type": "string",
+          "description": "\"gzip\", \"br\" or \"zstd\"."
+        },
+        "request": {
+          "type": "boolean",
+          "description": "Which bodies to decode, at least one of the two."
+        },
+        "requestNoTransform": {
+          "type": "boolean",
+          "description": "Decode in spite of Cache-Control: no-transform."
+        },
+        "response": {
+          "type": "boolean"
+        },
+        "responseNoTransform": {
+          "type": "boolean"
+        }
+      },
+      "x-order": [
+        "encoding",
+        "request",
+        "response",
+        "requestNoTransform",
+        "responseNoTransform",
+        "advertise"
+      ],
+      "required": [
+        "encoding"
+      ]
+    },
+    "DecompressionPolicy": {
+      "type": "object",
+      "description": "DecompressionPolicy decodes encoded bodies as they pass, as Envoy's decompressor filter: requests before the plugins see them, responses after. The closest policy applies.",
+      "properties": {
+        "decoders": {
+          "type": "array",
+          "description": "At most one for each encoding.",
+          "items": {
+            "$ref": "#/$defs/Decoder"
+          }
+        }
+      },
+      "x-order": [
+        "decoders"
+      ],
+      "required": [
+        "decoders"
+      ]
+    },
     "DisableSymlinks": {
       "type": "object",
       "description": "DisableSymlinks is nginx disable_symlinks. A refused link answers 403.",
@@ -4086,6 +4144,10 @@
           "$ref": "#/$defs/CORSPolicy",
           "x-nullable": true
         },
+        "decompression": {
+          "$ref": "#/$defs/DecompressionPolicy",
+          "x-nullable": true
+        },
         "externalProcessor": {
           "$ref": "#/$defs/ExternalProcessorPolicy",
           "x-nullable": true
@@ -4155,7 +4217,8 @@
             "cors",
             "authorization",
             "admission",
-            "externalProcessor"
+            "externalProcessor",
+            "decompression"
           ]
         },
         "waf": {
@@ -4190,7 +4253,8 @@
         "cors",
         "authorization",
         "admission",
-        "externalProcessor"
+        "externalProcessor",
+        "decompression"
       ],
       "required": [
         "type"

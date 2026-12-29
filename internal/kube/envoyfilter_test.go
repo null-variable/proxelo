@@ -516,6 +516,55 @@ func TestEnvoyFilterCompressor(t *testing.T) {
 	}
 }
 
+func TestEnvoyFilterDecompressor(t *testing.T) {
+	filter := func(lib, more, rest string) string {
+		return envoyHTTPFilter(decompressorType, `,"decompressor_library":{"name":"l","typed_config":{"@type":"type.googleapis.com/envoy.extensions.compression.`+
+			lib+`"`+more+`}}`+rest)
+	}
+	const (
+		gzip = "gzip.decompressor.v3.Gzip"
+		off  = `"common_config":{"enabled":{"default_value":false,"runtime_key":"a"}}`
+	)
+	for _, c := range []struct {
+		name    string
+		filters []string
+		want    []model.Decoder
+		problem string
+	}{
+		{"defaults", []string{filter(gzip, `,"window_bits":15,"chunk_size":4096`, "")},
+			[]model.Decoder{{Encoding: "gzip", Request: true, Response: true, Advertise: true}}, ""},
+		{"directions", []string{
+			filter("brotli.decompressor.v3.Brotli", "", `,"request_direction_config":{"advertise_accept_encoding":false,"common_config":{"ignore_no_transform_header":true}}`),
+			filter("zstd.decompressor.v3.Zstd", "", `,"response_direction_config":{`+off+`}`),
+			filter(gzip, "", `,"request_direction_config":{`+off+`},"response_direction_config":{"common_config":{"ignore_no_transform_header":true}}`),
+		}, []model.Decoder{
+			{Encoding: "br", Request: true, Response: true, RequestNoTransform: true},
+			{Encoding: "zstd", Request: true},
+			{Encoding: "gzip", Response: true, ResponseNoTransform: true, Advertise: true},
+		}, ""},
+		{"off", []string{filter(gzip, "", `,"request_direction_config":{`+off+`},"response_direction_config":{`+off+`}`)}, nil, ""},
+		{"twice", []string{filter(gzip, "", ""), filter(gzip, "", "")},
+			[]model.Decoder{{Encoding: "gzip", Request: true, Response: true, Advertise: true}}, "configPatches[1]: a second gzip"},
+		{"ratio", []string{filter(gzip, `,"max_inflate_ratio":10`, "")}, nil, "max_inflate_ratio"},
+		{"dictionary", []string{filter("zstd.decompressor.v3.Zstd", `,"dictionaries":[{"inline_string":"a"}]`, "")}, nil, "dictionaries"},
+		{"library", []string{filter("gzip.compressor.v3.Gzip", "", "")}, nil, "decompressor_library"},
+	} {
+		b, g, svc := envoyBuilder(t, c.filters...)
+		var got []model.Decoder
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			if d := b.policies[id].Spec.Decompression; d != nil {
+				got = d.Decoders
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: decoders = %+v", c.name, got)
+		}
+		if p := b.efProblems["shop/f"]; (p == "") != (c.problem == "") || !strings.Contains(p, c.problem) {
+			t.Errorf("%s: problem %q", c.name, p)
+		}
+	}
+}
+
 func TestEnvoyCORS(t *testing.T) {
 	conf := func(s string) map[string]any {
 		var v map[string]any
