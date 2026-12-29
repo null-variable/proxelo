@@ -7,8 +7,12 @@ skipped, or pending required check.
 
 ## Start a change
 
-Create a branch from the latest `main` in your fork or this repository. Keep
-the PR focused on one change. For a bug, include a minimal configuration and
+Create a `feat/<name>`, `fix/<name>`, or `chore/<name>` branch from the
+latest `main` in your fork or this repository. Make related commits on that
+branch, then open one PR for the whole task. Do not open a separate PR for
+each small change.
+
+For a bug, include a minimal configuration and
 the expected and actual behavior. Remove credentials and private data from
 examples, screenshots, and logs.
 

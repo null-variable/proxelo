@@ -1,3 +1,5 @@
+Use a `feat/<name>`, `fix/<name>`, or `chore/<name>` branch. Group related commits into one PR. Do not open a separate PR for each small change.
+
 ## Change
 
 <!-- What problem does this solve? Describe the behavior before and after. -->
