@@ -225,7 +225,7 @@ func TestMeshPaths(t *testing.T) {
 			t.Fatal(err)
 		}
 		h := (&builder{w: &world{mesh: m}}).meshHead()
-		if got := [3]bool{h.NormalizePath, h.MergeTargetSlashes, h.UnescapeSlashes}; got != want || *h.MergeSlashes != want[1] {
+		if got := [3]bool{h.NormalizePath, h.MergeTargetSlashes, h.EscapedSlashes == "decode"}; got != want || *h.MergeSlashes != want[1] {
 			t.Errorf("%s: %+v", conf, h)
 		}
 	}

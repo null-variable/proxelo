@@ -206,8 +206,10 @@ type RequestHead struct {
 	NormalizePath bool `json:"normalizePath,omitempty"`
 	// Makes runs of slashes in the request's path one, for upstreams too.
 	MergeTargetSlashes bool `json:"mergeTargetSlashes,omitempty"`
-	// Decodes %2F and %5C in the request's path, before the other two.
-	UnescapeSlashes bool `json:"unescapeSlashes,omitempty"`
+	// What becomes of %2F and %5C in the request's path, before the other two.
+	// Empty: they stay. "decode": they are decoded. "redirect": the client
+	// gets 307 to the path with them decoded, or 400 for gRPC. "reject": 400.
+	EscapedSlashes string `json:"escapedSlashes,omitempty"`
 	// Gives a request without an X-Request-Id header one with a random UUID,
 	// for logs, policies and upstreams alike.
 	GenerateRequestID bool `json:"generateRequestId,omitempty"`

@@ -874,7 +874,7 @@ How Kubernetes objects map to Proxelo:
     `NETWORK_FILTER` patch can merge `server_name`,
     `server_header_transformation`, `via`, `max_request_headers_kb` (60 by
     default), `normalize_path`, `merge_slashes`, `path_with_escaped_slashes_action`
-    (`KEEP_UNCHANGED` or `UNESCAPE_AND_FORWARD`; all three as istiod's
+    (`UNESCAPE_AND_REDIRECT` answers 307, or 400 to gRPC; all three as istiod's
     `pathNormalization` by default), `generate_request_id` (on unless istiod's
     `proxyHeaders` turn it off), `always_set_request_id_in_response`,
     `strip_matching_host_port`, `strip_any_host_port`, `strip_trailing_host_dot`,
@@ -883,7 +883,9 @@ How Kubernetes objects map to Proxelo:
     (a client that stops sending is disconnected, without a 408)
     and, in `common_http_protocol_options`, `max_headers_count` (1000
     by default), `headers_with_underscores_action`, `idle_timeout`, `max_connection_duration`
-    (the connection closes after the first response past it) and
+    (the connection closes after the first response past it), `max_stream_duration`
+    (only for requests a route takes, as in Istio; 504 past it, or 408 while the
+    body is not whole) and
     `max_requests_per_connection` into the `http_connection_manager`, and
     `INSERT_FIRST` or `INSERT_BEFORE` can put `connection_limit`,
     `local_ratelimit` and `rbac` before the connections to a Service's port, HTTP

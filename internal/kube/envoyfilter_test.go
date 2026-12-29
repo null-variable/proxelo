@@ -945,14 +945,17 @@ func TestEnvoyConnectionPolicies(t *testing.T) {
 	}
 }
 
+// hcmPatch is a patch of the HTTP connection manager with conf.
+func hcmPatch(op, conf string) string {
+	return `{"applyTo":"NETWORK_FILTER","match":{"context":"SIDECAR_INBOUND","listener":{"filterChain":{"filter":{"name":"` + hcmFilter + `"}}}},
+		"patch":{"operation":"` + op + `","value":{"name":"` + hcmFilter + `","typed_config":{"@type":"type.googleapis.com/` + hcmType + `",` + conf + `}}}}`
+}
+
 func TestEnvoyConnectionManager(t *testing.T) {
-	hcm := func(op, conf string) string {
-		return `{"applyTo":"NETWORK_FILTER","match":{"context":"SIDECAR_INBOUND","listener":{"filterChain":{"filter":{"name":"` + hcmFilter + `"}}}},
-			"patch":{"operation":"` + op + `","value":{"name":"` + hcmFilter + `","typed_config":{"@type":"type.googleapis.com/` + hcmType + `",` + conf + `}}}}`
-	}
+
 	b, g, svc := envoyBuilder(t,
-		hcm("MERGE", `"serverName":"first","common_http_protocol_options":{"idle_timeout":"30s","max_connection_duration":"600s"}`),
-		hcm("MERGE", `"server_name":"100% $mine","common_http_protocol_options":{"max_requests_per_connection":5}`))
+		hcmPatch("MERGE", `"serverName":"first","common_http_protocol_options":{"idle_timeout":"30s","max_connection_duration":"600s"}`),
+		hcmPatch("MERGE", `"server_name":"100% $mine","common_http_protocol_options":{"max_requests_per_connection":5}`))
 	r := b.envoyFilters(g, svc, 80)
 	if len(r.policies) != 1 || len(b.efProblems) != 0 {
 		t.Fatalf("policies = %v, problems %v", r.policies, b.efProblems)
@@ -968,7 +971,7 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		t.Errorf("response = %+v, want %q", o, want)
 	}
 
-	b, g, svc = envoyBuilder(t, hcm("MERGE", `"common_http_protocol_options":{"idle_timeout":"0s","max_requests_per_connection":0}`))
+	b, g, svc = envoyBuilder(t, hcmPatch("MERGE", `"common_http_protocol_options":{"idle_timeout":"0s","max_requests_per_connection":0}`))
 	if h := b.envoyFilters(g, svc, 80).http; h.KeepaliveTimeout != "1193h2m47.295s" || h.KeepaliveRequests != 1<<32-1 {
 		t.Errorf("without limits: %+v, problems %v", h, b.efProblems)
 	}
@@ -985,8 +988,14 @@ func TestEnvoyConnectionManager(t *testing.T) {
 			h.MaxSize, h.LineSize, h.MaxHeaders = "96k", "96k", 5
 		}),
 		`"normalize_path":false,"merge_slashes":true,"path_with_escaped_slashes_action":"UNESCAPE_AND_FORWARD"`: head(func(h *model.RequestHead) {
-			h.NormalizePath, h.UnescapeSlashes = false, true
+			h.NormalizePath, h.EscapedSlashes = false, "decode"
 			mergeSlashes(h, true)
+		}),
+		`"path_with_escaped_slashes_action":"UNESCAPE_AND_REDIRECT"`: head(func(h *model.RequestHead) {
+			h.EscapedSlashes = "redirect"
+		}),
+		`"path_with_escaped_slashes_action":"REJECT_REQUEST"`: head(func(h *model.RequestHead) {
+			h.EscapedSlashes = "reject"
 		}),
 		`"strip_trailing_host_dot":true,"strip_any_host_port":true`: head(func(h *model.RequestHead) {
 			h.StripHostDot, h.StripHostPort = true, "any"
@@ -1010,7 +1019,7 @@ func TestEnvoyConnectionManager(t *testing.T) {
 			h.Underscores, h.IgnoreInvalidHeaders = false, new(bool)
 		}),
 	} {
-		b, g, svc := envoyBuilder(t, hcm("MERGE", conf))
+		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", conf))
 		if got := b.envoyFilters(g, svc, 80).head; !reflect.DeepEqual(got, want) || len(b.efProblems) != 0 {
 			t.Errorf("%s: head = %+v, problems %v", conf, got, b.efProblems)
 		}
@@ -1021,13 +1030,13 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		`"stream_idle_timeout":"90s"`: "1m30s",
 		`"stream_idle_timeout":"0s"`:  longestTimeout.String(),
 	} {
-		b, g, svc := envoyBuilder(t, hcm("MERGE", conf))
+		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", conf))
 		if got := b.envoyFilters(g, svc, 80).streamIdle; got != want || len(b.efProblems) != 0 {
 			t.Errorf("%s: idle = %q, problems %v", conf, got, b.efProblems)
 		}
 	}
 
-	b, g, svc = envoyBuilder(t, hcm("MERGE", `"always_set_request_id_in_response":true,"preserve_external_request_id":true`))
+	b, g, svc = envoyBuilder(t, hcmPatch("MERGE", `"always_set_request_id_in_response":true,"preserve_external_request_id":true`))
 	r = b.envoyFilters(g, svc, 80)
 	if len(r.policies) != 1 || len(b.efProblems) != 0 {
 		t.Fatalf("policies %v, problems %v", r.policies, b.efProblems)
@@ -1047,7 +1056,7 @@ func TestEnvoyConnectionManager(t *testing.T) {
 			Response: model.HeaderOps{Always: true}},
 		`"via":"1.1 wp"`: {Request: model.HeaderOps{Add: via}, Response: model.HeaderOps{Always: true, Add: via}},
 	} {
-		b, g, svc := envoyBuilder(t, hcm("MERGE", conf))
+		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", conf))
 		r := b.envoyFilters(g, svc, 80)
 		if len(r.policies) != 1 || len(b.efProblems) != 0 {
 			t.Errorf("%s: policies %v, problems %v", conf, r.policies, b.efProblems)
@@ -1060,19 +1069,19 @@ func TestEnvoyConnectionManager(t *testing.T) {
 	}
 
 	for want, patch := range map[string]string{
-		"operation REMOVE":                 hcm("REMOVE", `"server_name":"x"`),
-		"needs a server_name":              hcm("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
-		"transformation X is":              hcm("MERGE", `"server_header_transformation":"X"`),
-		"proxy_100_continue not":           hcm("MERGE", `"proxy_100_continue":true`),
-		"max_headers_count 0":              hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
-		"max_request_headers_kb":           hcm("MERGE", `"max_request_headers_kb":9000`),
-		"path_with_escaped_slashes_action": hcm("MERGE", `"path_with_escaped_slashes_action":"UNESCAPE_AND_REDIRECT"`),
-		"only one of strip_":               hcm("MERGE", `"strip_matching_host_port":true,"strip_any_host_port":true`),
-		"request_timeout \"-1s\"":          hcm("MERGE", `"request_timeout":"-1s"`),
-		"stream_idle_timeout":              hcm("MERGE", `"stream_idle_timeout":"-1s"`),
-		"max_stream_duration":              hcm("MERGE", `"common_http_protocol_options":{"max_stream_duration":"5s"}`),
-		"max_connection_duratio":           hcm("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),
-		"network filter":                   strings.Replace(hcm("MERGE", `"server_name":"x"`), hcmType, "a.B", 1),
+		"operation REMOVE":                 hcmPatch("REMOVE", `"server_name":"x"`),
+		"needs a server_name":              hcmPatch("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
+		"transformation X is":              hcmPatch("MERGE", `"server_header_transformation":"X"`),
+		"proxy_100_continue not":           hcmPatch("MERGE", `"proxy_100_continue":true`),
+		"max_headers_count 0":              hcmPatch("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
+		"max_request_headers_kb":           hcmPatch("MERGE", `"max_request_headers_kb":9000`),
+		"path_with_escaped_slashes_action": hcmPatch("MERGE", `"path_with_escaped_slashes_action":"DROP"`),
+		"only one of strip_":               hcmPatch("MERGE", `"strip_matching_host_port":true,"strip_any_host_port":true`),
+		"request_timeout \"-1s\"":          hcmPatch("MERGE", `"request_timeout":"-1s"`),
+		"stream_idle_timeout":              hcmPatch("MERGE", `"stream_idle_timeout":"-1s"`),
+		"max_stream_duration":              hcmPatch("MERGE", `"common_http_protocol_options":{"max_stream_duration":"-5s"}`),
+		"max_connection_duratio":           hcmPatch("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),
+		"network filter":                   strings.Replace(hcmPatch("MERGE", `"server_name":"x"`), hcmType, "a.B", 1),
 	} {
 		b, g, svc := envoyBuilder(t, patch)
 		if r := b.envoyFilters(g, svc, 80); len(r.policies) != 0 || r.http.KeepaliveTime != "" || !strings.Contains(b.efProblems["shop/f"], want) {
@@ -1328,6 +1337,23 @@ func TestEnvoyTranscoder(t *testing.T) {
 }
 
 // Only gRPC routes get the site's transcoder.
+func TestSiteLimitsRequests(t *testing.T) {
+	b, g, svc := envoyBuilder(t, hcmPatch("MERGE", `"common_http_protocol_options":{"max_stream_duration":"5s"}`))
+	got := b.envoyFilters(g, svc, 80)
+	if got.streamMax != "5s" || len(b.efProblems) != 0 {
+		t.Fatalf("limit %q, problems %v", got.streamMax, b.efProblems)
+	}
+	for own, want := range map[string]string{"": "5s", "0s": "5s", "3s": "3s", "1m": "5s"} {
+		s := &siteBuild{longest: got.streamMax, site: &model.Site{Spec: model.SiteSpec{RequestHead: &model.RequestHead{RequestTimeout: own}}}}
+		shared := &model.ProxyAction{Timeouts: model.ProxyTimeouts{Request: own}}
+		a := model.Action{Type: model.ActionProxy, Proxy: shared}
+		s.limitRequests(&a)
+		if a.Proxy.Timeouts.Request != want || s.site.Spec.RequestHead.RequestTimeout != want || shared.Timeouts.Request != own {
+			t.Errorf("%q: action %+v, head %+v, shared %+v", own, a.Proxy.Timeouts, s.site.Spec.RequestHead, shared.Timeouts)
+		}
+	}
+}
+
 func TestSiteTranscoder(t *testing.T) {
 	s := &siteBuild{transcoder: &model.GrpcTranscoder{}}
 	grpc := &model.GrpcAction{}

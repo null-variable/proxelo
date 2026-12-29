@@ -139,6 +139,8 @@ type envoyResult struct {
 	head *model.RequestHead
 	// How long a request may stand still. Empty: any time.
 	streamIdle string
+	// How long a request of a route of its own may take. Empty: any time.
+	streamMax string
 }
 
 func (b *builder) warnEnvoy(f *envoyFilter, msg string) {
@@ -1054,7 +1056,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			"request_headers_timeout", "normalize_path", "merge_slashes", "path_with_escaped_slashes_action",
 			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response",
 			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port", "common_http_protocol_options", "stat_prefix"),
-		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection",
+		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
 		return fmt.Errorf("http_connection_manager: %w", err)
@@ -1081,6 +1083,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			Underscores string  `json:"headers_with_underscores_action"`
 			Idle        *string `json:"idle_timeout"`
 			Duration    *string `json:"max_connection_duration"`
+			Stream      *string `json:"max_stream_duration"`
 			Requests    *uint32 `json:"max_requests_per_connection"`
 		} `json:"common_http_protocol_options"`
 	}
@@ -1098,10 +1101,10 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	default:
 		return fmt.Errorf("http_connection_manager: headers_with_underscores_action %s is not supported", a)
 	}
-	switch a := c.Escaped; a {
-	case "", "IMPLEMENTATION_SPECIFIC_DEFAULT", "KEEP_UNCHANGED", "UNESCAPE_AND_FORWARD":
-	default:
-		return fmt.Errorf("http_connection_manager: path_with_escaped_slashes_action %s is not supported", a)
+	slashes, ok := map[string]string{"": "", "IMPLEMENTATION_SPECIFIC_DEFAULT": "", "KEEP_UNCHANGED": "",
+		"UNESCAPE_AND_FORWARD": "decode", "UNESCAPE_AND_REDIRECT": "redirect", "REJECT_REQUEST": "reject"}[c.Escaped]
+	if !ok {
+		return fmt.Errorf("http_connection_manager: path_with_escaped_slashes_action %s is not supported", c.Escaped)
 	}
 	switch t := c.Transformation; t {
 	case "", "OVERWRITE", "APPEND_IF_ABSENT", "PASS_THROUGH":
@@ -1135,6 +1138,10 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if err != nil {
 		return err
 	}
+	streamMax, err := span("max_stream_duration", c.Common.Stream, longestTimeout)
+	if err != nil {
+		return err
+	}
 	headers, err := span("request_headers_timeout", c.HeadersTimeout, longestTimeout)
 	if err != nil {
 		return err
@@ -1162,6 +1169,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		}
 	}
 	out.streamIdle = cmp.Or(streamIdle, out.streamIdle)
+	out.streamMax = cmp.Or(streamMax, out.streamMax)
 	h.KeepaliveTimeout = cmp.Or(idle, h.KeepaliveTimeout)
 	h.KeepaliveTime = cmp.Or(duration, h.KeepaliveTime)
 	if n := c.Common.Requests; n != nil {
@@ -1192,7 +1200,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		mergeSlashes(out.head, *m)
 	}
 	if c.Escaped != "" {
-		out.head.UnescapeSlashes = c.Escaped == "UNESCAPE_AND_FORWARD"
+		out.head.EscapedSlashes = slashes
 	}
 	if n := c.HeadersKB; n != nil {
 		out.head.MaxSize = fmt.Sprintf("%dk", *n)

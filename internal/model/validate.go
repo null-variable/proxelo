@@ -2288,6 +2288,11 @@ func (h *RequestHead) validate(es *FieldErrors, path string) {
 	}
 	checkDuration(es, path+".timeout", h.Timeout)
 	checkDuration(es, path+".requestTimeout", h.RequestTimeout)
+	switch h.EscapedSlashes {
+	case "", "decode", "redirect", "reject":
+	default:
+		es.add(path+".escapedSlashes", "must be \"decode\", \"redirect\" or \"reject\"")
+	}
 	switch h.StripHostPort {
 	case "", "any", "matching":
 	default:

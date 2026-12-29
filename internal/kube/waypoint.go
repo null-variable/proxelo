@@ -98,8 +98,10 @@ func (b *builder) meshHead() *model.RequestHead {
 	mode := b.w.mesh.PathNormalization.Normalization
 	h.NormalizePath = mode != "NONE"
 	h.GenerateRequestID = !b.w.mesh.DefaultConfig.ProxyHeaders.RequestID.Disabled
-	h.UnescapeSlashes = mode == "DECODE_AND_MERGE_SLASHES"
-	mergeSlashes(h, h.UnescapeSlashes || mode == "MERGE_SLASHES")
+	if mode == "DECODE_AND_MERGE_SLASHES" {
+		h.EscapedSlashes = "decode"
+	}
+	mergeSlashes(h, h.EscapedSlashes != "" || mode == "MERGE_SLASHES")
 	return h
 }
 
@@ -224,10 +226,13 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	// Nor does it end requests that stand still, as Istio sets its waypoints.
 	idle := cmp.Or(ef.streamIdle, longestTimeout.String())
 	ef.http.BodyTimeout, ef.http.SendTimeout = idle, idle
+	if ef.streamMax != "" {
+		ef.head = cmp.Or(ef.head, b.meshHead())
+	}
 	s.Spec.HTTP, s.Spec.RequestHead = &ef.http, ef.head
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,
 		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, http1Bridge: ef.http1Bridge, sticky: ef.sticky, stickyFrom: ef.stickyFrom,
-		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom, idle: idle}
+		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom, idle: idle, longest: ef.streamMax}
 	b.sites[key] = sb
 	return sb
 }
@@ -277,6 +282,8 @@ func (b *builder) meshServices(listeners []acceptedListener) {
 					continue
 				}
 				s := b.meshSite(w.l, meshPort{svc: svc, port: p.Port, pod: pod})
+				// istiod's default route turns max_stream_duration off.
+				s.longest = ""
 				bs := []backend{{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: p.Port, weight: 1, h2c: meshH2C(p.Name, p.AppProtocol), pod: pod}}
 				spec := b.unavailable(model.RouteSpec{})
 				if b.secure(bs).ok() {

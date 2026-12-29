@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/null-variable/proxelo/internal/model"
 )
@@ -159,6 +160,8 @@ type siteBuild struct {
 	// idle is how long a request may wait for its upstream to read or send
 	// more. Empty: the proxy's default.
 	idle string
+	// longest is how long a request may take in all. Empty: any time.
+	longest string
 }
 
 // transcode gives a gRPC action the site's transcoder, gRPC-Web and HTTP/1
@@ -186,6 +189,35 @@ func (s *siteBuild) idleTimeouts(a *model.Action) {
 	if a.Grpc != nil {
 		g := *a.Grpc
 		g.Timeouts.Send, g.Timeouts.Read, g.NextUpstreamTimeout = s.idle, s.idle, s.idle
+		a.Grpc = &g
+	}
+}
+
+// limitRequests gives a proxying action, and the bodies of the site's
+// requests, the site's time limit where theirs is not shorter: past it the
+// client gets 504, or 408 while its body is not whole.
+func (s *siteBuild) limitRequests(a *model.Action) {
+	if s.longest == "" {
+		return
+	}
+	limit := func(t *string) {
+		longest, _ := time.ParseDuration(s.longest)
+		if d, err := time.ParseDuration(*t); err != nil || d == 0 || d > longest {
+			*t = s.longest
+		}
+	}
+	if s.site.Spec.RequestHead != nil {
+		limit(&s.site.Spec.RequestHead.RequestTimeout)
+	}
+	// Others may share the action.
+	if a.Proxy != nil {
+		p := *a.Proxy
+		limit(&p.Timeouts.Request)
+		a.Proxy = &p
+	}
+	if a.Grpc != nil {
+		g := *a.Grpc
+		limit(&g.Timeouts.Request)
 		a.Grpc = &g
 	}
 }
@@ -803,6 +835,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 	}
 	s.transcode(&spec.Action)
 	s.idleTimeouts(&spec.Action)
+	s.limitRequests(&spec.Action)
 	b.ownUpstream(s, &spec.Action, source)
 	rkey := "route/" + s.site.ID + "/" + sig + "/" + key
 	// An if block's route belongs to one route: each gets its own copy.
@@ -821,6 +854,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 			}
 			s.transcode(&branch.Action)
 			s.idleTimeouts(&branch.Action)
+			s.limitRequests(&branch.Action)
 			b.ownUpstream(s, &branch.Action, source)
 			id, p := b.extraRoute(strings.TrimPrefix(s.site.Name, "k8s-")+"-branch", rw.If.Route+"/"+rkey, branch, source)
 			if !p.ok() {

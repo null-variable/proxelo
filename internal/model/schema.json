@@ -4716,6 +4716,10 @@
           "type": "string",
           "description": "First read buffer, a size such as \"1k\". Empty: 1k."
         },
+        "escapedSlashes": {
+          "type": "string",
+          "description": "What becomes of %2F and %5C in the request's path, before the other two. Empty: they stay. \"decode\": they are decoded. \"redirect\": the client gets 307 to the path with them decoded, or 400 for gRPC. \"reject\": 400."
+        },
         "generateRequestId": {
           "type": "boolean",
           "description": "Gives a request without an X-Request-Id header one with a random UUID, for logs, policies and upstreams alike."
@@ -4774,10 +4778,6 @@
         "underscores": {
           "type": "boolean",
           "description": "Header names may contain underscores."
-        },
-        "unescapeSlashes": {
-          "type": "boolean",
-          "description": "Decodes %2F and %5C in the request's path, before the other two."
         }
       },
       "x-order": [
@@ -4790,7 +4790,7 @@
         "tokenNames",
         "normalizePath",
         "mergeTargetSlashes",
-        "unescapeSlashes",
+        "escapedSlashes",
         "generateRequestId",
         "stripHostDot",
         "stripHostPort",
