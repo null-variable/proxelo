@@ -238,13 +238,18 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 }
 
 // meshPolicies are those of every Service's site. The X-Forwarded headers
-// stay as sent: they tell of the client outside, not of this hop.
+// stay as sent: they tell of the client outside, not of this hop. Only a
+// missing X-Forwarded-Proto is added, and the last address of X-Forwarded-For
+// is the client, as in Istio's waypoints.
 func (b *builder) meshPolicies() []string {
 	host := &model.Policy{Meta: meta(model.PolicyKind, "mesh-host", "policy/mesh-host"), Spec: model.PolicySpec{
-		Type: model.PolicyHeaders, Headers: &model.HeadersPolicy{Request: model.HeaderOps{Set: map[string]string{"Host": "$http_host"}}},
+		Type: model.PolicyHeaders, Headers: &model.HeadersPolicy{Request: model.HeaderOps{
+			Set: map[string]string{"Host": "$http_host"},
+			Add: []model.HeaderValue{{Name: "X-Forwarded-Proto", Value: "$scheme", When: model.HeaderAbsent}},
+		}},
 	}}
 	client := &model.Policy{Meta: meta(model.PolicyKind, "mesh-client", "policy/mesh-client"), Spec: model.PolicySpec{
-		Type: model.PolicyRealIP, RealIP: &model.RealIPPolicy{From: []string{"127.0.0.1", "::1"}, Header: model.RealIPProxyProtocol},
+		Type: model.PolicyRealIP, RealIP: envoyIdentity{}.client(),
 	}}
 	b.policies[host.ID], b.policies[client.ID] = host, client
 	return []string{host.ID, client.ID}

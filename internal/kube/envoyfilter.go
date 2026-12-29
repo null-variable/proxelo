@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"maps"
 	"math"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -707,6 +708,11 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 	}
 	mutate("mutate-response", after)
+	if c := ident.client(); !reflect.DeepEqual(c, envoyIdentity{}.client()) {
+		if err := add("client", model.PolicySpec{Type: model.PolicyRealIP, RealIP: c}); err != nil {
+			b.warnEnvoy(identFrom, "http_connection_manager: "+err.Error())
+		}
+	}
 	// Envoy sets them last, whatever the filters did.
 	if h, err := b.envoyIdentity(ident); err != nil {
 		b.warnEnvoy(identFrom, "http_connection_manager: "+err.Error())
@@ -1055,7 +1061,9 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		only(conf, "server_name", "server_header_transformation", "via", "max_request_headers_kb", "stream_idle_timeout",
 			"request_headers_timeout", "normalize_path", "merge_slashes", "path_with_escaped_slashes_action",
 			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response",
-			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port", "common_http_protocol_options", "stat_prefix"),
+			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port",
+			"use_remote_address", "xff_num_trusted_hops", "skip_xff_append", "original_ip_detection_extensions",
+			"common_http_protocol_options", "stat_prefix"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1078,7 +1086,13 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		RequestTimeout *string `json:"request_timeout"`
 		ForwardedPort  *bool   `json:"append_x_forwarded_port"`
 		HeadersTimeout *string `json:"request_headers_timeout"`
-		Common         struct {
+		RemoteAddress  *bool   `json:"use_remote_address"`
+		Hops           uint32  `json:"xff_num_trusted_hops"`
+		SkipAppend     bool    `json:"skip_xff_append"`
+		Detection      []struct {
+			Config map[string]any `json:"typed_config"`
+		} `json:"original_ip_detection_extensions"`
+		Common struct {
 			Headers     *uint32 `json:"max_headers_count"`
 			Underscores string  `json:"headers_with_underscores_action"`
 			Idle        *string `json:"idle_timeout"`
@@ -1150,6 +1164,24 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if err != nil {
 		return err
 	}
+	addr := *id
+	if r := c.RemoteAddress; r != nil {
+		addr.remote = *r
+	}
+	// Merging a zero changes nothing.
+	addr.hops = cmp.Or(c.Hops, addr.hops)
+	addr.noAppend = addr.noAppend || c.SkipAppend
+	for _, d := range c.Detection {
+		if addr.detect {
+			return fmt.Errorf("http_connection_manager: only one of original_ip_detection_extensions is supported")
+		}
+		if err := addr.detection(d.Config); err != nil {
+			return fmt.Errorf("http_connection_manager: original_ip_detection_extensions: %w", err)
+		}
+	}
+	if addr.detect && (addr.remote || addr.hops > 0) {
+		return fmt.Errorf("http_connection_manager: original_ip_detection_extensions cannot be mixed with use_remote_address and xff_num_trusted_hops")
+	}
 	port := ""
 	if out.head != nil {
 		port = out.head.StripHostPort
@@ -1218,6 +1250,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			out.head.IgnoreInvalidHeaders = new(bool)
 		}
 	}
+	*id = addr
 	id.server = cmp.Or(c.Server, id.server)
 	id.transformation = cmp.Or(c.Transformation, id.transformation)
 	id.via = cmp.Or(c.Via, id.via)
@@ -1238,6 +1271,74 @@ type envoyIdentity struct {
 	// Requests without an X-Forwarded-Port get the port they came to.
 	forwardedPort bool
 	port          int32
+	// The client is the connection's, which X-Forwarded-For is told of.
+	remote   bool
+	noAppend bool
+	// Proxies in front that X-Forwarded-For is trusted from.
+	hops uint32
+	// An extension reads X-Forwarded-For: past detectHops, or past the CIDRs
+	// in trusted, joined with ",".
+	detect, detectAppend bool
+	detectHops           uint32
+	trusted              string
+}
+
+const xffDetectionType = "envoy.extensions.http.original_ip_detection.xff.v3.XffConfig"
+
+// detection reads an extension that finds the client of a request.
+func (id *envoyIdentity) detection(v map[string]any) error {
+	typ, conf := typedConfig(v)
+	if typ != xffDetectionType {
+		return fmt.Errorf("%q is not supported", typ)
+	}
+	if err := only(conf, "xff_num_trusted_hops", "xff_trusted_cidrs", "skip_xff_append"); err != nil {
+		return err
+	}
+	var c struct {
+		Hops  uint32 `json:"xff_num_trusted_hops"`
+		CIDRs *struct {
+			List []map[string]any `json:"cidrs"`
+		} `json:"xff_trusted_cidrs"`
+		Skip *bool `json:"skip_xff_append"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return err
+	}
+	var trusted []string
+	if c.CIDRs != nil {
+		if c.Hops > 0 {
+			return fmt.Errorf("only one of xff_num_trusted_hops and xff_trusted_cidrs can be set")
+		}
+		for _, o := range c.CIDRs.List {
+			p, err := envoyCIDR(o)
+			if err != nil {
+				return err
+			}
+			trusted = append(trusted, p)
+		}
+	}
+	id.detect, id.detectHops, id.trusted = true, c.Hops, strings.Join(trusted, ",")
+	id.detectAppend = c.Skip != nil && !*c.Skip
+	return nil
+}
+
+// client is where the address of a request's client is from: ztunnel tells
+// the connection's, X-Forwarded-For the one outside.
+func (id envoyIdentity) client() *model.RealIPPolicy {
+	p := &model.RealIPPolicy{From: []string{"127.0.0.1", "::1"}, Header: model.RealIPProxyProtocol}
+	hops := id.hops
+	if id.detect {
+		hops = id.detectHops
+	}
+	switch {
+	case id.trusted != "":
+		p.ForwardedFrom = strings.Split(id.trusted, ",")
+	case id.remote:
+		p.ForwardedHop = hops
+	case hops < math.MaxUint32:
+		p.ForwardedHop = hops + 1
+	}
+	return p
 }
 
 // meshIdentity is what the proxyHeaders of the mesh say for port.
@@ -1287,10 +1388,23 @@ func (b *builder) envoyIdentity(id envoyIdentity) (*model.HeadersPolicy, error) 
 		}
 		h.Response.Set["X-Request-Id"] = "$http_x_request_id"
 	}
-	if id.forwardedPort {
-		h.Request.Add = append(h.Request.Add, model.HeaderValue{Name: "X-Forwarded-Port", Value: strconv.Itoa(int(id.port)), When: model.HeaderAbsent})
+	// Without a trusted proxy in front, what the client says of itself is
+	// replaced.
+	edge := id.remote && id.hops == 0
+	if edge {
+		h.Request.Set = map[string]string{"X-Forwarded-Proto": "$scheme"}
 	}
-	if h.Response.Set == nil && h.Request.Add == nil {
+	if port := strconv.Itoa(int(id.port)); id.forwardedPort && edge {
+		h.Request.Set["X-Forwarded-Port"] = port
+	} else if id.forwardedPort {
+		h.Request.Add = append(h.Request.Add, model.HeaderValue{Name: "X-Forwarded-Port", Value: port, When: model.HeaderAbsent})
+	}
+	if id.remote && !id.noAppend || id.detectAppend {
+		h.Request.Add = append(h.Request.Add,
+			model.HeaderValue{Name: "X-Forwarded-For", Value: "$proxy_protocol_addr", When: model.HeaderAbsent},
+			model.HeaderValue{Name: "X-Forwarded-For", Value: "$http_x_forwarded_for,$proxy_protocol_addr", When: model.HeaderPresent})
+	}
+	if h.Response.Set == nil && h.Request.Set == nil && h.Request.Add == nil {
 		return nil, nil
 	}
 	return h, nil

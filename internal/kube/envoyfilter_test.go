@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/base64"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -1054,6 +1055,9 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		`"append_x_forwarded_port":true`: {
 			Request:  model.HeaderOps{Add: []model.HeaderValue{{Name: "X-Forwarded-Port", Value: "80", When: "absent"}}},
 			Response: model.HeaderOps{Always: true}},
+		`"use_remote_address":true,"xff_num_trusted_hops":1,"skip_xff_append":true,"append_x_forwarded_port":true`: {
+			Request:  model.HeaderOps{Add: []model.HeaderValue{{Name: "X-Forwarded-Port", Value: "80", When: "absent"}}},
+			Response: model.HeaderOps{Always: true}},
 		`"via":"1.1 wp"`: {Request: model.HeaderOps{Add: via}, Response: model.HeaderOps{Always: true, Add: via}},
 	} {
 		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", conf))
@@ -1068,7 +1072,54 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		checkPolicies(t, b)
 	}
 
+	appended := []model.HeaderValue{{Name: "X-Forwarded-For", Value: "$proxy_protocol_addr", When: "absent"},
+		{Name: "X-Forwarded-For", Value: "$http_x_forwarded_for,$proxy_protocol_addr", When: "present"}}
+	xff := func(conf string) string {
+		return `"original_ip_detection_extensions":[{"name":"xff","typed_config":{"@type":"type.googleapis.com/` + xffDetectionType + `"` + conf + `}}]`
+	}
+	for _, c := range []struct {
+		conf string
+		hop  uint32
+		from []string
+		set  map[string]string
+		add  []model.HeaderValue
+	}{
+		{conf: `"use_remote_address":true`, set: map[string]string{"X-Forwarded-Proto": "$scheme"}, add: appended},
+		{conf: `"use_remote_address":true,"append_x_forwarded_port":true,"skip_xff_append":true`,
+			set: map[string]string{"X-Forwarded-Proto": "$scheme", "X-Forwarded-Port": "80"}},
+		{conf: `"use_remote_address":true,"xff_num_trusted_hops":2`, hop: 2, add: appended},
+		{conf: `"use_remote_address":false,"xff_num_trusted_hops":2`, hop: 3},
+		{conf: xff(`,"xff_num_trusted_hops":1`), hop: 2},
+		{conf: xff(`,"skip_xff_append":false,"xff_trusted_cidrs":{"cidrs":[{"address_prefix":"10.1.0.0","prefix_len":8},{"address_prefix":"fd00::","prefix_len":8}]}`),
+			from: []string{"10.0.0.0/8", "fd00::/8"}, add: appended},
+	} {
+		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", c.conf))
+		r := b.envoyFilters(g, svc, 80)
+		if len(b.efProblems) != 0 {
+			t.Errorf("%s: problems %v", c.conf, b.efProblems)
+		}
+		client, ops := envoyIdentity{}.client(), model.HeaderOps{}
+		for _, id := range r.policies {
+			if p := b.policies[id].Spec; p.RealIP != nil {
+				client = p.RealIP
+			} else {
+				ops = p.Headers.Request
+			}
+		}
+		if client.ForwardedHop != c.hop || !slices.Equal(client.ForwardedFrom, c.from) {
+			t.Errorf("%s: client %+v", c.conf, *client)
+		}
+		if !maps.Equal(ops.Set, c.set) || !slices.Equal(ops.Add, c.add) {
+			t.Errorf("%s: request %+v", c.conf, ops)
+		}
+		checkPolicies(t, b)
+	}
+
 	for want, patch := range map[string]string{
+		"cannot be mixed":                  hcmPatch("MERGE", xff("")+`,"use_remote_address":true`),
+		"only one of xff_num":              hcmPatch("MERGE", xff(`,"xff_num_trusted_hops":1,"xff_trusted_cidrs":{}`)),
+		"prefix length":                    hcmPatch("MERGE", xff(`,"xff_trusted_cidrs":{"cidrs":[{"address_prefix":"10.0.0.0","prefix_len":33}]}`)),
+		"\"a.B\" is not supported":         hcmPatch("MERGE", `"original_ip_detection_extensions":[{"typed_config":{"@type":"type.googleapis.com/a.B"}}]`),
 		"operation REMOVE":                 hcmPatch("REMOVE", `"server_name":"x"`),
 		"needs a server_name":              hcmPatch("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
 		"transformation X is":              hcmPatch("MERGE", `"server_header_transformation":"X"`),

@@ -468,7 +468,8 @@ func realIP(pols []*model.Policy) *snapshotv1.RealIp {
 	var out *snapshotv1.RealIp
 	for _, p := range pols {
 		if r := p.Spec.RealIP; p.Spec.Type == model.PolicyRealIP && r != nil {
-			out = &snapshotv1.RealIp{From: r.From, Header: strings.ToLower(cmp.Or(r.Header, "X-Real-IP")), Recursive: r.Recursive}
+			out = &snapshotv1.RealIp{From: r.From, Header: strings.ToLower(cmp.Or(r.Header, "X-Real-IP")), Recursive: r.Recursive,
+				ForwardedHop: r.ForwardedHop, ForwardedFrom: r.ForwardedFrom}
 		}
 	}
 	return out

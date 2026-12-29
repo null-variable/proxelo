@@ -1051,6 +1051,14 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 				es.add(fmt.Sprintf("spec.realIp.from[%d]", i), "must be a CIDR or an address")
 			}
 		}
+		for i, f := range r.ForwardedFrom {
+			if !validCIDR(f) {
+				es.add(fmt.Sprintf("spec.realIp.forwardedFrom[%d]", i), "must be a CIDR or an address")
+			}
+		}
+		if r.ForwardedHop > 0 && len(r.ForwardedFrom) > 0 {
+			es.add("spec.realIp.forwardedFrom", "conflicts with forwardedHop")
+		}
 		if r.Header != "" && r.Header != RealIPProxyProtocol && !headerNameRE.MatchString(r.Header) {
 			es.add("spec.realIp.header", "must be a header name or %q", RealIPProxyProtocol)
 		}

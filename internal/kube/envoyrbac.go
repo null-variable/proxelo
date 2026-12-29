@@ -246,6 +246,15 @@ func rbacPorts(from, end any) (string, error) {
 }
 
 func rbacIP(subject string, o map[string]any) (string, error) {
+	p, err := envoyCIDR(o)
+	if err != nil {
+		return "", err
+	}
+	return ipTerm(subject)(p), nil
+}
+
+// envoyCIDR reads a CidrRange.
+func envoyCIDR(o map[string]any) (string, error) {
 	if err := only(o, "address_prefix", "prefix_len"); err != nil {
 		return "", err
 	}
@@ -263,7 +272,7 @@ func rbacIP(subject string, o map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return ipTerm(subject)(p.String()), nil
+	return p.String(), nil
 }
 
 // rbacHeader writes a HeaderMatcher. As in Envoy a header that is missing
