@@ -37,7 +37,8 @@ RUN apk add --no-cache musl-dev make git pkgconf perl gd-dev libxml2-dev libxslt
 COPY --from=openssl /out/usr/local/ /usr/local/
 ENV OPENSSL_DIR=/usr/local
 WORKDIR /src
-COPY --from=proxy . .
+COPY --from=proxy Cargo.toml Cargo.lock ./
+COPY --from=proxy crates/ ./crates/
 # Link OpenSSL, libgd and libxslt dynamically, as on glibc.
 ENV RUSTFLAGS="-C target-feature=-crt-static"
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
@@ -45,6 +46,12 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/target \
     cargo build --release --locked -p proxelo-proxy --features jemalloc \
  && cp target/release/proxelo-proxy /proxelo-proxy
+
+# CI can replace this stage with the matching published platform digest.
+# Keep the binary and the OpenSSL libraries it was linked against together.
+FROM scratch AS proxy-runtime
+COPY --from=openssl /out/usr/local/lib/libssl.so.4 /out/usr/local/lib/libcrypto.so.4 /usr/local/lib/
+COPY --from=proxy-build /proxelo-proxy /usr/local/bin/proxelo-proxy
 
 FROM golang:1.26-alpine3.24 AS build
 ARG VERSION=dev
@@ -62,9 +69,9 @@ RUN apk add --no-cache ca-certificates libgcc gd libxml2 libxslt \
  && addgroup -S -g 10001 proxelo \
  && adduser -S -D -H -u 10001 -G proxelo -h /var/lib/proxelo proxelo \
  && install -d -o proxelo -g proxelo -m 0750 /var/lib/proxelo /run/proxelo
-COPY --from=openssl /out/usr/local/lib/libssl.so.4 /out/usr/local/lib/libcrypto.so.4 /usr/local/lib/
+COPY --from=proxy-runtime /usr/local/lib/libssl.so.4 /usr/local/lib/libcrypto.so.4 /usr/local/lib/
 COPY --from=build /proxelo /usr/local/bin/proxelo
-COPY --from=proxy-build /proxelo-proxy /usr/local/bin/proxelo-proxy
+COPY --from=proxy-runtime /usr/local/bin/proxelo-proxy /usr/local/bin/proxelo-proxy
 USER proxelo
 ENV PROXELO_DATA=/var/lib/proxelo \
     PROXELO_CONTROL_SOCKET=/run/proxelo/control.sock \
