@@ -5,6 +5,8 @@
 
 # Proxelo
 
+[![All Contributors](https://img.shields.io/github/all-contributors/null-variable/proxelo?color=ee8449&style=flat-square)](#contributors)
+
 **The nginx you already know, with an API, a web console, and changes you can
 review, test and roll back.**
 
@@ -410,6 +412,27 @@ development server: `PROXELO_API=127.0.0.1:9443 bun run dev`. Its end-to-end tes
 | `test/bench` | Benchmark harness and the charts above, see its README |
 | `test/conformance` | Differential test against nginx and the nginx directive coverage list, see its README |
 | `Dockerfile`, `compose.yaml`, `compose.build.yaml` | Control plane image, the two-container setup, and its build from source |
+
+## Contributors
+
+We use [All Contributors](https://allcontributors.org/) to recognize code and non-code contributions.
+
+<!-- ALL-CONTRIBUTORS-LIST:START - Do not remove or modify this section -->
+<!-- prettier-ignore-start -->
+<!-- markdownlint-disable -->
+<table>
+  <tbody>
+    <tr>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/th-release"><img src="https://avatars.githubusercontent.com/u/84012697?v=4&size=100" width="100px" height="100px" alt="cth.release"/><br /><sub><b>cth.release</b></sub></a><br /><a href="https://github.com/null-variable/proxelo/commits?author=th-release" title="Code">💻</a></td>
+      <td align="center" valign="top" width="14.28%"><a href="https://github.com/pmh-only"><img src="https://avatars.githubusercontent.com/u/39158228?v=4&size=100" width="100px" height="100px" alt="Minhyeok Park"/><br /><sub><b>Minhyeok Park</b></sub></a><br /><a href="#infra-pmh-only" title="Infrastructure (Hosting, Build-Tools, etc)">🚇</a></td>
+    </tr>
+  </tbody>
+</table>
+
+<!-- markdownlint-restore -->
+<!-- prettier-ignore-end -->
+
+<!-- ALL-CONTRIBUTORS-LIST:END -->
 
 ## License
 
