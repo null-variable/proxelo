@@ -595,6 +595,38 @@ func TestEnvoyBandwidth(t *testing.T) {
 	}
 }
 
+func TestEnvoyAdaptive(t *testing.T) {
+	const limit = `"concurrency_limit_params":{"concurrency_update_interval":"0.1s"`
+	gradient := func(s string) string { return `,"gradient_controller_config":{` + s + `}` }
+	for _, c := range []struct {
+		conf    string
+		want    *model.AdaptiveConcurrency
+		problem string
+	}{
+		{gradient(limit + `},"min_rtt_calc_params":{"interval":"60s","request_count":50}`),
+			&model.AdaptiveConcurrency{Interval: "0.1s", MinRTTWindow: "60s", Percentile: 50, TolerancePercent: 25}, ""},
+		{gradient(limit+`,"max_concurrency_limit":200},"sample_aggregate_percentile":{"value":90},
+			"min_rtt_calc_params":{"fixed_value":"0.02s","min_concurrency":5,"buffer":{"value":10},"jitter":{"value":10}}`) +
+			`,"enabled":{"default_value":true,"runtime_key":"a"},"concurrency_limit_exceeded_status":{"code":429}`,
+			&model.AdaptiveConcurrency{Interval: "0.1s", FixedMinRTT: "0.02s", Percentile: 90, TolerancePercent: 10, MinLimit: 5, MaxLimit: 200, Status: 429}, ""},
+		{gradient(limit+`},"min_rtt_calc_params":{"interval":"60s"}`) + `,"concurrency_limit_exceeded_status":{"code":200}`,
+			&model.AdaptiveConcurrency{Interval: "0.1s", MinRTTWindow: "60s", Percentile: 50, TolerancePercent: 25}, ""},
+		{gradient(limit+`}`) + `,"enabled":{"default_value":false}`, nil, ""},
+		{gradient(limit + `}`), nil, "min_rtt_calc_params.interval"},
+		{"", nil, "gradient_controller_config is required"},
+		{gradient(limit + `},"min_rtt_calc_params":{"interval":"60s","buffer":{"value":0}}`), nil, "buffer 0%"},
+		{gradient(limit + `,"max_concurrency_limit":2},"min_rtt_calc_params":{"interval":"60s"}`), nil, "minLimit"},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(adaptiveType, c.conf))
+		if got := b.envoyFilters(g, svc, 80).adaptive; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v", c.conf, got)
+		}
+		if p := b.efProblems["shop/f"]; (p == "") != (c.problem == "") || !strings.Contains(p, c.problem) {
+			t.Errorf("%s: problem %q", c.conf, p)
+		}
+	}
+}
+
 func TestEnvoyAdmission(t *testing.T) {
 	const criteria = `,"success_criteria":{}`
 	for _, c := range []struct {

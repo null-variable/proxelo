@@ -219,8 +219,12 @@
     },
     "AdaptiveConcurrency": {
       "type": "object",
-      "description": "AdaptiveConcurrency moves the limit on requests in progress with the latency: every interval the limit is scaled by minRTT / sample latency, with toleranceRatio slack, plus headroom, within minLimit and maxLimit. minRTT is the lowest latency in the last minRTTWindow; the sample is the interval's percentile. A request over the limit gets 503 at once.",
+      "description": "AdaptiveConcurrency moves the limit on requests in progress with the latency: every interval the limit is scaled by minRTT / sample latency, with toleranceRatio slack, plus headroom, within minLimit and maxLimit. minRTT is the lowest latency in the last minRTTWindow; the sample is the interval's percentile. A request over the limit gets status at once.",
       "properties": {
+        "fixedMinRtt": {
+          "type": "string",
+          "description": "Taken as minRTT instead of the lowest latency seen, such as \"20ms\"."
+        },
         "interval": {
           "type": "string",
           "description": "Empty: \"100ms\"."
@@ -244,6 +248,11 @@
           "description": "1 to 100. Zero: 90.",
           "minimum": 0
         },
+        "status": {
+          "type": "integer",
+          "description": "Of a request over the limit, 503 by default.",
+          "minimum": 0
+        },
         "tolerancePercent": {
           "type": "integer",
           "description": "Latency allowed above minRTT before the limit shrinks, in percent. Zero: 10.",
@@ -256,7 +265,9 @@
         "percentile",
         "minLimit",
         "maxLimit",
-        "tolerancePercent"
+        "tolerancePercent",
+        "fixedMinRtt",
+        "status"
       ]
     },
     "AdditionFilter": {

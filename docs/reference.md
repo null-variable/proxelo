@@ -81,7 +81,8 @@ concurrency) finds the limit on requests in progress instead of taking one:
 every `interval` (100ms) it scales the limit by the lowest latency of the
 last `minRttWindow` (30s), plus `tolerancePercent` (10), over the
 interval's `percentile` (90) latency, adds headroom, and keeps it within
-`minLimit` (3) and `maxLimit` (1000); requests over it get 503 at once, and
+`minLimit` (3) and `maxLimit` (1000). `fixedMinRtt` replaces the lowest
+latency seen. Requests over the limit get `status` (503) at once, and
 `proxelo_upstream_concurrency_limit` shows the limit.
 Metrics count ejections (`proxelo_upstream_ejections_total`) and refused
 requests (`proxelo_upstream_circuit_open_total`). Sticky sessions pin a client
@@ -809,6 +810,9 @@ How Kubernetes objects map to Proxelo:
     `bandwidth_limit` (one rate per proxy for the Service's port; a route's
     settings replace the filter's; no response trailers),
     `admission_control` (one; it decides after the access filters),
+    `adaptive_concurrency` (one; a limit for each backend a route goes to,
+    with the lowest latency of `interval` as minRTT, so requests are never
+    held back to measure it),
     `grpc_json_transcoder` (for gRPC ports; `proto_descriptor_bin` only, and
     `reject_unknown_method` and `reject_unknown_query_parameters` only
     together unless unknown parameters are ignored),

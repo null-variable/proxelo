@@ -202,7 +202,8 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	ef.http.MaxBodySize = strconv.FormatUint(uint64(ef.maxBody), 10)
 	s.Spec.HTTP = &ef.http
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,
-		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, sticky: ef.sticky, stickyFrom: ef.stickyFrom}
+		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, sticky: ef.sticky, stickyFrom: ef.stickyFrom,
+		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom}
 	b.sites[key] = sb
 	return sb
 }

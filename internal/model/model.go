@@ -1720,7 +1720,7 @@ type CircuitBreaker struct {
 // latency: every interval the limit is scaled by minRTT / sample latency,
 // with toleranceRatio slack, plus headroom, within minLimit and maxLimit.
 // minRTT is the lowest latency in the last minRTTWindow; the sample is the
-// interval's percentile. A request over the limit gets 503 at once.
+// interval's percentile. A request over the limit gets status at once.
 type AdaptiveConcurrency struct {
 	// Empty: "100ms".
 	Interval string `json:"interval,omitempty"`
@@ -1735,6 +1735,10 @@ type AdaptiveConcurrency struct {
 	// Latency allowed above minRTT before the limit shrinks, in percent.
 	// Zero: 10.
 	TolerancePercent uint32 `json:"tolerancePercent,omitempty"`
+	// Taken as minRTT instead of the lowest latency seen, such as "20ms".
+	FixedMinRTT string `json:"fixedMinRtt,omitempty"`
+	// Of a request over the limit, 503 by default.
+	Status uint32 `json:"status,omitempty"`
 }
 
 // RetryBudget lets retries grow with the traffic: at most percent of the

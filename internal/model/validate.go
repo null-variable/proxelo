@@ -3055,6 +3055,8 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 		if a := c.Adaptive; a != nil {
 			checkDuration(es, "spec.circuitBreaker.adaptive.interval", a.Interval)
 			checkDuration(es, "spec.circuitBreaker.adaptive.minRttWindow", a.MinRTTWindow)
+			checkDuration(es, "spec.circuitBreaker.adaptive.fixedMinRtt", a.FixedMinRTT)
+			checkLimitStatus(es, "spec.circuitBreaker.adaptive.status", a.Status)
 			if a.Percentile > 100 {
 				es.add("spec.circuitBreaker.adaptive.percentile", "must be at most 100")
 			}

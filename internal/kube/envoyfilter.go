@@ -39,6 +39,7 @@ const (
 	compressorType   = "envoy.extensions.filters.http.compressor.v3.Compressor"
 	headerFilterType = "envoy.extensions.filters.http.header_mutation.v3.HeaderMutation"
 	bandwidthType    = "envoy.extensions.filters.http.bandwidth_limit.v3.BandwidthLimit"
+	adaptiveType     = "envoy.extensions.filters.http.adaptive_concurrency.v3.AdaptiveConcurrency"
 	admissionType    = "envoy.extensions.filters.http.admission_control.v3.AdmissionControl"
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
 	transcoderType   = "envoy.extensions.filters.http.grpc_json_transcoder.v3.GrpcJsonTranscoder"
@@ -113,6 +114,9 @@ type envoyResult struct {
 	// The cookie that keeps a client on one endpoint.
 	sticky     *model.Sticky
 	stickyFrom *envoyFilter
+	// The limit on requests in progress.
+	adaptive     *model.AdaptiveConcurrency
+	adaptiveFrom *envoyFilter
 	// Request bodies at most, in bytes. Zero: no limit.
 	maxBody uint32
 	// How long connections of clients last.
@@ -412,6 +416,12 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			var bw *model.BandwidthPolicy
 			if bw, err = envoyBandwidth(conf); bw != nil {
 				bandwidths = append(bandwidths, bandwidth{e.from, bw})
+			}
+		case adaptiveType:
+			if out.adaptive != nil {
+				err = fmt.Errorf("a second adaptive_concurrency filter is not supported")
+			} else if out.adaptive, err = envoyAdaptive(e.conf); err == nil {
+				out.adaptiveFrom = e.from
 			}
 		case admissionType:
 			var a *model.AdmissionPolicy
@@ -1142,6 +1152,96 @@ func envoyBandwidth(conf map[string]any) (*model.BandwidthPolicy, error) {
 		return pol, fmt.Errorf("bandwidth_limit: enable_response_trailers is not supported; the limit applies without them")
 	}
 	return pol, nil
+}
+
+// envoyAdaptive is the limit of an adaptive_concurrency filter, nil when it is
+// off. Our limit takes the lowest latency of the window as minRTT instead of
+// holding requests back to measure it, so how Envoy measures (request_count,
+// min_concurrency, jitter) does not matter here, except that min_concurrency
+// is the default of min_concurrency_limit.
+func envoyAdaptive(conf map[string]any) (*model.AdaptiveConcurrency, error) {
+	fail := func(err error) (*model.AdaptiveConcurrency, error) {
+		return nil, fmt.Errorf("adaptive_concurrency: %w", err)
+	}
+	type percent struct {
+		Value float64 `json:"value"`
+	}
+	var c struct {
+		Gradient *struct {
+			Percentile *percent `json:"sample_aggregate_percentile"`
+			Limit      struct {
+				Max      uint32 `json:"max_concurrency_limit"`
+				Min      uint32 `json:"min_concurrency_limit"`
+				Interval string `json:"concurrency_update_interval"`
+			} `json:"concurrency_limit_params"`
+			MinRTT struct {
+				Interval string   `json:"interval"`
+				Fixed    string   `json:"fixed_value"`
+				Requests uint32   `json:"request_count"`
+				Jitter   percent  `json:"jitter"`
+				Min      uint32   `json:"min_concurrency"`
+				Buffer   *percent `json:"buffer"`
+			} `json:"min_rtt_calc_params"`
+		} `json:"gradient_controller_config"`
+		Enabled struct {
+			Default *bool `json:"default_value"`
+		} `json:"enabled"`
+		Status struct {
+			Code any `json:"code"`
+		} `json:"concurrency_limit_exceeded_status"`
+	}
+	if err := cmp.Or(only(conf, "gradient_controller_config", "enabled", "concurrency_limit_exceeded_status"), decode(conf, &c)); err != nil {
+		return fail(err)
+	}
+	if c.Enabled.Default != nil && !*c.Enabled.Default {
+		return nil, nil
+	}
+	g := c.Gradient
+	if g == nil {
+		return fail(fmt.Errorf("gradient_controller_config is required"))
+	}
+	if g.Limit.Interval == "" || g.MinRTT.Interval == "" && g.MinRTT.Fixed == "" {
+		return fail(fmt.Errorf("concurrency_update_interval and one of min_rtt_calc_params.interval and fixed_value are required"))
+	}
+	a := &model.AdaptiveConcurrency{
+		Interval: g.Limit.Interval, MinRTTWindow: g.MinRTT.Interval, FixedMinRTT: g.MinRTT.Fixed,
+		MaxLimit: g.Limit.Max, MinLimit: cmp.Or(g.Limit.Min, g.MinRTT.Min),
+	}
+	for _, p := range []struct {
+		name string
+		in   *percent
+		def  float64
+		out  *uint32
+	}{
+		{"sample_aggregate_percentile", g.Percentile, 50, &a.Percentile},
+		{"buffer", g.MinRTT.Buffer, 25, &a.TolerancePercent},
+	} {
+		v := p.def
+		if p.in != nil {
+			v = p.in.Value
+		}
+		if v < 1 || v > 100 || v != math.Trunc(v) {
+			return fail(fmt.Errorf("%s %v%% is not supported, only whole percents from 1", p.name, v))
+		}
+		*p.out = uint32(v)
+	}
+	switch code := c.Status.Code.(type) {
+	case nil:
+	case float64:
+		// Envoy takes a status below 400 as 503.
+		if code >= 400 {
+			a.Status = uint32(code)
+		}
+	default:
+		return fail(fmt.Errorf("concurrency_limit_exceeded_status.code must be a number"))
+	}
+	probe := &model.Upstream{Meta: model.Meta{ID: "up_probe", Name: "probe"}, Spec: model.UpstreamSpec{
+		Targets: []model.Target{{Address: "127.0.0.1:80"}}, CircuitBreaker: &model.CircuitBreaker{Adaptive: a},
+	}}
+	if es := model.Validate(probe); len(es) > 0 {
+		return fail(es.Err())
+	}
+	return a, nil
 }
 
 // envoyAdmission is the policy of an admission_control filter, nil when it is

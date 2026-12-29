@@ -151,6 +151,9 @@ type siteBuild struct {
 	// sticky is the session cookie stickyFrom asks for.
 	sticky     *model.Sticky
 	stickyFrom *envoyFilter
+	// adaptive is the limit on requests in progress adaptiveFrom asks for.
+	adaptive     *model.AdaptiveConcurrency
+	adaptiveFrom *envoyFilter
 }
 
 // transcode gives a gRPC action the site's transcoder and gRPC-Web.
@@ -774,7 +777,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 		spec.Fault = s.fault
 	}
 	s.transcode(&spec.Action)
-	b.stick(s, &spec.Action, source)
+	b.ownUpstream(s, &spec.Action, source)
 	rkey := "route/" + s.site.ID + "/" + sig + "/" + key
 	// An if block's route belongs to one route: each gets its own copy.
 	if slices.ContainsFunc(spec.Rewrite, func(rw model.Rewrite) bool { return rw.If != nil && b.pending[rw.If.Route].Action.Type != "" }) {
@@ -791,7 +794,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 				branch.Fault = s.fault
 			}
 			s.transcode(&branch.Action)
-			b.stick(s, &branch.Action, source)
+			b.ownUpstream(s, &branch.Action, source)
 			id, p := b.extraRoute(strings.TrimPrefix(s.site.Name, "k8s-")+"-branch", rw.If.Route+"/"+rkey, branch, source)
 			if !p.ok() {
 				return false

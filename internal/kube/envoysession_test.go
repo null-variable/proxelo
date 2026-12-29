@@ -43,7 +43,7 @@ func TestEnvoySession(t *testing.T) {
 }
 
 // The site gets an upstream of its own; the shared one stays as it is.
-func TestStick(t *testing.T) {
+func TestOwnUpstream(t *testing.T) {
 	b, _, _ := envoyBuilder(t, envoyHTTPFilter(grpcWebType, ""))
 	up := func(id string, targets ...model.Target) {
 		b.upstreams[id] = &model.Upstream{Meta: model.Meta{ID: id, Name: id}, Spec: model.UpstreamSpec{Targets: targets}}
@@ -55,7 +55,7 @@ func TestStick(t *testing.T) {
 	shared := &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: "one"}}
 	a := model.Action{Type: model.ActionGrpc, Grpc: shared}
 	s.transcode(&a)
-	b.stick(s, &a, "test")
+	b.ownUpstream(s, &a, "test")
 	if u := b.upstreams[a.Grpc.Upstream]; a.Grpc.Upstream == "one" || u == nil || u.Spec.Sticky != s.sticky || !a.Grpc.Web {
 		t.Errorf("action %+v, upstream %+v", a.Grpc, u)
 	}
@@ -63,8 +63,20 @@ func TestStick(t *testing.T) {
 		t.Errorf("the shared ones changed: %+v", shared)
 	}
 	a = model.Action{Type: model.ActionProxy, Proxy: &model.ProxyAction{Upstream: "two"}}
-	b.stick(s, &a, "test")
+	b.ownUpstream(s, &a, "test")
 	if a.Proxy.Upstream != "two" || !strings.Contains(b.efProblems[s.stickyFrom.Metadata.key()], "weighted") {
 		t.Errorf("weighted: %+v, %v", a.Proxy, b.efProblems)
+	}
+	// The limit applies to weighted backends too, beside the shared
+	// upstream's other limits.
+	b.upstreams["two"].Spec.CircuitBreaker = &model.CircuitBreaker{MaxRequests: 7}
+	s.adaptive = &model.AdaptiveConcurrency{Percentile: 50}
+	b.ownUpstream(s, &a, "test")
+	u := b.upstreams[a.Proxy.Upstream]
+	if c := u.Spec.CircuitBreaker; a.Proxy.Upstream == "two" || c == nil || c.MaxRequests != 7 || c.Adaptive != s.adaptive || u.Spec.Sticky != nil {
+		t.Errorf("adaptive: %+v, %+v", a.Proxy, u)
+	}
+	if b.upstreams["two"].Spec.CircuitBreaker.Adaptive != nil {
+		t.Error("the shared upstream changed")
 	}
 }

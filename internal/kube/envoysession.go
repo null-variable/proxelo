@@ -97,10 +97,11 @@ func sessionCookie(conf, route map[string]any) (*model.Sticky, error) {
 	return st, nil
 }
 
-// stick sends a's requests to an upstream of the site's own that keeps its
-// session cookie. Other sites may share the one a has.
-func (b *builder) stick(s *siteBuild, a *model.Action, source string) {
-	if s.sticky == nil {
+// ownUpstream sends a's requests to an upstream of the site's own when
+// EnvoyFilters ask for a session cookie or a limit on requests in progress.
+// Other sites may share the one a has.
+func (b *builder) ownUpstream(s *siteBuild, a *model.Action, source string) {
+	if s.sticky == nil && s.adaptive == nil {
 		return
 	}
 	var pa *model.ProxyAction
@@ -118,14 +119,31 @@ func (b *builder) stick(s *siteBuild, a *model.Action, source string) {
 	if shared == nil {
 		return
 	}
-	if shared.Spec.Discovery == nil && len(shared.Spec.Targets) > 1 {
-		b.warnEnvoy(s.stickyFrom, "stateful_session: weighted backends are not supported")
-		return
+	u := &model.Upstream{Meta: meta(model.UpstreamKind, shared.Name, "upstream/envoy/"+s.site.ID+"/"+shared.ID), Spec: shared.Spec}
+	changed := false
+	if s.adaptive != nil {
+		var c model.CircuitBreaker
+		if u.Spec.CircuitBreaker != nil {
+			c = *u.Spec.CircuitBreaker
+		}
+		c.Adaptive = s.adaptive
+		u.Spec.CircuitBreaker, changed = &c, true
 	}
-	u := &model.Upstream{Meta: meta(model.UpstreamKind, shared.Name, "upstream/session/"+s.site.ID+"/"+shared.ID), Spec: shared.Spec}
-	u.Spec.Sticky = s.sticky
-	if es := model.Validate(u); len(es) > 0 {
-		b.warnEnvoy(s.stickyFrom, "stateful_session: "+es.Err().Error())
+	if s.sticky != nil {
+		if shared.Spec.Discovery == nil && len(shared.Spec.Targets) > 1 {
+			b.warnEnvoy(s.stickyFrom, "stateful_session: weighted backends are not supported")
+		} else {
+			before := u.Spec.Sticky
+			u.Spec.Sticky = s.sticky
+			if es := model.Validate(u); len(es) > 0 {
+				b.warnEnvoy(s.stickyFrom, "stateful_session: "+es.Err().Error())
+				u.Spec.Sticky = before
+			} else {
+				changed = true
+			}
+		}
+	}
+	if !changed {
 		return
 	}
 	b.upstreams[u.ID] = u
