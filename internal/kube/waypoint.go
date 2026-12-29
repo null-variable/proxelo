@@ -199,7 +199,7 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	ef := b.envoyFilters(b.gateway, p.svc, p.port)
 	s.Spec.Policies = append(s.Spec.Policies, ef.policies...)
 	// Unlike nginx, a mesh limits no request body by itself; "0" is no limit.
-	ef.http.MaxBodySize = strconv.FormatUint(uint64(ef.maxBody), 10)
+	ef.http.MaxBodySize = strconv.FormatUint(ef.maxBody, 10)
 	s.Spec.HTTP = &ef.http
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,
 		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, http1Bridge: ef.http1Bridge, sticky: ef.sticky, stickyFrom: ef.stickyFrom,

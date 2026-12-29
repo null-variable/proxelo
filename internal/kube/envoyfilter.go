@@ -42,6 +42,7 @@ const (
 	bandwidthType    = "envoy.extensions.filters.http.bandwidth_limit.v3.BandwidthLimit"
 	adaptiveType     = "envoy.extensions.filters.http.adaptive_concurrency.v3.AdaptiveConcurrency"
 	admissionType    = "envoy.extensions.filters.http.admission_control.v3.AdmissionControl"
+	bodyLimitType    = "envoy.extensions.filters.http.body_size_limit.v3.BodySizeLimit"
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
 	transcoderType   = "envoy.extensions.filters.http.grpc_json_transcoder.v3.GrpcJsonTranscoder"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
@@ -122,7 +123,7 @@ type envoyResult struct {
 	adaptive     *model.AdaptiveConcurrency
 	adaptiveFrom *envoyFilter
 	// Request bodies at most, in bytes. Zero: no limit.
-	maxBody uint32
+	maxBody uint64
 	// How long connections of clients last.
 	http model.HTTPSettings
 }
@@ -463,9 +464,9 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 					admission, admissionFrom = a, e.from
 				}
 			}
-		case bufferFilterType:
-			var n uint32
-			if n, err = envoyBuffer(e.conf); err == nil && (out.maxBody == 0 || n < out.maxBody) {
+		case bufferFilterType, bodyLimitType:
+			var n uint64
+			if n, err = envoyBodyLimit(e.typ, e.conf); n != 0 && (out.maxBody == 0 || n < out.maxBody) {
 				out.maxBody = n
 			}
 		case grpcWebType:
@@ -1374,13 +1375,23 @@ func envoyAdmission(conf map[string]any) (*model.AdmissionPolicy, error) {
 	return pol, nil
 }
 
-// envoyBuffer is the request body limit of a buffer filter, in bytes.
-func envoyBuffer(conf map[string]any) (uint32, error) {
-	var n uint32
-	if err := cmp.Or(only(conf, "max_request_bytes"), decode(conf["max_request_bytes"], &n)); err != nil {
-		return 0, fmt.Errorf("buffer: %w", err)
+// envoyBodyLimit is the request body limit of a buffer or body_size_limit
+// filter, in bytes. Zero, which only the latter may have, is no limit.
+func envoyBodyLimit(typ string, conf map[string]any) (uint64, error) {
+	name, bits := "body_size_limit", 63
+	if typ == bufferFilterType {
+		name, bits = "buffer", 32
 	}
-	if n == 0 {
+	// A 64-bit number may be written as a string.
+	var v json.Number
+	if err := cmp.Or(only(conf, "max_request_bytes"), decode(conf["max_request_bytes"], &v)); err != nil {
+		return 0, fmt.Errorf("%s: %w", name, err)
+	}
+	n, err := strconv.ParseUint(cmp.Or(v.String(), "0"), 10, bits)
+	if err != nil {
+		return 0, fmt.Errorf("%s: max_request_bytes %s is not supported", name, v)
+	}
+	if n == 0 && typ == bufferFilterType {
 		return 0, fmt.Errorf("buffer: max_request_bytes is required")
 	}
 	return n, nil

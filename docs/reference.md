@@ -825,8 +825,9 @@ How Kubernetes objects map to Proxelo:
     cannot be converted refuses every request unless `failure_mode_allow`),
     `compressor` (gzip, brotli, zstd; responses only), `decompressor` (one for
     each of these encodings; no `max_inflate_ratio` or `dictionaries`), `header_mutation`
-    (headers, not trailers or query parameters), `buffer` (the smallest
-    `max_request_bytes`; without one, request bodies have no limit),
+    (headers, not trailers or query parameters), `buffer` and
+    `body_size_limit` (the smallest `max_request_bytes`; without one, request
+    bodies have no limit),
     `bandwidth_limit` (one rate per proxy for the Service's port; a route's
     settings replace the filter's; no response trailers),
     `admission_control` (one; it decides after the access filters),

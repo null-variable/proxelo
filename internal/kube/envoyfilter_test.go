@@ -725,6 +725,24 @@ func TestEnvoyBuffer(t *testing.T) {
 	if got := b.envoyFilters(g, svc, 80).maxBody; got != 0 || !strings.Contains(b.efProblems["shop/f"], "max_request_bytes") {
 		t.Errorf("maxBody = %d, problem %q", got, b.efProblems["shop/f"])
 	}
+	for _, c := range []struct {
+		conf, problem string
+		want          uint64
+	}{
+		{`,"max_request_bytes":1024`, "", 1024},
+		{`,"max_request_bytes":10000000`, "", 10000000},
+		{`,"max_request_bytes":"5000000000"`, "", 5000000000},
+		{`,"max_request_bytes":0`, "", 0},
+		{"", "", 0},
+		{`,"max_request_bytes":-1`, "-1 is not supported", 0},
+		{`,"other":1`, "other", 0},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(bodyLimitType, c.conf))
+		got := b.envoyFilters(g, svc, 80).maxBody
+		if p := b.efProblems["shop/f"]; got != c.want || !strings.Contains(p, c.problem) || (c.problem == "") != (p == "") {
+			t.Errorf("%s: maxBody = %d, problem %q", c.conf, got, p)
+		}
+	}
 }
 
 func TestEnvoyBasicAuth(t *testing.T) {
