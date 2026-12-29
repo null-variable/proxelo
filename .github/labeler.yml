@@ -14,6 +14,7 @@ sdlc:
           - 'SECURITY.md'
 
 dependencies:
+  - head-branch: ['^dependabot/']
   - changed-files:
       - any-glob-to-any-file: ['go.mod', 'go.sum', 'web/package.json', 'web/bun.lock']
 
