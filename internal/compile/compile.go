@@ -212,17 +212,27 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			snap: snap, logs: logs, zones: zs,
 			named: map[string]uint32{}, placed: map[string]string{},
 		}
-		for i, id := range s.Spec.ConnectionLimits {
-			at := fmt.Sprintf("%s.connectionLimits[%d]", base, i)
+		for i, id := range s.Spec.ConnectionPolicies {
+			at := fmt.Sprintf("%s.connectionPolicies[%d]", base, i)
 			pi, ok := policies.resolve(c, at, "policy", id)
 			if !ok {
 				continue
 			}
-			zi, ok := st.connZone(policies.items[pi])
-			if !ok {
-				c.add(at, "policy %q is not a connLimit policy", id)
-			} else if !slices.Contains(out.ConnLimits, zi) {
-				out.ConnLimits = append(out.ConnLimits, zi)
+			switch p := policies.items[pi]; p.Spec.Type {
+			case model.PolicyRateLimit:
+				if zi, ok := st.rateZone(p); ok && !slices.Contains(out.ConnRateLimits, zi) {
+					out.ConnRateLimits = append(out.ConnRateLimits, zi)
+				}
+			case model.PolicyConnLimit:
+				if zi, ok := st.connZone(p); ok && !slices.Contains(out.ConnLimits, zi) {
+					out.ConnLimits = append(out.ConnLimits, zi)
+				}
+			case model.PolicyAuthorization:
+				if z := p.Spec.Authorization; z != nil {
+					out.ConnAuthorizations = append(out.ConnAuthorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})
+				}
+			default:
+				c.add(at, "%s policy %q does not apply to connections", p.Spec.Type, id)
 			}
 		}
 		st.sitePolicies = st.resolvePolicies(base+".policies", s.Spec.Policies)

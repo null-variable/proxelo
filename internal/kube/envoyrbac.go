@@ -65,6 +65,62 @@ func envoyRBAC(conf map[string]any) (*model.AuthorizationPolicy, error) {
 	}
 }
 
+// envoyConnRBAC is envoyRBAC for the network filter, which knows only the
+// connection.
+func envoyConnRBAC(conf map[string]any) (*model.AuthorizationPolicy, error) {
+	conf = maps.Clone(conf)
+	switch conf["enforcement_type"] {
+	case nil, "ONE_TIME_ON_FIRST_BYTE", float64(0):
+	default:
+		// The rules see nothing that changes with the data.
+		if conf["enforcement_type"] != "CONTINUOUS" && conf["enforcement_type"] != float64(1) {
+			return nil, fmt.Errorf("rbac: enforcement_type %v is not supported", conf["enforcement_type"])
+		}
+	}
+	delete(conf, "enforcement_type")
+	delete(conf, "stat_prefix")
+	rules, _ := conf["rules"].(map[string]any)
+	policies, _ := rules["policies"].(map[string]any)
+	for _, name := range slices.Sorted(maps.Keys(policies)) {
+		p, _ := policies[name].(map[string]any)
+		for _, k := range []string{"permissions", "principals"} {
+			if err := connTerms(p[k]); err != nil {
+				return nil, fmt.Errorf("rbac: policy %s: %s: %w", name, k, err)
+			}
+		}
+	}
+	return envoyRBAC(conf)
+}
+
+// connTerms refuses the terms of v that need a request, and has remote_ip
+// mean the connection's client.
+func connTerms(v any) error {
+	switch v := v.(type) {
+	case []any:
+		for _, e := range v {
+			if err := connTerms(e); err != nil {
+				return err
+			}
+		}
+	case map[string]any:
+		for _, k := range []string{"header", "url_path"} {
+			if v[k] != nil {
+				return fmt.Errorf("%s is not supported on connections", k)
+			}
+		}
+		if ip := v["remote_ip"]; ip != nil {
+			delete(v, "remote_ip")
+			v["source_ip"] = ip
+		}
+		for _, e := range v {
+			if err := connTerms(e); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 func rbacPolicy(v any) (string, error) {
 	p, ok := v.(map[string]any)
 	if !ok {

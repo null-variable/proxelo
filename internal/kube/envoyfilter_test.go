@@ -816,7 +816,7 @@ func TestEnvoyConnectionLimit(t *testing.T) {
 		b, g, svc := envoyBuilder(t, c.patch)
 		for http, want := range map[bool]*model.ConnLimitPolicy{true: c.http, false: c.tcp} {
 			var got *model.ConnLimitPolicy
-			if ids := b.envoyConnLimits(g, svc, 80, http); len(ids) == 1 {
+			if ids := b.envoyConnPolicies(g, svc, 80, http); len(ids) == 1 {
 				got = b.policies[ids[0]].Spec.ConnLimit
 			}
 			if !reflect.DeepEqual(got, want) {
@@ -833,9 +833,71 @@ func TestEnvoyConnectionLimit(t *testing.T) {
 
 	// The last one inserted comes first, and each port counts its own.
 	b, g, svc := envoyBuilder(t, patch("INSERT_FIRST", "", `,"max_connections":1`), patch("INSERT_FIRST", "", `,"max_connections":2`))
-	ids := b.envoyConnLimits(g, svc, 80, true)
-	if len(ids) != 2 || b.policies[ids[0]].Spec.ConnLimit.Max != 2 || slices.Contains(ids, b.envoyConnLimits(g, svc, 81, true)[0]) {
+	ids := b.envoyConnPolicies(g, svc, 80, true)
+	if len(ids) != 2 || b.policies[ids[0]].Spec.ConnLimit.Max != 2 || slices.Contains(ids, b.envoyConnPolicies(g, svc, 81, true)[0]) {
 		t.Errorf("policies = %v", ids)
+	}
+}
+
+func TestEnvoyConnectionPolicies(t *testing.T) {
+	patch := func(typ, conf string) string {
+		return `{"applyTo":"NETWORK_FILTER","patch":{"operation":"INSERT_FIRST","value":{"name":"x",
+			"typed_config":{"@type":"type.googleapis.com/` + typ + `","stat_prefix":"x",` + conf + `}}}}`
+	}
+	rbac := func(permission, principal string) string {
+		return patch(connRBACType, `"rules":{"action":"DENY","policies":{"p":{"permissions":[`+permission+`],"principals":[`+principal+`]}}}`)
+	}
+	rate := func(rest string) string {
+		return patch(connRateType, `"token_bucket":{"max_tokens":3,"tokens_per_fill":2,"fill_interval":"1s"}`+rest)
+	}
+	bucket := &model.PolicySpec{Type: model.PolicyRateLimit, RateLimit: &model.RateLimitPolicy{Key: "all", Rate: "2r/s", Burst: 2, NoDelay: true, Status: 429}}
+	deny := func(e string) *model.PolicySpec {
+		return &model.PolicySpec{Type: model.PolicyAuthorization, Authorization: &model.AuthorizationPolicy{Deny: []string{e}}}
+	}
+	const all = `{"any":true}`
+	for _, c := range []struct {
+		name, patch string
+		want        *model.PolicySpec
+		problem     string
+	}{
+		{"rate", rate(""), bucket, ""},
+		{"rate off", rate(`,"runtime_enabled":{"default_value":false}`), nil, ""},
+		{"no bucket", patch(connRateType, `"share_key":"a"`), nil, "token_bucket is missing"},
+		{"rbac", rbac(`{"destination_port":80}`, all), deny("(auth.destination_port == 80) && (true)"), ""},
+		{"rbac with a header", rbac(`{"not_rule":{"header":{"name":"a","present_match":true}}}`, all), deny("true"), "header is not supported on connections"},
+		{"rbac with delay_deny", patch(connRBACType, `"delay_deny":"1s"`), deny("true"), "delay_deny"},
+		{"rbac shadow", patch(connRBACType, `"shadow_rules":{"action":"DENY"}`), nil, ""},
+	} {
+		b, g, svc := envoyBuilder(t, c.patch)
+		for _, http := range []bool{true, false} {
+			var got *model.PolicySpec
+			if ids := b.envoyConnPolicies(g, svc, 80, http); len(ids) == 1 {
+				got = &b.policies[ids[0]].Spec
+			}
+			if !reflect.DeepEqual(got, c.want) {
+				t.Errorf("%s, http %v: %+v, want %+v", c.name, http, got, c.want)
+			}
+		}
+		if p := b.efProblems["shop/f"]; !strings.Contains(p, c.problem) || (c.problem == "") != (p == "") {
+			t.Errorf("%s: problems %q", c.name, p)
+		}
+		checkPolicies(t, b)
+	}
+
+	// The client of a connection, whatever the filter calls it.
+	b, g, svc := envoyBuilder(t, rbac(all, `{"or_ids":{"ids":[{"remote_ip":{"address_prefix":"10.0.0.0","prefix_len":8}}]}}`))
+	ids := b.envoyConnPolicies(g, svc, 80, true)
+	if e := b.policies[ids[0]].Spec.Authorization.Deny[0]; !strings.Contains(e, "auth.source_ip") || strings.Contains(e, "remote_addr") {
+		t.Errorf("remote_ip: %s", e)
+	}
+
+	// Only a share_key has ports share a bucket.
+	for share, same := range map[string]bool{"": false, `,"share_key":"k"`: true} {
+		b, g, svc := envoyBuilder(t, rate(share))
+		if a, z := b.envoyConnPolicies(g, svc, 80, true), b.envoyConnPolicies(g, svc, 81, true); slices.Equal(a, z) != same {
+			t.Errorf("share %q: %v and %v", share, a, z)
+		}
+		checkPolicies(t, b)
 	}
 }
 

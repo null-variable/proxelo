@@ -2112,10 +2112,10 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	if s.SourceNamespace != "" && len(s.Destinations) == 0 {
 		es.add("spec.sourceNamespace", "requires destinations")
 	}
-	if len(s.ConnectionLimits) > 0 && len(s.Destinations) == 0 {
-		es.add("spec.connectionLimits", "requires destinations")
+	if len(s.ConnectionPolicies) > 0 && len(s.Destinations) == 0 {
+		es.add("spec.connectionPolicies", "requires destinations")
 	}
-	checkIDs(es, "spec.connectionLimits", s.ConnectionLimits)
+	checkIDs(es, "spec.connectionPolicies", s.ConnectionPolicies)
 	checkIDs(es, "spec.routes", s.Routes)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)
 	checkNoIfRoutes(es, "spec.rewrite", s.Rewrite)
