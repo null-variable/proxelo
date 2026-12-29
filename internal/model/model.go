@@ -3053,7 +3053,8 @@ type StreamRoute struct {
 	// read `auth`; of `request` only remote_addr is set.
 	Authorizations []AuthorizationPolicy `json:"authorizations,omitempty"`
 	// Policy IDs, on tcp streams: rateLimit and connLimit, which count the
-	// route's sessions; authorization; and wasm, whose plugins see the session's bytes
+	// route's sessions; bandwidth with shared, where request is what the client
+	// sends; authorization; and wasm, whose plugins see the session's bytes
 	// in order. Those of phase authn and authz see the
 	// connection before the authorizations are checked, the others after.
 	Policies []string `json:"policies,omitempty"`
@@ -3063,6 +3064,10 @@ type StreamRoute struct {
 	// a template of host:port, matched against upstream hosts and resolved
 	// like ProxyAction.Target. Empty: Upstream's targets.
 	Target string `json:"target,omitempty"`
+	// Sent to the client as it is instead of proxying, on tcp streams, once
+	// the policies and authorizations let the session pass; then it closes.
+	// Empty but set: closed at once. Upstream is required but not used.
+	DirectResponse *string `json:"directResponse,omitempty"`
 	// Terminate TLS for this route's sessions, on a stream with sslPreread:
 	// the upstream gets the decrypted bytes, while other routes pass TLS
 	// through. defaultCertificate is required.

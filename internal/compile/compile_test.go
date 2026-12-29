@@ -3384,12 +3384,30 @@ func TestStreamPolicies(t *testing.T) {
 		t.Error("the policy is not a reference")
 	}
 
+	answer := ""
+	s.Spec.Routes[0].Policies, s.Spec.Routes[0].DirectResponse = []string{"pol_bw"}, &answer
+	cfg.Policies = append(cfg.Policies, &model.Policy{Meta: meta("pol_bw", "bw"), Spec: model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "2k", Shared: "request"}}})
+	if snap, err = Compile(cfg, 1); err != nil {
+		t.Fatal(err)
+	}
+	r = snap.GetStreams()[0].GetRoutes()[0]
+	if b := r.GetSharedBandwidths(); len(b) != 1 || !b[0].GetRequest() || b[0].GetResponse() || snap.GetBandwidthZones()[b[0].GetZone()].GetRate() != 2048 {
+		t.Errorf("bandwidths = %v", b)
+	}
+	if r.DirectResponse == nil {
+		t.Error("an empty direct response is lost")
+	}
+	cfg.Policies[len(cfg.Policies)-1].Spec.Bandwidth.Shared = ""
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "does not apply to stream routes without shared") {
+		t.Errorf("bandwidth of its own: %v", err)
+	}
+
 	s.Spec.Routes[0].Policies = []string{"pol_gz"}
 	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "does not apply to stream routes") {
 		t.Errorf("compression on a stream: %v", err)
 	}
 	s.Spec.Protocol = model.StreamUDP
-	if got := fmt.Sprint(model.Validate(s)); !strings.Contains(got, "spec.routes[0].policies: only for tcp") {
+	if got := fmt.Sprint(model.Validate(s)); !strings.Contains(got, "spec.routes[0].policies: only for tcp") || !strings.Contains(got, "spec.routes[0].directResponse: only for tcp") {
 		t.Errorf("udp: %s", got)
 	}
 }

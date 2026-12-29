@@ -880,7 +880,9 @@ How Kubernetes objects map to Proxelo:
     or not. Each port of each proxy counts its own, but for buckets with the same
     `share_key`; `rbac` refuses every connection when it cannot be converted, as
     with rules on headers. Whatever the order of the filters, the rate comes
-    first and `rbac` last. `ratelimit`
+    first and `rbac` last. On ports that are not HTTP also `tcp_bandwidth_limit`
+    (one rate each way per proxy for the port; not 0) and `direct_response`
+    (inline text, sent after the limits and authorizations). `ratelimit`
     asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
     or one a `CLUSTER` patch adds, with endpoints of priority 0 and 1
     and `ROUND_ROBIN`, `LEAST_REQUEST` or `RANDOM` between several (`RING_HASH`

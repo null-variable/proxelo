@@ -64,6 +64,10 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 			leastTimeIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], true)
 			dynamicIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], r.Target)
 			sr := &snapshotv1.StreamRoute{Upstream: ui, Target: r.Target, Destinations: r.Destinations}
+			if d := r.DirectResponse; d != nil {
+				// Not nil when empty.
+				sr.DirectResponse = append([]byte{}, *d...)
+			}
 			for _, z := range r.Authorizations {
 				sr.Authorizations = append(sr.Authorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})
 			}
@@ -82,6 +86,16 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 					if zi, ok := st.rateZone(p); ok && !slices.Contains(sr.RateLimits, zi) {
 						sr.RateLimits = append(sr.RateLimits, zi)
 					}
+				case model.PolicyBandwidth:
+					b := p.Spec.Bandwidth
+					if b == nil || b.Shared == "" {
+						st.c.add(at, "bandwidth policy %q does not apply to stream routes without shared", id)
+						continue
+					}
+					rate, _ := model.ParseSize(b.Rate)
+					sr.SharedBandwidths = append(sr.SharedBandwidths, &snapshotv1.SharedBandwidth{
+						Zone: st.bandwidthZone(p.ID, rate), Request: b.Shared != "response", Response: b.Shared != "request",
+					})
 				case model.PolicyConnLimit:
 					if zi, ok := st.connZone(p); ok && !slices.Contains(sr.ConnLimits, zi) {
 						sr.ConnLimits = append(sr.ConnLimits, zi)

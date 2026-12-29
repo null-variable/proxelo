@@ -816,7 +816,7 @@ func TestEnvoyConnectionLimit(t *testing.T) {
 		b, g, svc := envoyBuilder(t, c.patch)
 		for http, want := range map[bool]*model.ConnLimitPolicy{true: c.http, false: c.tcp} {
 			var got *model.ConnLimitPolicy
-			if ids := b.envoyConnPolicies(g, svc, 80, http); len(ids) == 1 {
+			if ids := b.envoyConnPolicies(g, svc, 80, http).policies; len(ids) == 1 {
 				got = b.policies[ids[0]].Spec.ConnLimit
 			}
 			if !reflect.DeepEqual(got, want) {
@@ -833,8 +833,8 @@ func TestEnvoyConnectionLimit(t *testing.T) {
 
 	// The last one inserted comes first, and each port counts its own.
 	b, g, svc := envoyBuilder(t, patch("INSERT_FIRST", "", `,"max_connections":1`), patch("INSERT_FIRST", "", `,"max_connections":2`))
-	ids := b.envoyConnPolicies(g, svc, 80, true)
-	if len(ids) != 2 || b.policies[ids[0]].Spec.ConnLimit.Max != 2 || slices.Contains(ids, b.envoyConnPolicies(g, svc, 81, true)[0]) {
+	ids := b.envoyConnPolicies(g, svc, 80, true).policies
+	if len(ids) != 2 || b.policies[ids[0]].Spec.ConnLimit.Max != 2 || slices.Contains(ids, b.envoyConnPolicies(g, svc, 81, true).policies[0]) {
 		t.Errorf("policies = %v", ids)
 	}
 }
@@ -871,7 +871,7 @@ func TestEnvoyConnectionPolicies(t *testing.T) {
 		b, g, svc := envoyBuilder(t, c.patch)
 		for _, http := range []bool{true, false} {
 			var got *model.PolicySpec
-			if ids := b.envoyConnPolicies(g, svc, 80, http); len(ids) == 1 {
+			if ids := b.envoyConnPolicies(g, svc, 80, http).policies; len(ids) == 1 {
 				got = &b.policies[ids[0]].Spec
 			}
 			if !reflect.DeepEqual(got, c.want) {
@@ -884,9 +884,53 @@ func TestEnvoyConnectionPolicies(t *testing.T) {
 		checkPolicies(t, b)
 	}
 
+	// Bandwidth each way, and an answer, only where nothing is HTTP.
+	bandwidth := func(rate, shared string) model.PolicySpec {
+		return model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: rate, Shared: shared}}
+	}
+	answer := func(s string) *string { return &s }
+	for _, c := range []struct {
+		name, typ, conf string
+		want            []model.PolicySpec
+		answer          *string
+		problem         string
+	}{
+		{"both ways", connBandwidthType, `"read_limit_kbps":"8","write_limit_kbps":16`, []model.PolicySpec{bandwidth("8k", "request"), bandwidth("16k", "response")}, nil, ""},
+		{"one way", connBandwidthType, `"write_limit_kbps":16,"fill_interval":"0.1s"`, []model.PolicySpec{bandwidth("16k", "response")}, nil, ""},
+		{"off", connBandwidthType, `"write_limit_kbps":16,"runtime_enabled":{"default_value":false}`, nil, nil, ""},
+		{"blocked", connBandwidthType, `"read_limit_kbps":0`, nil, nil, "read_limit_kbps 0 is not supported"},
+		{"text", directResponseType, `"response":{"inline_string":"hi\n"}`, nil, answer("hi\n"), ""},
+		{"bytes", directResponseType, `"response":{"inline_bytes":"aGk="}`, nil, answer("hi"), ""},
+		{"nothing", directResponseType, ``, nil, answer(""), ""},
+		{"binary", directResponseType, `"response":{"inline_bytes":"/w=="}`, nil, nil, "UTF-8"},
+		{"file", directResponseType, `"response":{"filename":"/x"}`, nil, nil, "filename"},
+	} {
+		conf := map[string]any{}
+		if err := json.Unmarshal([]byte("{"+c.conf+"}"), &conf); err != nil {
+			t.Fatal(err)
+		}
+		conf["@type"] = "type.googleapis.com/" + c.typ
+		value := map[string]any{"typed_config": conf}
+		got, err := envoyNetworkFilter(value, false)
+		if !reflect.DeepEqual(got.specs, c.want) || !reflect.DeepEqual(got.answer, c.answer) {
+			t.Errorf("%s: %+v", c.name, got)
+		}
+		if (err == nil) != (c.problem == "") || err != nil && !strings.Contains(err.Error(), c.problem) {
+			t.Errorf("%s: error %v", c.name, err)
+		}
+		if got, err := envoyNetworkFilter(value, true); err == nil || got.specs != nil || got.answer != nil {
+			t.Errorf("%s on HTTP: %+v, %v", c.name, got, err)
+		}
+	}
+	both, bg, bsvc := envoyBuilder(t, patch(connBandwidthType, `"read_limit_kbps":8,"write_limit_kbps":16`))
+	if ids := both.envoyConnPolicies(bg, bsvc, 80, false).policies; len(ids) != 2 || ids[0] == ids[1] {
+		t.Errorf("both ways: policies %v", ids)
+	}
+	checkPolicies(t, both)
+
 	// The client of a connection, whatever the filter calls it.
 	b, g, svc := envoyBuilder(t, rbac(all, `{"or_ids":{"ids":[{"remote_ip":{"address_prefix":"10.0.0.0","prefix_len":8}}]}}`))
-	ids := b.envoyConnPolicies(g, svc, 80, true)
+	ids := b.envoyConnPolicies(g, svc, 80, true).policies
 	if e := b.policies[ids[0]].Spec.Authorization.Deny[0]; !strings.Contains(e, "auth.source_ip") || strings.Contains(e, "remote_addr") {
 		t.Errorf("remote_ip: %s", e)
 	}
@@ -894,7 +938,7 @@ func TestEnvoyConnectionPolicies(t *testing.T) {
 	// Only a share_key has ports share a bucket.
 	for share, same := range map[string]bool{"": false, `,"share_key":"k"`: true} {
 		b, g, svc := envoyBuilder(t, rate(share))
-		if a, z := b.envoyConnPolicies(g, svc, 80, true), b.envoyConnPolicies(g, svc, 81, true); slices.Equal(a, z) != same {
+		if a, z := b.envoyConnPolicies(g, svc, 80, true).policies, b.envoyConnPolicies(g, svc, 81, true).policies; slices.Equal(a, z) != same {
 			t.Errorf("share %q: %v and %v", share, a, z)
 		}
 		checkPolicies(t, b)

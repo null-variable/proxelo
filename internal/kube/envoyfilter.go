@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	lua "github.com/yuin/gopher-lua"
 	"github.com/yuin/gopher-lua/parse"
@@ -26,13 +27,15 @@ import (
 const envoyFiltersPath = "/apis/networking.istio.io/v1alpha3/envoyfilters"
 
 const (
-	hcmFilter      = "envoy.filters.network.http_connection_manager"
-	tcpProxyFilter = "envoy.filters.network.tcp_proxy"
-	connLimitType  = "envoy.extensions.filters.network.connection_limit.v3.ConnectionLimit"
-	connRateType   = "envoy.extensions.filters.network.local_ratelimit.v3.LocalRateLimit"
-	connRBACType   = "envoy.extensions.filters.network.rbac.v3.RBAC"
-	routerFilter   = "envoy.filters.http.router"
-	hcmType        = "envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager"
+	hcmFilter          = "envoy.filters.network.http_connection_manager"
+	tcpProxyFilter     = "envoy.filters.network.tcp_proxy"
+	connLimitType      = "envoy.extensions.filters.network.connection_limit.v3.ConnectionLimit"
+	connRateType       = "envoy.extensions.filters.network.local_ratelimit.v3.LocalRateLimit"
+	connRBACType       = "envoy.extensions.filters.network.rbac.v3.RBAC"
+	connBandwidthType  = "envoy.extensions.filters.network.tcp_bandwidth_limit.v3.TcpBandwidthLimit"
+	directResponseType = "envoy.extensions.filters.network.direct_response.v3.Config"
+	routerFilter       = "envoy.filters.http.router"
+	hcmType            = "envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager"
 	// waypointListener is the name istiod gives a waypoint's listener.
 	waypointListener = "main_internal"
 	localLimitType   = "envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit"
@@ -714,11 +717,18 @@ func (p *envoyPatch) inserts() bool {
 	return p.ApplyTo == "NETWORK_FILTER" && (op == "INSERT_FIRST" || op == "INSERT_BEFORE")
 }
 
-// envoyConnPolicies are the policies of the network filters put before the
-// connections to a port of svc. As in Envoy each port counts its own. An rbac
-// filter that cannot be converted refuses every connection.
-func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bool) []string {
-	var out []string
+// envoyConn is what network filters make of the connections to a port.
+type envoyConn struct {
+	policies []string
+	// Sent to a client instead of relaying it.
+	answer *string
+}
+
+// envoyConnPolicies are the network filters put before the connections to a
+// port of svc. As in Envoy each port counts its own. An rbac filter that
+// cannot be converted refuses every connection.
+func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bool) envoyConn {
+	var out envoyConn
 	for _, f := range b.envoyFiltersOf(g, svc) {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
@@ -726,66 +736,160 @@ func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bo
 				continue
 			}
 			on, err := p.matches(svc, port, http)
-			var spec *model.PolicySpec
-			share := ""
+			var c envoyNetwork
 			if err == nil && on {
 				value, _ := snakeKeys(p.Patch.Value).(map[string]any)
-				spec, share, err = envoyConnPolicy(value)
+				c, err = envoyNetworkFilter(value, http)
 			}
 			if err != nil {
 				b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: %v", i, err))
 			}
-			if spec == nil {
-				continue
+			if c.answer != nil {
+				// The first in the chain answers, which is the last inserted.
+				out.answer = c.answer
 			}
-			key := fmt.Sprintf("%s/%s/%d/%s:%d", f.Metadata.Namespace, f.Metadata.Name, i, svc.Metadata.key(), port)
-			name := fmt.Sprintf("mesh-connections-%s-%s-%d-%s-%d", svc.Metadata.Namespace, svc.Metadata.Name, port, f.Metadata.Name, i)
-			if share != "" {
-				// One policy is one bucket.
-				key = fmt.Sprintf("shared/%s/%s/%d", share, spec.RateLimit.Rate, spec.RateLimit.Burst)
-				name = fmt.Sprintf("mesh-connections-shared-%x", sha256.Sum256([]byte(key)))[:40]
+			var ids []string
+			for j, spec := range c.specs {
+				key := fmt.Sprintf("%s/%s/%d/%s:%d", f.Metadata.Namespace, f.Metadata.Name, i, svc.Metadata.key(), port)
+				name := fmt.Sprintf("mesh-connections-%s-%s-%d-%s-%d", svc.Metadata.Namespace, svc.Metadata.Name, port, f.Metadata.Name, i)
+				if j > 0 {
+					key, name = fmt.Sprintf("%s/%d", key, j), fmt.Sprintf("%s-%d", name, j)
+				}
+				if c.share != "" {
+					// One policy is one bucket.
+					key = fmt.Sprintf("shared/%s/%s/%d", c.share, spec.RateLimit.Rate, spec.RateLimit.Burst)
+					name = fmt.Sprintf("mesh-connections-shared-%x", sha256.Sum256([]byte(key)))[:40]
+				}
+				pol := &model.Policy{Meta: meta(model.PolicyKind, name, "policy/connections/"+key), Spec: spec}
+				b.policies[pol.ID] = pol
+				ids = append(ids, pol.ID)
 			}
-			pol := &model.Policy{Meta: meta(model.PolicyKind, name, "policy/connections/"+key), Spec: *spec}
-			b.policies[pol.ID] = pol
 			// Each goes before those already there.
-			out = slices.Insert(out, 0, pol.ID)
+			out.policies = append(ids, out.policies...)
 		}
 	}
 	return out
 }
 
-// envoyConnPolicy is the policy of a network filter, nil when it does
-// nothing, with the share_key of a local_ratelimit. An rbac filter has one
-// next to its error.
-func envoyConnPolicy(value map[string]any) (*model.PolicySpec, string, error) {
+// envoyNetwork is a converted network filter; without any of it, one that
+// does nothing.
+type envoyNetwork struct {
+	specs []model.PolicySpec
+	// The share_key of a local_ratelimit.
+	share  string
+	answer *string
+}
+
+// envoyNetworkFilter converts a network filter before connections that are
+// HTTP or relayed as they are. An rbac filter has a policy next to its error.
+func envoyNetworkFilter(value map[string]any, http bool) (envoyNetwork, error) {
+	var out envoyNetwork
 	switch typ, conf := typedConfig(value["typed_config"]); typ {
 	case connLimitType:
 		c, err := envoyConnLimit(conf)
-		if c == nil {
-			return nil, "", err
+		if c != nil {
+			out.specs = []model.PolicySpec{{Type: model.PolicyConnLimit, ConnLimit: c}}
 		}
-		return &model.PolicySpec{Type: model.PolicyConnLimit, ConnLimit: c}, "", nil
+		return out, err
 	case connRateType:
 		r, share, err := envoyConnRate(conf)
 		if err != nil {
-			err = fmt.Errorf("local_ratelimit: %w", err)
+			return out, fmt.Errorf("local_ratelimit: %w", err)
 		}
-		if r == nil {
-			return nil, "", err
+		if r != nil {
+			out.specs, out.share = []model.PolicySpec{{Type: model.PolicyRateLimit, RateLimit: r}}, share
 		}
-		return &model.PolicySpec{Type: model.PolicyRateLimit, RateLimit: r}, share, nil
+		return out, nil
 	case connRBACType:
 		z, err := envoyConnRBAC(conf)
 		if err != nil {
 			z = &model.AuthorizationPolicy{Deny: []string{"true"}}
 		}
-		if z == nil {
-			return nil, "", nil
+		if z != nil {
+			out.specs = []model.PolicySpec{{Type: model.PolicyAuthorization, Authorization: z}}
 		}
-		return &model.PolicySpec{Type: model.PolicyAuthorization, Authorization: z}, "", err
+		return out, err
+	case connBandwidthType:
+		if http {
+			return out, fmt.Errorf("tcp_bandwidth_limit is not supported on an HTTP port; the HTTP filter bandwidth_limit is")
+		}
+		var err error
+		if out.specs, err = envoyConnBandwidth(conf); err != nil {
+			return out, fmt.Errorf("tcp_bandwidth_limit: %w", err)
+		}
+		return out, nil
+	case directResponseType:
+		if http {
+			return out, fmt.Errorf("direct_response is not supported on an HTTP port")
+		}
+		var err error
+		if out.answer, err = envoyDirectResponse(conf); err != nil {
+			return out, fmt.Errorf("direct_response: %w", err)
+		}
+		return out, nil
 	default:
-		return nil, "", fmt.Errorf("network filter %q is not supported", typ)
+		return out, fmt.Errorf("network filter %q is not supported", typ)
 	}
+}
+
+// envoyConnBandwidth are the rates a tcp_bandwidth_limit filter has the
+// connections share, one for each way.
+func envoyConnBandwidth(conf map[string]any) ([]model.PolicySpec, error) {
+	if err := only(conf, "stat_prefix", "read_limit_kbps", "write_limit_kbps", "fill_interval", "runtime_enabled"); err != nil {
+		return nil, err
+	}
+	var c struct {
+		// 64-bit numbers, which JSON may quote.
+		Read    json.Number `json:"read_limit_kbps"`
+		Write   json.Number `json:"write_limit_kbps"`
+		Enabled struct {
+			Default *bool `json:"default_value"`
+		} `json:"runtime_enabled"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return nil, err
+	}
+	var out []model.PolicySpec
+	for _, l := range []struct {
+		field, shared string
+		kbps          json.Number
+	}{{"read_limit_kbps", "request", c.Read}, {"write_limit_kbps", "response", c.Write}} {
+		if l.kbps == "" {
+			continue
+		}
+		n, err := strconv.ParseUint(l.kbps.String(), 10, 40)
+		if err != nil || n == 0 {
+			return nil, fmt.Errorf("%s %s is not supported", l.field, l.kbps)
+		}
+		out = append(out, model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: fmt.Sprintf("%dk", n), Shared: l.shared}})
+	}
+	if on := c.Enabled.Default; on != nil && !*on {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// envoyDirectResponse is what a direct_response filter sends.
+func envoyDirectResponse(conf map[string]any) (*string, error) {
+	if err := only(conf, "response"); err != nil {
+		return nil, err
+	}
+	resp, _ := conf["response"].(map[string]any)
+	if err := only(resp, "inline_string", "inline_bytes"); err != nil {
+		return nil, fmt.Errorf("response: %w", err)
+	}
+	var c struct {
+		String string `json:"inline_string"`
+		Bytes  []byte `json:"inline_bytes"`
+	}
+	if err := decode(resp, &c); err != nil {
+		return nil, fmt.Errorf("response: %w", err)
+	}
+	out := cmp.Or(c.String, string(c.Bytes))
+	if !utf8.ValidString(out) {
+		return nil, fmt.Errorf("response: inline_bytes is only supported with UTF-8 text")
+	}
+	return &out, nil
 }
 
 // envoyConnRate is the bucket of a network local_ratelimit filter, from which
