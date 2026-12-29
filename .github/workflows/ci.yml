@@ -8,6 +8,9 @@ on:
     # Weekly, so a new nginx release shows up as missing directives.
     - cron: "0 3 * * 1"
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -26,6 +29,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -46,6 +51,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 2
+          persist-credentials: false
       - name: Check the PR merge against its first parent
         id: changes
         if: github.event_name == 'pull_request'
@@ -73,6 +79,8 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-go@v7
         with:
@@ -105,27 +113,36 @@ jobs:
         proxy: [main, release]
     steps:
       - uses: actions/checkout@v7
-      - name: Pick the proxy revision
-        id: ref
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "${{ matrix.proxy }}" = release ]; then
-            tag=$(gh release view -R null-variable/proxelo-proxy --json tagName -q .tagName 2>/dev/null || true)
-            echo "ref=${tag:-main}" >> "$GITHUB_OUTPUT"
-          else
-            echo "ref=main" >> "$GITHUB_OUTPUT"
-          fi
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v7
-        id: proxy
         with:
           repository: null-variable/proxelo-proxy
-          ref: ${{ steps.ref.outputs.ref }}
+          ref: refs/heads/main
           path: proxy
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the latest proxy release belongs to main
+        if: matrix.proxy == 'release'
+        working-directory: proxy
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          tag=$(gh release view -R null-variable/proxelo-proxy --json tagName -q .tagName)
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Expected a stable release tag"; exit 1; }
+          commit=$(git rev-parse --verify "refs/tags/$tag^{commit}")
+          git merge-base --is-ancestor "$commit" HEAD || { echo "Release is outside main"; exit 1; }
+          git checkout --detach "$commit"
+      - name: Identify the verified proxy build
+        id: proxy
+        run: |
+          commit=$(git -C proxy rev-parse HEAD)
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          echo "RUNNER_IMAGE=$ImageOS" >> "$GITHUB_ENV"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - run: echo "RUNNER_IMAGE=$ImageOS" >> "$GITHUB_ENV"
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         id: binary
         with:
@@ -160,11 +177,15 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/checkout@v7
         id: proxy
         with:
           repository: null-variable/proxelo-proxy
+          ref: refs/heads/main
           path: proxy
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
