@@ -29,14 +29,23 @@ func startPP() (net.Listener, error) {
 			if err != nil {
 				return
 			}
-			go func() {
-				defer c.Close()
-				c.SetDeadline(time.Now().Add(5 * time.Second))
-				io.WriteString(c, ppDescribe(bufio.NewReader(c))+"\n")
-			}()
+			go servePP(c)
 		}
 	}()
 	return ln, nil
+}
+
+func servePP(c net.Conn) {
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(5 * time.Second))
+	br := bufio.NewReader(c)
+	header := ppDescribe(br)
+	// Each stream-pp request sends one byte after the header. It may arrive
+	// separately. Closing with unread data can reset TCP and lose the reply.
+	if _, err := br.ReadByte(); err != nil {
+		return
+	}
+	io.WriteString(c, header+"\n")
 }
 
 var ppSignature = []byte("\r\n\r\n\x00\r\nQUIT\n")
