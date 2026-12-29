@@ -873,7 +873,9 @@ How Kubernetes objects map to Proxelo:
     actions `request_headers`, `remote_address` and `generic_key`. A
     `NETWORK_FILTER` patch can merge `server_name`,
     `server_header_transformation`, `via`, `max_request_headers_kb` (60 by
-    default) and, in `common_http_protocol_options`, `max_headers_count` (1000
+    default), `stream_idle_timeout` (none by default), `request_headers_timeout`
+    (a client that stops sending is disconnected, without a 408)
+    and, in `common_http_protocol_options`, `max_headers_count` (1000
     by default), `headers_with_underscores_action`, `idle_timeout`, `max_connection_duration`
     (the connection closes after the first response past it) and
     `max_requests_per_connection` into the `http_connection_manager`, and

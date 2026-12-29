@@ -208,10 +208,13 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	s.Spec.Policies = append(s.Spec.Policies, ef.policies...)
 	// Unlike nginx, a mesh limits no request body by itself; "0" is no limit.
 	ef.http.MaxBodySize = strconv.FormatUint(ef.maxBody, 10)
+	// Nor does it end requests that stand still, as Istio sets its waypoints.
+	idle := cmp.Or(ef.streamIdle, longestTimeout.String())
+	ef.http.BodyTimeout, ef.http.SendTimeout = idle, idle
 	s.Spec.HTTP, s.Spec.RequestHead = &ef.http, ef.head
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,
 		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, http1Bridge: ef.http1Bridge, sticky: ef.sticky, stickyFrom: ef.stickyFrom,
-		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom}
+		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom, idle: idle}
 	b.sites[key] = sb
 	return sb
 }

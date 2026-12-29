@@ -156,6 +156,9 @@ type siteBuild struct {
 	// adaptive is the limit on requests in progress adaptiveFrom asks for.
 	adaptive     *model.AdaptiveConcurrency
 	adaptiveFrom *envoyFilter
+	// idle is how long a request may wait for its upstream to read or send
+	// more. Empty: the proxy's default.
+	idle string
 }
 
 // transcode gives a gRPC action the site's transcoder, gRPC-Web and HTTP/1
@@ -164,6 +167,25 @@ func (s *siteBuild) transcode(a *model.Action) {
 	if (s.transcoder != nil || s.grpcWeb || s.http1Bridge != nil) && a.Type == model.ActionGrpc {
 		g := *a.Grpc
 		g.Transcoder, g.Web, g.HTTP1Bridge = s.transcoder, g.Web || s.grpcWeb, s.http1Bridge
+		a.Grpc = &g
+	}
+}
+
+// idleTimeouts gives a proxying action the site's idle timeout. It is the
+// request's, not a try's: one that ran into it is not sent again.
+func (s *siteBuild) idleTimeouts(a *model.Action) {
+	if s.idle == "" {
+		return
+	}
+	// Others may share the action.
+	if a.Proxy != nil {
+		p := *a.Proxy
+		p.Timeouts.Send, p.Timeouts.Read, p.NextUpstreamTimeout = s.idle, s.idle, s.idle
+		a.Proxy = &p
+	}
+	if a.Grpc != nil {
+		g := *a.Grpc
+		g.Timeouts.Send, g.Timeouts.Read, g.NextUpstreamTimeout = s.idle, s.idle, s.idle
 		a.Grpc = &g
 	}
 }
@@ -780,6 +802,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 		spec.Fault = s.fault
 	}
 	s.transcode(&spec.Action)
+	s.idleTimeouts(&spec.Action)
 	b.ownUpstream(s, &spec.Action, source)
 	rkey := "route/" + s.site.ID + "/" + sig + "/" + key
 	// An if block's route belongs to one route: each gets its own copy.
@@ -797,6 +820,7 @@ func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank 
 				branch.Fault = s.fault
 			}
 			s.transcode(&branch.Action)
+			s.idleTimeouts(&branch.Action)
 			b.ownUpstream(s, &branch.Action, source)
 			id, p := b.extraRoute(strings.TrimPrefix(s.site.Name, "k8s-")+"-branch", rw.If.Route+"/"+rkey, branch, source)
 			if !p.ok() {

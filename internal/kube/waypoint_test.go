@@ -101,6 +101,12 @@ func TestWaypoint(t *testing.T) {
 			case act.Grpc != nil && strings.Contains(s.Name, "9090"): // HTTP/2, by the port's name
 				up = act.Grpc.Upstream
 			}
+			// Requests may stand still, as in Istio's waypoints.
+			for _, pa := range []*model.ProxyAction{act.Proxy, grpcProxy(&act)} {
+				if want := longestTimeout.String(); pa != nil && (pa.Timeouts.Read != want || pa.Timeouts.Send != want || pa.NextUpstreamTimeout != want) {
+					t.Errorf("site %s has timeouts %+v", s.Name, pa.Timeouts)
+				}
+			}
 			// A cluster IP would lead back to the waypoint.
 			if u := ups[up]; u == nil || u.Spec.Discovery == nil || len(u.Spec.Targets) != 0 {
 				t.Errorf("site %s sends to %+v", s.Name, u)

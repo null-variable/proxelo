@@ -136,6 +136,8 @@ type envoyResult struct {
 	http model.HTTPSettings
 	// How request heads are read; nil: as for every Service.
 	head *model.RequestHead
+	// How long a request may stand still. Empty: any time.
+	streamIdle string
 }
 
 func (b *builder) warnEnvoy(f *envoyFilter, msg string) {
@@ -1029,6 +1031,9 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 	return false, fmt.Errorf("applyTo %s is not supported", p.ApplyTo)
 }
 
+// longestTimeout is the longest the proxy counts, about 49 days.
+const longestTimeout = math.MaxUint32 * time.Millisecond
+
 // envoyConnections reads what a patch of the HTTP connection manager says of
 // the connections of clients into out, and of its own name into id.
 func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity) error {
@@ -1039,7 +1044,8 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 	}
 	common, _ := conf["common_http_protocol_options"].(map[string]any)
 	if err := cmp.Or(
-		only(conf, "server_name", "server_header_transformation", "via", "max_request_headers_kb", "common_http_protocol_options", "stat_prefix"),
+		only(conf, "server_name", "server_header_transformation", "via", "max_request_headers_kb", "stream_idle_timeout",
+			"request_headers_timeout", "common_http_protocol_options", "stat_prefix"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1050,6 +1056,8 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 		Transformation string  `json:"server_header_transformation"`
 		Via            string  `json:"via"`
 		HeadersKB      *uint32 `json:"max_request_headers_kb"`
+		StreamIdle     *string `json:"stream_idle_timeout"`
+		HeadersTimeout *string `json:"request_headers_timeout"`
 		Common         struct {
 			Headers     *uint32 `json:"max_headers_count"`
 			Underscores string  `json:"headers_with_underscores_action"`
@@ -1077,8 +1085,6 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 	default:
 		return fmt.Errorf("http_connection_manager: server_header_transformation %s is not supported", t)
 	}
-	// The longest the proxy counts, about 49 days.
-	const longest = math.MaxUint32 * time.Millisecond
 	span := func(name string, v *string, zero time.Duration) (string, error) {
 		if v == nil {
 			return "", nil
@@ -1090,10 +1096,10 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 		if err != nil || d < time.Millisecond {
 			return "", fmt.Errorf("http_connection_manager: %s %q is not supported", name, *v)
 		}
-		return min(d, longest).Truncate(time.Millisecond).String(), nil
+		return min(d, longestTimeout).Truncate(time.Millisecond).String(), nil
 	}
 	// Zero turns the idle timeout off.
-	idle, err := span("idle_timeout", c.Common.Idle, longest)
+	idle, err := span("idle_timeout", c.Common.Idle, longestTimeout)
 	if err != nil {
 		return err
 	}
@@ -1101,18 +1107,31 @@ func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity)
 	if err != nil {
 		return err
 	}
+	// Zero turns these off too.
+	streamIdle, err := span("stream_idle_timeout", c.StreamIdle, longestTimeout)
+	if err != nil {
+		return err
+	}
+	headers, err := span("request_headers_timeout", c.HeadersTimeout, longestTimeout)
+	if err != nil {
+		return err
+	}
+	out.streamIdle = cmp.Or(streamIdle, out.streamIdle)
 	h.KeepaliveTimeout = cmp.Or(idle, h.KeepaliveTimeout)
 	h.KeepaliveTime = cmp.Or(duration, h.KeepaliveTime)
 	if n := c.Common.Requests; n != nil {
 		// Zero is no limit.
 		h.KeepaliveRequests = cmp.Or(*n, math.MaxUint32)
 	}
-	if c.HeadersKB != nil || c.Common.Headers != nil || c.Common.Underscores != "" {
+	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" {
 		out.head = cmp.Or(out.head, meshHead())
 	}
 	if n := c.HeadersKB; n != nil {
 		out.head.MaxSize = fmt.Sprintf("%dk", *n)
 		out.head.LineSize = out.head.MaxSize
+	}
+	if headers != "" {
+		out.head.Timeout = headers
 	}
 	if n := c.Common.Headers; n != nil {
 		out.head.MaxHeaders = *n

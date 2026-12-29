@@ -984,6 +984,9 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		`"max_request_headers_kb":96,"common_http_protocol_options":{"max_headers_count":5}`: head(func(h *model.RequestHead) {
 			h.MaxSize, h.LineSize, h.MaxHeaders = "96k", "96k", 5
 		}),
+		`"request_headers_timeout":"5s"`: head(func(h *model.RequestHead) {
+			h.Timeout = "5s"
+		}),
 		`"common_http_protocol_options":{"headers_with_underscores_action":"DROP_HEADER"}`: head(func(h *model.RequestHead) {
 			h.Underscores = false
 		}),
@@ -994,6 +997,17 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		b, g, svc := envoyBuilder(t, hcm("MERGE", conf))
 		if got := b.envoyFilters(g, svc, 80).head; !reflect.DeepEqual(got, want) || len(b.efProblems) != 0 {
 			t.Errorf("%s: head = %+v, problems %v", conf, got, b.efProblems)
+		}
+	}
+
+	for conf, want := range map[string]string{
+		`"server_name":"x"`:           "",
+		`"stream_idle_timeout":"90s"`: "1m30s",
+		`"stream_idle_timeout":"0s"`:  longestTimeout.String(),
+	} {
+		b, g, svc := envoyBuilder(t, hcm("MERGE", conf))
+		if got := b.envoyFilters(g, svc, 80).streamIdle; got != want || len(b.efProblems) != 0 {
+			t.Errorf("%s: idle = %q, problems %v", conf, got, b.efProblems)
 		}
 	}
 
@@ -1024,6 +1038,7 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		"proxy_100_continue not": hcm("MERGE", `"proxy_100_continue":true`),
 		"max_headers_count 0":    hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
 		"max_request_headers_kb": hcm("MERGE", `"max_request_headers_kb":9000`),
+		"stream_idle_timeout":    hcm("MERGE", `"stream_idle_timeout":"-1s"`),
 		"max_stream_duration":    hcm("MERGE", `"common_http_protocol_options":{"max_stream_duration":"5s"}`),
 		"max_connection_duratio": hcm("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),
 		"network filter":         strings.Replace(hcm("MERGE", `"server_name":"x"`), hcmType, "a.B", 1),
