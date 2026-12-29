@@ -197,6 +197,9 @@ type RequestHead struct {
 	Timeout string `json:"timeout,omitempty"`
 	// Header names may contain underscores.
 	Underscores bool `json:"underscores,omitempty"`
+	// Header names may have any other character HTTP allows in them, such
+	// as dots.
+	TokenNames bool `json:"tokenNames,omitempty"`
 	// False answers 400 to a header name other than letters, digits and
 	// hyphens instead of dropping the header.
 	IgnoreInvalidHeaders *bool `json:"ignoreInvalidHeaders,omitempty"`
@@ -368,6 +371,9 @@ type SiteSpec struct {
 	// knows only the connection. One they refuse is closed without an answer.
 	// Requires destinations.
 	ConnectionPolicies []string `json:"connectionPolicies,omitempty"`
+	// How request heads are read on connections to the destinations, which
+	// it requires, in place of the listener's.
+	RequestHead *RequestHead `json:"requestHead,omitempty"`
 	// Route IDs in display order. Matching priority does not depend on it.
 	Routes []string `json:"routes,omitempty"`
 	// Server-level rewrites, run before a route is chosen.

@@ -872,8 +872,9 @@ How Kubernetes objects map to Proxelo:
     istiod adds itself are not there to name. `rate_limits` of routes take the
     actions `request_headers`, `remote_address` and `generic_key`. A
     `NETWORK_FILTER` patch can merge `server_name`,
-    `server_header_transformation`, `via` and, in
-    `common_http_protocol_options`, `idle_timeout`, `max_connection_duration`
+    `server_header_transformation`, `via`, `max_request_headers_kb` (60 by
+    default) and, in `common_http_protocol_options`, `max_headers_count` (1000
+    by default), `headers_with_underscores_action`, `idle_timeout`, `max_connection_duration`
     (the connection closes after the first response past it) and
     `max_requests_per_connection` into the `http_connection_manager`, and
     `INSERT_FIRST` or `INSERT_BEFORE` can put `connection_limit`,

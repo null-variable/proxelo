@@ -86,7 +86,14 @@ func (b *builder) waypointListener(g *gateway, ls gatewayListener) (*model.Liste
 	}
 	l.Spec.Address = netJoin(host, ls.Port)
 	l.Spec.ProxyProtocol = true
+	l.Spec.RequestHead = meshHead()
 	return l, problem{}
+}
+
+// meshHead is how a waypoint reads request heads: as Envoy, not nginx, with
+// any name HTTP allows and up to 60 KiB, in one header too.
+func meshHead() *model.RequestHead {
+	return &model.RequestHead{Underscores: true, TokenNames: true, MaxSize: "60k", LineSize: "60k"}
 }
 
 // waypointOf is the "namespace/name" of the waypoint a Service uses, by its
@@ -201,7 +208,7 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	s.Spec.Policies = append(s.Spec.Policies, ef.policies...)
 	// Unlike nginx, a mesh limits no request body by itself; "0" is no limit.
 	ef.http.MaxBodySize = strconv.FormatUint(ef.maxBody, 10)
-	s.Spec.HTTP = &ef.http
+	s.Spec.HTTP, s.Spec.RequestHead = &ef.http, ef.head
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,
 		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, http1Bridge: ef.http1Bridge, sticky: ef.sticky, stickyFrom: ef.stickyFrom,
 		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom}

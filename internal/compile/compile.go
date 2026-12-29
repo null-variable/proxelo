@@ -197,6 +197,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		}
 		out.Destinations = s.Spec.Destinations
 		out.SourceNamespace = s.Spec.SourceNamespace
+		out.Head = requestHead(s.Spec.RequestHead)
 		if len(s.Spec.Destinations) > 0 {
 			for i, id := range s.Spec.Listeners {
 				if li, ok := listeners.pos[id]; ok && !listeners.items[li].Spec.ProxyProtocol {
@@ -593,6 +594,7 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 		MaxHeaders:  h.MaxHeaders,
 		TimeoutMs:   millis(h.Timeout),
 		Underscores: h.Underscores,
+		TokenNames:  h.TokenNames,
 		StrictNames: h.IgnoreInvalidHeaders != nil && !*h.IgnoreInvalidHeaders,
 		KeepSlashes: h.MergeSlashes != nil && !*h.MergeSlashes,
 	}

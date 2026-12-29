@@ -134,6 +134,8 @@ type envoyResult struct {
 	maxBody uint64
 	// How long connections of clients last.
 	http model.HTTPSettings
+	// How request heads are read; nil: as for every Service.
+	head *model.RequestHead
 }
 
 func (b *builder) warnEnvoy(f *envoyFilter, msg string) {
@@ -270,7 +272,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			}
 			if p.ApplyTo == "NETWORK_FILTER" {
 				before := ident
-				warn(envoyConnections(value, &out.http, &ident))
+				warn(envoyConnections(value, &out, &ident))
 				if ident != before {
 					identFrom = f
 				}
@@ -1028,31 +1030,47 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 }
 
 // envoyConnections reads what a patch of the HTTP connection manager says of
-// the connections of clients into h, and of its own name into id.
-func envoyConnections(value map[string]any, h *model.HTTPSettings, id *envoyIdentity) error {
+// the connections of clients into out, and of its own name into id.
+func envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity) error {
+	h := &out.http
 	typ, conf := typedConfig(value["typed_config"])
 	if typ != hcmType {
 		return fmt.Errorf("network filter %q is not supported", typ)
 	}
 	common, _ := conf["common_http_protocol_options"].(map[string]any)
 	if err := cmp.Or(
-		only(conf, "server_name", "server_header_transformation", "via", "common_http_protocol_options", "stat_prefix"),
-		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection"),
+		only(conf, "server_name", "server_header_transformation", "via", "max_request_headers_kb", "common_http_protocol_options", "stat_prefix"),
+		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection",
+			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
 		return fmt.Errorf("http_connection_manager: %w", err)
 	}
 	var c struct {
-		Server         string `json:"server_name"`
-		Transformation string `json:"server_header_transformation"`
-		Via            string `json:"via"`
+		Server         string  `json:"server_name"`
+		Transformation string  `json:"server_header_transformation"`
+		Via            string  `json:"via"`
+		HeadersKB      *uint32 `json:"max_request_headers_kb"`
 		Common         struct {
-			Idle     *string `json:"idle_timeout"`
-			Duration *string `json:"max_connection_duration"`
-			Requests *uint32 `json:"max_requests_per_connection"`
+			Headers     *uint32 `json:"max_headers_count"`
+			Underscores string  `json:"headers_with_underscores_action"`
+			Idle        *string `json:"idle_timeout"`
+			Duration    *string `json:"max_connection_duration"`
+			Requests    *uint32 `json:"max_requests_per_connection"`
 		} `json:"common_http_protocol_options"`
 	}
 	if err := decode(conf, &c); err != nil {
 		return fmt.Errorf("http_connection_manager: %w", err)
+	}
+	if n := c.HeadersKB; n != nil && (*n == 0 || *n > 8192) {
+		return fmt.Errorf("http_connection_manager: max_request_headers_kb %d is not supported", *n)
+	}
+	if n := c.Common.Headers; n != nil && *n == 0 {
+		return fmt.Errorf("http_connection_manager: max_headers_count 0 is not supported")
+	}
+	switch a := c.Common.Underscores; a {
+	case "", "ALLOW", "REJECT_REQUEST", "DROP_HEADER":
+	default:
+		return fmt.Errorf("http_connection_manager: headers_with_underscores_action %s is not supported", a)
 	}
 	switch t := c.Transformation; t {
 	case "", "OVERWRITE", "APPEND_IF_ABSENT", "PASS_THROUGH":
@@ -1088,6 +1106,22 @@ func envoyConnections(value map[string]any, h *model.HTTPSettings, id *envoyIden
 	if n := c.Common.Requests; n != nil {
 		// Zero is no limit.
 		h.KeepaliveRequests = cmp.Or(*n, math.MaxUint32)
+	}
+	if c.HeadersKB != nil || c.Common.Headers != nil || c.Common.Underscores != "" {
+		out.head = cmp.Or(out.head, meshHead())
+	}
+	if n := c.HeadersKB; n != nil {
+		out.head.MaxSize = fmt.Sprintf("%dk", *n)
+		out.head.LineSize = out.head.MaxSize
+	}
+	if n := c.Common.Headers; n != nil {
+		out.head.MaxHeaders = *n
+	}
+	if a := c.Common.Underscores; a != "" {
+		out.head.Underscores, out.head.IgnoreInvalidHeaders = a == "ALLOW", nil
+		if a == "REJECT_REQUEST" {
+			out.head.IgnoreInvalidHeaders = new(bool)
+		}
 	}
 	id.server = cmp.Or(c.Server, id.server)
 	id.transformation = cmp.Or(c.Transformation, id.transformation)

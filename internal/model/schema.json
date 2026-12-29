@@ -4743,6 +4743,10 @@
           "type": "string",
           "description": "Between two reads of the head. Empty: 60s."
         },
+        "tokenNames": {
+          "type": "boolean",
+          "description": "Header names may have any other character HTTP allows in them, such as dots."
+        },
         "underscores": {
           "type": "boolean",
           "description": "Header names may contain underscores."
@@ -4755,6 +4759,7 @@
         "maxHeaders",
         "timeout",
         "underscores",
+        "tokenNames",
         "ignoreInvalidHeaders",
         "mergeSlashes"
       ]
@@ -5246,6 +5251,11 @@
           "type": "boolean",
           "description": "Fail TLS handshakes for the site's names with unrecognized_name (nginx ssl_reject_handshake). On a listener's default site it covers handshakes without SNI and names no site serves."
         },
+        "requestHead": {
+          "$ref": "#/$defs/RequestHead",
+          "description": "How request heads are read on connections to the destinations, which it requires, in place of the listener's.",
+          "x-nullable": true
+        },
         "return": {
           "$ref": "#/$defs/ReturnAction",
           "description": "Server-level return, after Rewrite.",
@@ -5277,6 +5287,7 @@
         "destinations",
         "sourceNamespace",
         "connectionPolicies",
+        "requestHead",
         "routes",
         "rewrite",
         "return",

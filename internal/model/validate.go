@@ -2119,6 +2119,10 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 		es.add("spec.connectionPolicies", "requires destinations")
 	}
 	checkIDs(es, "spec.connectionPolicies", s.ConnectionPolicies)
+	if s.RequestHead != nil && len(s.Destinations) == 0 {
+		es.add("spec.requestHead", "requires destinations")
+	}
+	s.RequestHead.validate(es, "spec.requestHead")
 	checkIDs(es, "spec.routes", s.Routes)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)
 	checkNoIfRoutes(es, "spec.rewrite", s.Rewrite)

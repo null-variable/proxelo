@@ -973,6 +973,30 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		t.Errorf("without limits: %+v, problems %v", h, b.efProblems)
 	}
 
+	// How heads are read, on top of what every Service has.
+	head := func(change func(h *model.RequestHead)) *model.RequestHead {
+		h := meshHead()
+		change(h)
+		return h
+	}
+	for conf, want := range map[string]*model.RequestHead{
+		`"server_name":"x"`: nil,
+		`"max_request_headers_kb":96,"common_http_protocol_options":{"max_headers_count":5}`: head(func(h *model.RequestHead) {
+			h.MaxSize, h.LineSize, h.MaxHeaders = "96k", "96k", 5
+		}),
+		`"common_http_protocol_options":{"headers_with_underscores_action":"DROP_HEADER"}`: head(func(h *model.RequestHead) {
+			h.Underscores = false
+		}),
+		`"common_http_protocol_options":{"headers_with_underscores_action":"REJECT_REQUEST"}`: head(func(h *model.RequestHead) {
+			h.Underscores, h.IgnoreInvalidHeaders = false, new(bool)
+		}),
+	} {
+		b, g, svc := envoyBuilder(t, hcm("MERGE", conf))
+		if got := b.envoyFilters(g, svc, 80).head; !reflect.DeepEqual(got, want) || len(b.efProblems) != 0 {
+			t.Errorf("%s: head = %+v, problems %v", conf, got, b.efProblems)
+		}
+	}
+
 	upstream := map[string]string{"Server": "$upstream_http_server"}
 	via := []model.HeaderValue{{Name: "Via", Value: "1.1 wp"}}
 	for conf, want := range map[string]model.HeadersPolicy{
@@ -998,7 +1022,9 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		"needs a server_name":    hcm("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
 		"transformation X is":    hcm("MERGE", `"server_header_transformation":"X"`),
 		"proxy_100_continue not": hcm("MERGE", `"proxy_100_continue":true`),
-		"max_headers_count not":  hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":5}`),
+		"max_headers_count 0":    hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
+		"max_request_headers_kb": hcm("MERGE", `"max_request_headers_kb":9000`),
+		"max_stream_duration":    hcm("MERGE", `"common_http_protocol_options":{"max_stream_duration":"5s"}`),
 		"max_connection_duratio": hcm("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),
 		"network filter":         strings.Replace(hcm("MERGE", `"server_name":"x"`), hcmType, "a.B", 1),
 	} {
