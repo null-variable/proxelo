@@ -871,7 +871,8 @@ How Kubernetes objects map to Proxelo:
     merged by the name of another patch's filter or the router's; the filters
     istiod adds itself are not there to name. `rate_limits` of routes take the
     actions `request_headers`, `remote_address` and `generic_key`. A
-    `NETWORK_FILTER` patch can merge `server_name` and, in
+    `NETWORK_FILTER` patch can merge `server_name`,
+    `server_header_transformation`, `via` and, in
     `common_http_protocol_options`, `idle_timeout`, `max_connection_duration`
     (the connection closes after the first response past it) and
     `max_requests_per_connection` into the `http_connection_manager`, and

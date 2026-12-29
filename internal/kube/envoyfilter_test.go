@@ -973,10 +973,31 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		t.Errorf("without limits: %+v, problems %v", h, b.efProblems)
 	}
 
+	upstream := map[string]string{"Server": "$upstream_http_server"}
+	via := []model.HeaderValue{{Name: "Via", Value: "1.1 wp"}}
+	for conf, want := range map[string]model.HeadersPolicy{
+		`"server_header_transformation":"PASS_THROUGH","server_name":"x"`: {Response: model.HeaderOps{Always: true, Set: upstream}},
+		`"server_header_transformation":"APPEND_IF_ABSENT","server_name":"x"`: {Response: model.HeaderOps{Always: true, Set: upstream,
+			Add: []model.HeaderValue{{Name: "Server", Value: "x", When: "absent"}}}},
+		`"via":"1.1 wp"`: {Request: model.HeaderOps{Add: via}, Response: model.HeaderOps{Always: true, Add: via}},
+	} {
+		b, g, svc := envoyBuilder(t, hcm("MERGE", conf))
+		r := b.envoyFilters(g, svc, 80)
+		if len(r.policies) != 1 || len(b.efProblems) != 0 {
+			t.Errorf("%s: policies %v, problems %v", conf, r.policies, b.efProblems)
+			continue
+		}
+		if got := b.policies[r.policies[0]].Spec.Headers; !reflect.DeepEqual(*got, want) {
+			t.Errorf("%s: %+v", conf, *got)
+		}
+		checkPolicies(t, b)
+	}
+
 	for want, patch := range map[string]string{
 		"operation REMOVE":       hcm("REMOVE", `"server_name":"x"`),
-		"PASS_THROUGH is not":    hcm("MERGE", `"server_header_transformation":"PASS_THROUGH"`),
-		"via not supported":      hcm("MERGE", `"via":"x"`),
+		"needs a server_name":    hcm("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
+		"transformation X is":    hcm("MERGE", `"server_header_transformation":"X"`),
+		"proxy_100_continue not": hcm("MERGE", `"proxy_100_continue":true`),
 		"max_headers_count not":  hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":5}`),
 		"max_connection_duratio": hcm("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),
 		"network filter":         strings.Replace(hcm("MERGE", `"server_name":"x"`), hcmType, "a.B", 1),

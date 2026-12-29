@@ -172,8 +172,8 @@ func (b *builder) envoyFiltersOf(g *gateway, svc service) []*envoyFilter {
 func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult {
 	fs := b.envoyFiltersOf(g, svc)
 	var out envoyResult
-	var server string
-	var serverFrom *envoyFilter
+	var ident envoyIdentity
+	var identFrom *envoyFilter
 	var headers model.HeadersPolicy
 	// A route's local_ratelimit settings replace those of the filter, and
 	// do nothing without it.
@@ -269,10 +269,10 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				continue
 			}
 			if p.ApplyTo == "NETWORK_FILTER" {
-				name, err := envoyConnections(value, &out.http)
-				warn(err)
-				if name != "" {
-					server, serverFrom = name, f
+				before := ident
+				warn(envoyConnections(value, &out.http, &ident))
+				if ident != before {
+					identFrom = f
 				}
 				continue
 			}
@@ -695,17 +695,12 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 	}
 	mutate("mutate-response", after)
-	// Envoy sets it last, whatever the filters did.
-	if server != "" {
-		// A plain string: its % starts no variable.
-		v, err := b.envoyValue(strings.ReplaceAll(server, "%", "%%"))
-		if err == nil {
-			err = add("server", model.PolicySpec{Type: model.PolicyHeaders, Headers: &model.HeadersPolicy{
-				Response: model.HeaderOps{Set: map[string]string{"Server": v}, Always: true},
-			}})
-		}
-		if err != nil {
-			b.warnEnvoy(serverFrom, "server_name: "+err.Error())
+	// Envoy sets them last, whatever the filters did.
+	if h, err := b.envoyIdentity(ident); err != nil {
+		b.warnEnvoy(identFrom, "http_connection_manager: "+err.Error())
+	} else if h != nil {
+		if err := add("server", model.PolicySpec{Type: model.PolicyHeaders, Headers: h}); err != nil {
+			b.warnEnvoy(identFrom, "http_connection_manager: "+err.Error())
 		}
 	}
 	return out
@@ -1033,22 +1028,23 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 }
 
 // envoyConnections reads what a patch of the HTTP connection manager says of
-// the connections of clients into h, and returns its server_name.
-func envoyConnections(value map[string]any, h *model.HTTPSettings) (string, error) {
+// the connections of clients into h, and of its own name into id.
+func envoyConnections(value map[string]any, h *model.HTTPSettings, id *envoyIdentity) error {
 	typ, conf := typedConfig(value["typed_config"])
 	if typ != hcmType {
-		return "", fmt.Errorf("network filter %q is not supported", typ)
+		return fmt.Errorf("network filter %q is not supported", typ)
 	}
 	common, _ := conf["common_http_protocol_options"].(map[string]any)
 	if err := cmp.Or(
-		only(conf, "server_name", "server_header_transformation", "common_http_protocol_options", "stat_prefix"),
+		only(conf, "server_name", "server_header_transformation", "via", "common_http_protocol_options", "stat_prefix"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection"),
 	); err != nil {
-		return "", fmt.Errorf("http_connection_manager: %w", err)
+		return fmt.Errorf("http_connection_manager: %w", err)
 	}
 	var c struct {
 		Server         string `json:"server_name"`
 		Transformation string `json:"server_header_transformation"`
+		Via            string `json:"via"`
 		Common         struct {
 			Idle     *string `json:"idle_timeout"`
 			Duration *string `json:"max_connection_duration"`
@@ -1056,10 +1052,12 @@ func envoyConnections(value map[string]any, h *model.HTTPSettings) (string, erro
 		} `json:"common_http_protocol_options"`
 	}
 	if err := decode(conf, &c); err != nil {
-		return "", fmt.Errorf("http_connection_manager: %w", err)
+		return fmt.Errorf("http_connection_manager: %w", err)
 	}
-	if t := c.Transformation; t != "" && t != "OVERWRITE" {
-		return "", fmt.Errorf("http_connection_manager: server_header_transformation %s is not supported", t)
+	switch t := c.Transformation; t {
+	case "", "OVERWRITE", "APPEND_IF_ABSENT", "PASS_THROUGH":
+	default:
+		return fmt.Errorf("http_connection_manager: server_header_transformation %s is not supported", t)
 	}
 	// The longest the proxy counts, about 49 days.
 	const longest = math.MaxUint32 * time.Millisecond
@@ -1079,11 +1077,11 @@ func envoyConnections(value map[string]any, h *model.HTTPSettings) (string, erro
 	// Zero turns the idle timeout off.
 	idle, err := span("idle_timeout", c.Common.Idle, longest)
 	if err != nil {
-		return "", err
+		return err
 	}
 	duration, err := span("max_connection_duration", c.Common.Duration, 0)
 	if err != nil {
-		return "", err
+		return err
 	}
 	h.KeepaliveTimeout = cmp.Or(idle, h.KeepaliveTimeout)
 	h.KeepaliveTime = cmp.Or(duration, h.KeepaliveTime)
@@ -1091,7 +1089,52 @@ func envoyConnections(value map[string]any, h *model.HTTPSettings) (string, erro
 		// Zero is no limit.
 		h.KeepaliveRequests = cmp.Or(*n, math.MaxUint32)
 	}
-	return c.Server, nil
+	id.server = cmp.Or(c.Server, id.server)
+	id.transformation = cmp.Or(c.Transformation, id.transformation)
+	id.via = cmp.Or(c.Via, id.via)
+	return nil
+}
+
+// envoyIdentity is how the connection manager names itself in messages.
+type envoyIdentity struct {
+	server, transformation, via string
+}
+
+// envoyIdentity are the headers for id; nil when it asks for none.
+func (b *builder) envoyIdentity(id envoyIdentity) (*model.HeadersPolicy, error) {
+	h := &model.HeadersPolicy{Response: model.HeaderOps{Always: true}}
+	// Plain strings: their % starts no variable.
+	server, err := b.envoyValue(strings.ReplaceAll(id.server, "%", "%%"))
+	if err != nil {
+		return nil, fmt.Errorf("server_name: %w", err)
+	}
+	via, err := b.envoyValue(strings.ReplaceAll(id.via, "%", "%%"))
+	if err != nil {
+		return nil, fmt.Errorf("via: %w", err)
+	}
+	switch id.transformation {
+	case "APPEND_IF_ABSENT":
+		if server == "" {
+			return nil, fmt.Errorf("server_header_transformation APPEND_IF_ABSENT needs a server_name")
+		}
+		h.Response.Add = []model.HeaderValue{{Name: "Server", Value: server, When: "absent"}}
+		fallthrough
+	case "PASS_THROUGH":
+		// In place of the proxy's own; not sent when the upstream has none.
+		h.Response.Set = map[string]string{"Server": "$upstream_http_server"}
+	default:
+		if server != "" {
+			h.Response.Set = map[string]string{"Server": server}
+		}
+	}
+	if via != "" {
+		h.Request.Add = []model.HeaderValue{{Name: "Via", Value: via}}
+		h.Response.Add = append(h.Response.Add, h.Request.Add...)
+	}
+	if h.Response.Set == nil && via == "" {
+		return nil, nil
+	}
+	return h, nil
 }
 
 // envoyEntry is an HTTP filter of a chain and the patch it is from; the
