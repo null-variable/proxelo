@@ -1045,7 +1045,8 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	common, _ := conf["common_http_protocol_options"].(map[string]any)
 	if err := cmp.Or(
 		only(conf, "server_name", "server_header_transformation", "via", "max_request_headers_kb", "stream_idle_timeout",
-			"request_headers_timeout", "normalize_path", "merge_slashes", "path_with_escaped_slashes_action", "common_http_protocol_options", "stat_prefix"),
+			"request_headers_timeout", "normalize_path", "merge_slashes", "path_with_escaped_slashes_action",
+			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response", "common_http_protocol_options", "stat_prefix"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1060,6 +1061,8 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		Normalize      *bool   `json:"normalize_path"`
 		Merge          *bool   `json:"merge_slashes"`
 		Escaped        string  `json:"path_with_escaped_slashes_action"`
+		RequestID      *bool   `json:"generate_request_id"`
+		AnswerID       *bool   `json:"always_set_request_id_in_response"`
 		HeadersTimeout *string `json:"request_headers_timeout"`
 		Common         struct {
 			Headers     *uint32 `json:"max_headers_count"`
@@ -1132,11 +1135,16 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		h.KeepaliveRequests = cmp.Or(*n, math.MaxUint32)
 	}
 	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" ||
-		c.Normalize != nil || c.Merge != nil || c.Escaped != "" {
+		c.Normalize != nil || c.Merge != nil || c.Escaped != "" || c.RequestID != nil {
 		out.head = cmp.Or(out.head, b.meshHead())
 	}
 	if n := c.Normalize; n != nil {
 		out.head.NormalizePath = *n
+	}
+	// preserve_external_request_id changes nothing: a waypoint is no edge
+	// proxy, so it always keeps the ID a request has.
+	if g := c.RequestID; g != nil {
+		out.head.GenerateRequestID = *g
 	}
 	if m := c.Merge; m != nil {
 		mergeSlashes(out.head, *m)
@@ -1163,12 +1171,17 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	id.server = cmp.Or(c.Server, id.server)
 	id.transformation = cmp.Or(c.Transformation, id.transformation)
 	id.via = cmp.Or(c.Via, id.via)
+	if a := c.AnswerID; a != nil {
+		id.requestID = *a
+	}
 	return nil
 }
 
 // envoyIdentity is how the connection manager names itself in messages.
 type envoyIdentity struct {
 	server, transformation, via string
+	// Responses tell the X-Request-Id of the request.
+	requestID bool
 }
 
 // envoyIdentity are the headers for id; nil when it asks for none.
@@ -1201,6 +1214,12 @@ func (b *builder) envoyIdentity(id envoyIdentity) (*model.HeadersPolicy, error) 
 	if via != "" {
 		h.Request.Add = []model.HeaderValue{{Name: "Via", Value: via}}
 		h.Response.Add = append(h.Response.Add, h.Request.Add...)
+	}
+	if id.requestID {
+		if h.Response.Set == nil {
+			h.Response.Set = map[string]string{}
+		}
+		h.Response.Set["X-Request-Id"] = "$http_x_request_id"
 	}
 	if h.Response.Set == nil && via == "" {
 		return nil, nil

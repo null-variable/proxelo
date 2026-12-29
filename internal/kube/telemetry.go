@@ -98,6 +98,11 @@ type meshConfig struct {
 		Tracing       []string `json:"tracing"`
 	} `json:"defaultProviders"`
 	DefaultConfig struct {
+		ProxyHeaders struct {
+			RequestID struct {
+				Disabled bool `json:"disabled"`
+			} `json:"requestId"`
+		} `json:"proxyHeaders"`
 		Tracing struct {
 			Sampling float64 `json:"sampling"`
 		} `json:"tracing"`

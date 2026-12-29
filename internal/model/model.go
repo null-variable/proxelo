@@ -208,6 +208,9 @@ type RequestHead struct {
 	MergeTargetSlashes bool `json:"mergeTargetSlashes,omitempty"`
 	// Decodes %2F and %5C in the request's path, before the other two.
 	UnescapeSlashes bool `json:"unescapeSlashes,omitempty"`
+	// Gives a request without an X-Request-Id header one with a random UUID,
+	// for logs, policies and upstreams alike.
+	GenerateRequestID bool `json:"generateRequestId,omitempty"`
 	// False answers 400 to a header name other than letters, digits and
 	// hyphens instead of dropping the header.
 	IgnoreInvalidHeaders *bool `json:"ignoreInvalidHeaders,omitempty"`

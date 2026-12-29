@@ -598,6 +598,7 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 		NormalizePath:      h.NormalizePath,
 		MergeTargetSlashes: h.MergeTargetSlashes,
 		UnescapeSlashes:    h.UnescapeSlashes,
+		GenerateRequestId:  h.GenerateRequestID,
 		StrictNames:        h.IgnoreInvalidHeaders != nil && !*h.IgnoreInvalidHeaders,
 		KeepSlashes:        h.MergeSlashes != nil && !*h.MergeSlashes,
 	}

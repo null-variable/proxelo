@@ -97,6 +97,7 @@ func (b *builder) meshHead() *model.RequestHead {
 	h := &model.RequestHead{Underscores: true, TokenNames: true, MaxSize: "60k", LineSize: "60k"}
 	mode := b.w.mesh.PathNormalization.Normalization
 	h.NormalizePath = mode != "NONE"
+	h.GenerateRequestID = !b.w.mesh.DefaultConfig.ProxyHeaders.RequestID.Disabled
 	h.UnescapeSlashes = mode == "DECODE_AND_MERGE_SLASHES"
 	mergeSlashes(h, h.UnescapeSlashes || mode == "MERGE_SLASHES")
 	return h

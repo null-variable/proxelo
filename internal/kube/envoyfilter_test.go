@@ -988,6 +988,9 @@ func TestEnvoyConnectionManager(t *testing.T) {
 			h.NormalizePath, h.UnescapeSlashes = false, true
 			mergeSlashes(h, true)
 		}),
+		`"generate_request_id":false`: head(func(h *model.RequestHead) {
+			h.GenerateRequestID = false
+		}),
 		`"request_headers_timeout":"5s"`: head(func(h *model.RequestHead) {
 			h.Timeout = "5s"
 		}),
@@ -1013,6 +1016,15 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		if got := b.envoyFilters(g, svc, 80).streamIdle; got != want || len(b.efProblems) != 0 {
 			t.Errorf("%s: idle = %q, problems %v", conf, got, b.efProblems)
 		}
+	}
+
+	b, g, svc = envoyBuilder(t, hcm("MERGE", `"always_set_request_id_in_response":true,"preserve_external_request_id":true`))
+	r = b.envoyFilters(g, svc, 80)
+	if len(r.policies) != 1 || len(b.efProblems) != 0 {
+		t.Fatalf("policies %v, problems %v", r.policies, b.efProblems)
+	}
+	if o := b.policies[r.policies[0]].Spec.Headers.Response; o.Set["X-Request-Id"] != "$http_x_request_id" || !o.Always {
+		t.Errorf("response = %+v", o)
 	}
 
 	upstream := map[string]string{"Server": "$upstream_http_server"}

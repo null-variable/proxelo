@@ -165,6 +165,22 @@ func TestWaypointShared(t *testing.T) {
 	}
 }
 
+// TestMeshRequestID: requests get an ID unless the mesh turns that off.
+func TestMeshRequestID(t *testing.T) {
+	for conf, want := range map[string]bool{
+		"{}": true,
+		"defaultConfig: {proxyHeaders: {requestId: {disabled: true}}}": false,
+	} {
+		m, err := parseMeshConfig(conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := (&builder{w: &world{mesh: m}}).meshHead().GenerateRequestID; got != want {
+			t.Errorf("%s: %v", conf, got)
+		}
+	}
+}
+
 // TestMeshPaths: istiod's pathNormalization, BASE unless set.
 func TestMeshPaths(t *testing.T) {
 	for conf, want := range map[string][3]bool{

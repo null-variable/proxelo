@@ -4716,6 +4716,10 @@
           "type": "string",
           "description": "First read buffer, a size such as \"1k\". Empty: 1k."
         },
+        "generateRequestId": {
+          "type": "boolean",
+          "description": "Gives a request without an X-Request-Id header one with a random UUID, for logs, policies and upstreams alike."
+        },
         "ignoreInvalidHeaders": {
           "type": "boolean",
           "description": "False answers 400 to a header name other than letters, digits and hyphens instead of dropping the header.",
@@ -4775,6 +4779,7 @@
         "normalizePath",
         "mergeTargetSlashes",
         "unescapeSlashes",
+        "generateRequestId",
         "ignoreInvalidHeaders",
         "mergeSlashes"
       ]
