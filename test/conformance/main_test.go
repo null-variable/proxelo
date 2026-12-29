@@ -3,15 +3,35 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/null-variable/proxelo/internal/compile"
 	"github.com/null-variable/proxelo/internal/model"
 	"github.com/null-variable/proxelo/test/conformance/coverage"
 )
+
+func TestProxyHeaderSeparatePayload(t *testing.T) {
+	client, server := net.Pipe()
+	defer client.Close()
+	client.SetDeadline(time.Now().Add(5 * time.Second))
+	go servePP(server)
+	// A synchronous pipe forces the header and payload into distinct reads.
+	for _, part := range []string{"PROXY TCP4 127.0.0.1 127.0.0.1 1234 18476\r\n", "x"} {
+		if _, err := io.WriteString(client, part); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reply, err := io.ReadAll(client)
+	if err != nil || string(reply) != "PROXY TCP4 127.0.0.1 127.0.0.1 port 18476\n" {
+		t.Fatalf("reply = %q, err = %v", reply, err)
+	}
+}
 
 // Every case loads, names known directives and compiles, without Docker or
 // a proxy binary.
