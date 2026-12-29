@@ -588,19 +588,23 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 		return nil
 	}
 	return &snapshotv1.RequestHead{
-		BufferSize:         uint32(size(h.BufferSize)),
-		MaxSize:            uint32(size(h.MaxSize)),
-		LineSize:           uint32(size(h.LineSize)),
-		MaxHeaders:         h.MaxHeaders,
-		TimeoutMs:          millis(h.Timeout),
-		Underscores:        h.Underscores,
-		TokenNames:         h.TokenNames,
-		NormalizePath:      h.NormalizePath,
-		MergeTargetSlashes: h.MergeTargetSlashes,
-		UnescapeSlashes:    h.UnescapeSlashes,
-		GenerateRequestId:  h.GenerateRequestID,
-		StrictNames:        h.IgnoreInvalidHeaders != nil && !*h.IgnoreInvalidHeaders,
-		KeepSlashes:        h.MergeSlashes != nil && !*h.MergeSlashes,
+		BufferSize:            uint32(size(h.BufferSize)),
+		MaxSize:               uint32(size(h.MaxSize)),
+		LineSize:              uint32(size(h.LineSize)),
+		MaxHeaders:            h.MaxHeaders,
+		TimeoutMs:             millis(h.Timeout),
+		Underscores:           h.Underscores,
+		TokenNames:            h.TokenNames,
+		NormalizePath:         h.NormalizePath,
+		MergeTargetSlashes:    h.MergeTargetSlashes,
+		UnescapeSlashes:       h.UnescapeSlashes,
+		GenerateRequestId:     h.GenerateRequestID,
+		StripHostDot:          h.StripHostDot,
+		StripHostPort:         h.StripHostPort == "any",
+		StripMatchingHostPort: h.StripHostPort == "matching",
+		RequestTimeoutMs:      millis(h.RequestTimeout),
+		StrictNames:           h.IgnoreInvalidHeaders != nil && !*h.IgnoreInvalidHeaders,
+		KeepSlashes:           h.MergeSlashes != nil && !*h.MergeSlashes,
 	}
 }
 

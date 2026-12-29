@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"maps"
 	"math"
 	"regexp"
@@ -141,6 +142,11 @@ type envoyResult struct {
 }
 
 func (b *builder) warnEnvoy(f *envoyFilter, msg string) {
+	if f == nil {
+		// Of the mesh's configuration, which has no status to tell it in.
+		slog.Warn("mesh configuration", "problem", msg)
+		return
+	}
 	key := f.Metadata.key()
 	if !strings.Contains(b.efProblems[key], msg) {
 		b.efProblems[key] = strings.Trim(b.efProblems[key]+"; "+msg, "; ")
@@ -176,7 +182,7 @@ func (b *builder) envoyFiltersOf(g *gateway, svc service) []*envoyFilter {
 func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult {
 	fs := b.envoyFiltersOf(g, svc)
 	var out envoyResult
-	var ident envoyIdentity
+	ident := b.meshIdentity(port)
 	var identFrom *envoyFilter
 	var headers model.HeadersPolicy
 	// A route's local_ratelimit settings replace those of the filter, and
@@ -1046,7 +1052,8 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if err := cmp.Or(
 		only(conf, "server_name", "server_header_transformation", "via", "max_request_headers_kb", "stream_idle_timeout",
 			"request_headers_timeout", "normalize_path", "merge_slashes", "path_with_escaped_slashes_action",
-			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response", "common_http_protocol_options", "stat_prefix"),
+			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response",
+			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port", "common_http_protocol_options", "stat_prefix"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1063,6 +1070,11 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		Escaped        string  `json:"path_with_escaped_slashes_action"`
 		RequestID      *bool   `json:"generate_request_id"`
 		AnswerID       *bool   `json:"always_set_request_id_in_response"`
+		StripMatching  *bool   `json:"strip_matching_host_port"`
+		StripAny       *bool   `json:"strip_any_host_port"`
+		StripDot       *bool   `json:"strip_trailing_host_dot"`
+		RequestTimeout *string `json:"request_timeout"`
+		ForwardedPort  *bool   `json:"append_x_forwarded_port"`
 		HeadersTimeout *string `json:"request_headers_timeout"`
 		Common         struct {
 			Headers     *uint32 `json:"max_headers_count"`
@@ -1127,6 +1139,28 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if err != nil {
 		return err
 	}
+	whole, err := span("request_timeout", c.RequestTimeout, longestTimeout)
+	if err != nil {
+		return err
+	}
+	port := ""
+	if out.head != nil {
+		port = out.head.StripHostPort
+	}
+	for _, m := range []struct {
+		mode string
+		on   *bool
+	}{{"matching", c.StripMatching}, {"any", c.StripAny}} {
+		switch {
+		case m.on == nil:
+		case !*m.on && port == m.mode:
+			port = ""
+		case *m.on && port != "" && port != m.mode:
+			return fmt.Errorf("http_connection_manager: only one of strip_matching_host_port and strip_any_host_port can be set")
+		case *m.on:
+			port = m.mode
+		}
+	}
 	out.streamIdle = cmp.Or(streamIdle, out.streamIdle)
 	h.KeepaliveTimeout = cmp.Or(idle, h.KeepaliveTimeout)
 	h.KeepaliveTime = cmp.Or(duration, h.KeepaliveTime)
@@ -1135,8 +1169,16 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		h.KeepaliveRequests = cmp.Or(*n, math.MaxUint32)
 	}
 	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" ||
-		c.Normalize != nil || c.Merge != nil || c.Escaped != "" || c.RequestID != nil {
+		c.Normalize != nil || c.Merge != nil || c.Escaped != "" || c.RequestID != nil ||
+		c.StripMatching != nil || c.StripAny != nil || c.StripDot != nil || whole != "" {
 		out.head = cmp.Or(out.head, b.meshHead())
+	}
+	if out.head != nil {
+		out.head.StripHostPort = port
+		out.head.RequestTimeout = cmp.Or(whole, out.head.RequestTimeout)
+	}
+	if d := c.StripDot; d != nil {
+		out.head.StripHostDot = *d
 	}
 	if n := c.Normalize; n != nil {
 		out.head.NormalizePath = *n
@@ -1174,6 +1216,9 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if a := c.AnswerID; a != nil {
 		id.requestID = *a
 	}
+	if p := c.ForwardedPort; p != nil {
+		id.forwardedPort = *p
+	}
 	return nil
 }
 
@@ -1182,6 +1227,19 @@ type envoyIdentity struct {
 	server, transformation, via string
 	// Responses tell the X-Request-Id of the request.
 	requestID bool
+	// Requests without an X-Forwarded-Port get the port they came to.
+	forwardedPort bool
+	port          int32
+}
+
+// meshIdentity is what the proxyHeaders of the mesh say for port.
+func (b *builder) meshIdentity(port int32) envoyIdentity {
+	ph := &b.w.mesh.DefaultConfig.ProxyHeaders
+	id := envoyIdentity{server: ph.Server.Value, forwardedPort: ph.ForwardedPort.Enabled, port: port}
+	if ph.Server.Disabled {
+		id.server, id.transformation = "", "PASS_THROUGH"
+	}
+	return id
 }
 
 // envoyIdentity are the headers for id; nil when it asks for none.
@@ -1221,7 +1279,10 @@ func (b *builder) envoyIdentity(id envoyIdentity) (*model.HeadersPolicy, error) 
 		}
 		h.Response.Set["X-Request-Id"] = "$http_x_request_id"
 	}
-	if h.Response.Set == nil && via == "" {
+	if id.forwardedPort {
+		h.Request.Add = append(h.Request.Add, model.HeaderValue{Name: "X-Forwarded-Port", Value: strconv.Itoa(int(id.port)), When: model.HeaderAbsent})
+	}
+	if h.Response.Set == nil && h.Request.Add == nil {
 		return nil, nil
 	}
 	return h, nil

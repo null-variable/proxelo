@@ -876,7 +876,10 @@ How Kubernetes objects map to Proxelo:
     default), `normalize_path`, `merge_slashes`, `path_with_escaped_slashes_action`
     (`KEEP_UNCHANGED` or `UNESCAPE_AND_FORWARD`; all three as istiod's
     `pathNormalization` by default), `generate_request_id` (on unless istiod's
-    `proxyHeaders` turn it off), `always_set_request_id_in_response`, `stream_idle_timeout` (none by default), `request_headers_timeout`
+    `proxyHeaders` turn it off), `always_set_request_id_in_response`,
+    `strip_matching_host_port`, `strip_any_host_port`, `strip_trailing_host_dot`,
+    `append_x_forwarded_port`, `request_timeout` (from the end of the head; 408
+    past it), `stream_idle_timeout` (none by default), `request_headers_timeout`
     (a client that stops sending is disconnected, without a 408)
     and, in `common_http_protocol_options`, `max_headers_count` (1000
     by default), `headers_with_underscores_action`, `idle_timeout`, `max_connection_duration`

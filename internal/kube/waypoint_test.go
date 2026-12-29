@@ -3,6 +3,7 @@ package kube
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -178,6 +179,36 @@ func TestMeshRequestID(t *testing.T) {
 		if got := (&builder{w: &world{mesh: m}}).meshHead().GenerateRequestID; got != want {
 			t.Errorf("%s: %v", conf, got)
 		}
+	}
+}
+
+// TestMeshIdentity: the Server and X-Forwarded-Port headers of the mesh's
+// proxyHeaders, with and without an EnvoyFilter.
+func TestMeshIdentity(t *testing.T) {
+	forwarded := []model.HeaderValue{{Name: "X-Forwarded-Port", Value: "80", When: "absent"}}
+	for conf, want := range map[string]*model.HeadersPolicy{
+		"":                                      nil,
+		"server: {value: mesh}":                 {Response: model.HeaderOps{Always: true, Set: map[string]string{"Server": "mesh"}}},
+		"server: {disabled: true, value: mesh}": {Response: model.HeaderOps{Always: true, Set: map[string]string{"Server": "$upstream_http_server"}}},
+		"xForwardedPort: {enabled: true}":       {Request: model.HeaderOps{Add: forwarded}, Response: model.HeaderOps{Always: true}},
+	} {
+		m, err := parseMeshConfig("defaultConfig: {proxyHeaders: {" + conf + "}}")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, g, svc := envoyBuilder(t)
+		b.w.mesh = m
+		r := b.envoyFilters(g, svc, 80)
+		if want == nil {
+			if len(r.policies) != 0 {
+				t.Errorf("%s: %v", conf, r.policies)
+			}
+			continue
+		}
+		if len(r.policies) != 1 || !reflect.DeepEqual(b.policies[r.policies[0]].Spec.Headers, want) {
+			t.Errorf("%s: policies %v", conf, r.policies)
+		}
+		checkPolicies(t, b)
 	}
 }
 

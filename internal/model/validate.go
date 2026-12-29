@@ -2287,6 +2287,12 @@ func (h *RequestHead) validate(es *FieldErrors, path string) {
 		}
 	}
 	checkDuration(es, path+".timeout", h.Timeout)
+	checkDuration(es, path+".requestTimeout", h.RequestTimeout)
+	switch h.StripHostPort {
+	case "", "any", "matching":
+	default:
+		es.add(path+".stripHostPort", "must be \"any\" or \"matching\"")
+	}
 }
 
 func checkRewrites(es *FieldErrors, path string, rs []Rewrite) {

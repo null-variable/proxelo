@@ -211,6 +211,14 @@ type RequestHead struct {
 	// Gives a request without an X-Request-Id header one with a random UUID,
 	// for logs, policies and upstreams alike.
 	GenerateRequestID bool `json:"generateRequestId,omitempty"`
+	// Takes a dot at the end of the name out of the Host, for upstreams too.
+	StripHostDot bool `json:"stripHostDot,omitempty"`
+	// Takes the port out of the Host, for upstreams too. "any": every port.
+	// "matching": only the one the client connected to.
+	StripHostPort string `json:"stripHostPort,omitempty"`
+	// From the end of the head to the end of the body at most; past it the
+	// client gets 408. Empty: any time.
+	RequestTimeout string `json:"requestTimeout,omitempty"`
 	// False answers 400 to a header name other than letters, digits and
 	// hyphens instead of dropping the header.
 	IgnoreInvalidHeaders *bool `json:"ignoreInvalidHeaders,omitempty"`

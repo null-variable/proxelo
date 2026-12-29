@@ -4751,6 +4751,18 @@
           "type": "boolean",
           "description": "Rewrites the path of the request itself, as Envoy does, so upstreams get what was matched: dot segments are resolved and \"\\\" becomes \"/\". Other escapes stay as sent; a path with %00 gets 400."
         },
+        "requestTimeout": {
+          "type": "string",
+          "description": "From the end of the head to the end of the body at most; past it the client gets 408. Empty: any time."
+        },
+        "stripHostDot": {
+          "type": "boolean",
+          "description": "Takes a dot at the end of the name out of the Host, for upstreams too."
+        },
+        "stripHostPort": {
+          "type": "string",
+          "description": "Takes the port out of the Host, for upstreams too. \"any\": every port. \"matching\": only the one the client connected to."
+        },
         "timeout": {
           "type": "string",
           "description": "Between two reads of the head. Empty: 60s."
@@ -4780,6 +4792,9 @@
         "mergeTargetSlashes",
         "unescapeSlashes",
         "generateRequestId",
+        "stripHostDot",
+        "stripHostPort",
+        "requestTimeout",
         "ignoreInvalidHeaders",
         "mergeSlashes"
       ]

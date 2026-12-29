@@ -988,6 +988,15 @@ func TestEnvoyConnectionManager(t *testing.T) {
 			h.NormalizePath, h.UnescapeSlashes = false, true
 			mergeSlashes(h, true)
 		}),
+		`"strip_trailing_host_dot":true,"strip_any_host_port":true`: head(func(h *model.RequestHead) {
+			h.StripHostDot, h.StripHostPort = true, "any"
+		}),
+		`"strip_matching_host_port":true,"strip_any_host_port":false`: head(func(h *model.RequestHead) {
+			h.StripHostPort = "matching"
+		}),
+		`"request_timeout":"5s"`: head(func(h *model.RequestHead) {
+			h.RequestTimeout = "5s"
+		}),
 		`"generate_request_id":false`: head(func(h *model.RequestHead) {
 			h.GenerateRequestID = false
 		}),
@@ -1033,6 +1042,9 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		`"server_header_transformation":"PASS_THROUGH","server_name":"x"`: {Response: model.HeaderOps{Always: true, Set: upstream}},
 		`"server_header_transformation":"APPEND_IF_ABSENT","server_name":"x"`: {Response: model.HeaderOps{Always: true, Set: upstream,
 			Add: []model.HeaderValue{{Name: "Server", Value: "x", When: "absent"}}}},
+		`"append_x_forwarded_port":true`: {
+			Request:  model.HeaderOps{Add: []model.HeaderValue{{Name: "X-Forwarded-Port", Value: "80", When: "absent"}}},
+			Response: model.HeaderOps{Always: true}},
 		`"via":"1.1 wp"`: {Request: model.HeaderOps{Add: via}, Response: model.HeaderOps{Always: true, Add: via}},
 	} {
 		b, g, svc := envoyBuilder(t, hcm("MERGE", conf))
@@ -1055,6 +1067,8 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		"max_headers_count 0":              hcm("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
 		"max_request_headers_kb":           hcm("MERGE", `"max_request_headers_kb":9000`),
 		"path_with_escaped_slashes_action": hcm("MERGE", `"path_with_escaped_slashes_action":"UNESCAPE_AND_REDIRECT"`),
+		"only one of strip_":               hcm("MERGE", `"strip_matching_host_port":true,"strip_any_host_port":true`),
+		"request_timeout \"-1s\"":          hcm("MERGE", `"request_timeout":"-1s"`),
 		"stream_idle_timeout":              hcm("MERGE", `"stream_idle_timeout":"-1s"`),
 		"max_stream_duration":              hcm("MERGE", `"common_http_protocol_options":{"max_stream_duration":"5s"}`),
 		"max_connection_duratio":           hcm("MERGE", `"common_http_protocol_options":{"max_connection_duration":"0s"}`),

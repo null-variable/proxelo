@@ -102,6 +102,13 @@ type meshConfig struct {
 			RequestID struct {
 				Disabled bool `json:"disabled"`
 			} `json:"requestId"`
+			Server struct {
+				Disabled bool   `json:"disabled"`
+				Value    string `json:"value"`
+			} `json:"server"`
+			ForwardedPort struct {
+				Enabled bool `json:"enabled"`
+			} `json:"xForwardedPort"`
 		} `json:"proxyHeaders"`
 		Tracing struct {
 			Sampling float64 `json:"sampling"`
