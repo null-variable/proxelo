@@ -759,6 +759,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		}
 		checkLimitStatus(es, "spec.connLimit.status", c.Status)
 		checkOneLine(es, "spec.connLimit.key", c.Key)
+		checkDuration(es, "spec.connLimit.delay", c.Delay)
 	case PolicyAdmission:
 		a := s.Admission
 		checkDuration(es, "spec.admission.window", a.Window)
@@ -2111,6 +2112,10 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	if s.SourceNamespace != "" && len(s.Destinations) == 0 {
 		es.add("spec.sourceNamespace", "requires destinations")
 	}
+	if len(s.ConnectionLimits) > 0 && len(s.Destinations) == 0 {
+		es.add("spec.connectionLimits", "requires destinations")
+	}
+	checkIDs(es, "spec.connectionLimits", s.ConnectionLimits)
 	checkIDs(es, "spec.routes", s.Routes)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)
 	checkNoIfRoutes(es, "spec.rewrite", s.Rewrite)

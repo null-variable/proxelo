@@ -196,6 +196,7 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 		s.Spec.Policies = append(s.Spec.Policies, pol.ID)
 	}
 	s.Spec.Policies = append(s.Spec.Policies, b.wasmPolicies(b.gateway, p.svc, p.port, false)...)
+	s.Spec.ConnectionLimits = b.envoyConnLimits(b.gateway, p.svc, p.port, true)
 	ef := b.envoyFilters(b.gateway, p.svc, p.port)
 	s.Spec.Policies = append(s.Spec.Policies, ef.policies...)
 	// Unlike nginx, a mesh limits no request body by itself; "0" is no limit.
@@ -292,7 +293,7 @@ func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, s
 	if z := b.authorization(w.gw, svc, true); z != nil {
 		r.Authorizations = []model.AuthorizationPolicy{*z}
 	}
-	r.Policies = b.wasmPolicies(w.gw, svc, port, true)
+	r.Policies = append(b.envoyConnLimits(w.gw, svc, port, false), b.wasmPolicies(w.gw, svc, port, true)...)
 	st.st.Spec.Routes = append(st.st.Spec.Routes, r)
 	st.sources = append(st.sources, source)
 	b.from(st.st.ID, source)

@@ -362,6 +362,10 @@ type SiteSpec struct {
 	// as Istio's ztunnel names it in the PROXY protocol header, before a
 	// site for every client. Requires destinations. Empty: every client.
 	SourceNamespace string `json:"sourceNamespace,omitempty"`
+	// connLimit policy IDs that count whole connections to the destinations,
+	// from the PROXY protocol header until they close; one over the limit is
+	// closed without an answer. Requires destinations.
+	ConnectionLimits []string `json:"connectionLimits,omitempty"`
 	// Route IDs in display order. Matching priority does not depend on it.
 	Routes []string `json:"routes,omitempty"`
 	// Server-level rewrites, run before a route is chosen.
@@ -2229,6 +2233,10 @@ type ConnLimitPolicy struct {
 	Status  uint32 `json:"status,omitempty"`
 	DryRun  bool   `json:"dryRun,omitempty"`
 	MaxKeys uint32 `json:"maxKeys,omitempty"`
+	// Hold a connection over the limit this long before closing it, so that a
+	// client cannot retry at once. Only for a site's connectionLimits and the
+	// policies of a stream's routes.
+	Delay string `json:"delay,omitempty"`
 }
 
 // ExternalProcessorPolicy hands requests and responses to an Envoy external
@@ -3042,8 +3050,9 @@ type StreamRoute struct {
 	// Every one must let the session pass, else it is closed. Expressions
 	// read `auth`; of `request` only remote_addr is set.
 	Authorizations []AuthorizationPolicy `json:"authorizations,omitempty"`
-	// Policy IDs, on tcp streams: authorization, and wasm, whose plugins see
-	// the session's bytes in order. Those of phase authn and authz see the
+	// Policy IDs, on tcp streams: connLimit, which counts the route's
+	// sessions; authorization; and wasm, whose plugins see the session's bytes
+	// in order. Those of phase authn and authz see the
 	// connection before the authorizations are checked, the others after.
 	Policies []string `json:"policies,omitempty"`
 	// Upstream ID.
@@ -3433,6 +3442,7 @@ func Refs(r Resource) []Ref {
 		add(CertificateKind, "spec.certificates", r.Spec.Certificates...)
 		add(PolicyKind, "spec.policies", r.Spec.Policies...)
 		add(PolicyKind, "spec.preRouting", r.Spec.PreRouting...)
+		add(PolicyKind, "spec.connectionLimits", r.Spec.ConnectionLimits...)
 		pages("spec.errorPages", r.Spec.ErrorPages)
 		post(r.Spec.HTTP)
 	case *Route:

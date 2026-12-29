@@ -25,9 +25,11 @@ import (
 const envoyFiltersPath = "/apis/networking.istio.io/v1alpha3/envoyfilters"
 
 const (
-	hcmFilter    = "envoy.filters.network.http_connection_manager"
-	routerFilter = "envoy.filters.http.router"
-	hcmType      = "envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager"
+	hcmFilter      = "envoy.filters.network.http_connection_manager"
+	tcpProxyFilter = "envoy.filters.network.tcp_proxy"
+	connLimitType  = "envoy.extensions.filters.network.connection_limit.v3.ConnectionLimit"
+	routerFilter   = "envoy.filters.http.router"
+	hcmType        = "envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager"
 	// waypointListener is the name istiod gives a waypoint's listener.
 	waypointListener = "main_internal"
 	localLimitType   = "envoy.extensions.filters.http.local_ratelimit.v3.LocalRateLimit"
@@ -135,10 +137,10 @@ func (b *builder) warnEnvoy(f *envoyFilter, msg string) {
 	}
 }
 
-// envoyFilters converts the EnvoyFilters for svc's site for port, in the
-// order istiod applies them: the lowest priority first, then those of the
-// root namespace, then the oldest.
-func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult {
+// envoyFiltersOf are the EnvoyFilters for svc, in the order istiod applies
+// them: the lowest priority first, then those of the root namespace, then the
+// oldest.
+func (b *builder) envoyFiltersOf(g *gateway, svc service) []*envoyFilter {
 	var fs []*envoyFilter
 	for _, f := range sortedRoutes(b.w.envoyFilters, func(f *envoyFilter) objectMeta { return f.Metadata }) {
 		// A waypoint takes only those with targetRefs.
@@ -155,7 +157,14 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	slices.SortStableFunc(fs, func(a, c *envoyFilter) int {
 		return cmp.Or(cmp.Compare(a.Spec.Priority, c.Spec.Priority), cmp.Compare(root(a), root(c)))
 	})
+	return fs
+}
 
+// envoyFilters converts the EnvoyFilters for svc's site for port, in the
+// order istiod applies them: the lowest priority first, then those of the
+// root namespace, then the oldest.
+func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult {
+	fs := b.envoyFiltersOf(g, svc)
 	var out envoyResult
 	var server string
 	var serverFrom *envoyFilter
@@ -227,7 +236,11 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	for _, f := range fs {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
-			on, err := p.matches(svc, port)
+			if p.inserts() {
+				// envoyConnLimits reads it.
+				continue
+			}
+			on, err := p.matches(svc, port, true)
 			if err != nil {
 				b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: %v", i, err))
 				continue
@@ -692,9 +705,96 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	return out
 }
 
-// matches reports whether p applies to a waypoint's HTTP traffic to port.
-// An error says what of p has no equivalent.
-func (p *envoyPatch) matches(svc service, port int32) (bool, error) {
+// inserts reports whether p puts a network filter before those there.
+func (p *envoyPatch) inserts() bool {
+	op := p.Patch.Operation
+	return p.ApplyTo == "NETWORK_FILTER" && (op == "INSERT_FIRST" || op == "INSERT_BEFORE")
+}
+
+// envoyConnLimits are the policies of the connection_limit filters put before
+// the connections to a port of svc. As in Envoy each port counts its own.
+func (b *builder) envoyConnLimits(g *gateway, svc service, port int32, http bool) []string {
+	var out []string
+	for _, f := range b.envoyFiltersOf(g, svc) {
+		for i := range f.Spec.ConfigPatches {
+			p := &f.Spec.ConfigPatches[i]
+			if !p.inserts() {
+				continue
+			}
+			on, err := p.matches(svc, port, http)
+			var c *model.ConnLimitPolicy
+			if err == nil && on {
+				value, _ := snakeKeys(p.Patch.Value).(map[string]any)
+				c, err = envoyConnLimit(value)
+			}
+			if err != nil {
+				b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: %v", i, err))
+			}
+			if c == nil {
+				continue
+			}
+			key := fmt.Sprintf("%s/%s/%d/%s:%d", f.Metadata.Namespace, f.Metadata.Name, i, svc.Metadata.key(), port)
+			name := fmt.Sprintf("mesh-connections-%s-%s-%d-%s-%d", svc.Metadata.Namespace, svc.Metadata.Name, port, f.Metadata.Name, i)
+			pol := &model.Policy{Meta: meta(model.PolicyKind, name, "policy/connections/"+key), Spec: model.PolicySpec{Type: model.PolicyConnLimit, ConnLimit: c}}
+			b.policies[pol.ID] = pol
+			// Each goes before those already there.
+			out = slices.Insert(out, 0, pol.ID)
+		}
+	}
+	return out
+}
+
+// envoyConnLimit is the limit of a connection_limit filter, nil when it is
+// off.
+func envoyConnLimit(value map[string]any) (*model.ConnLimitPolicy, error) {
+	typ, conf := typedConfig(value["typed_config"])
+	if typ != connLimitType {
+		return nil, fmt.Errorf("network filter %q is not supported", typ)
+	}
+	fail := func(err error) (*model.ConnLimitPolicy, error) {
+		return nil, fmt.Errorf("connection_limit: %w", err)
+	}
+	if err := only(conf, "stat_prefix", "max_connections", "delay", "runtime_enabled"); err != nil {
+		return fail(err)
+	}
+	var c struct {
+		// A 64-bit number, which JSON may quote.
+		Max     json.Number `json:"max_connections"`
+		Delay   string      `json:"delay"`
+		Enabled struct {
+			Default *bool `json:"default_value"`
+		} `json:"runtime_enabled"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return fail(err)
+	}
+	most, err := strconv.ParseUint(c.Max.String(), 10, 64)
+	if err != nil || most == 0 {
+		return fail(fmt.Errorf("max_connections must be at least 1"))
+	}
+	out := &model.ConnLimitPolicy{Key: "connections", Max: uint32(min(most, math.MaxUint32))}
+	if c.Delay != "" {
+		d, err := time.ParseDuration(c.Delay)
+		if err != nil || d < 0 || d > math.MaxUint32*time.Millisecond {
+			return fail(fmt.Errorf("delay %q is not supported", c.Delay))
+		}
+		if d >= time.Millisecond {
+			out.Delay = d.String()
+		}
+	}
+	if on := c.Enabled.Default; on != nil && !*on {
+		return nil, nil
+	}
+	return out, nil
+}
+
+// matches reports whether p applies to a waypoint's traffic to port, which is
+// HTTP or relayed as it is. An error says what of p has no equivalent.
+func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
+	protocol, last := "tcp", tcpProxyFilter
+	if http {
+		protocol, last = "http", hcmFilter
+	}
 	m := &p.Match
 	if p.ApplyTo == "CLUSTER" {
 		if m.Context == "GATEWAY" {
@@ -717,7 +817,7 @@ func (p *envoyPatch) matches(svc service, port int32) (bool, error) {
 	op := p.Patch.Operation
 	switch p.ApplyTo {
 	case "HTTP_FILTER", "NETWORK_FILTER":
-		if p.ApplyTo == "NETWORK_FILTER" && op != "MERGE" && op != "MERGE_AND_REPLACE_LIST" {
+		if p.ApplyTo == "NETWORK_FILTER" && !p.inserts() && op != "MERGE" && op != "MERGE_AND_REPLACE_LIST" {
 			return false, fmt.Errorf("operation %s of NETWORK_FILTER is not supported", op)
 		}
 		if l := m.Listener; l != nil {
@@ -731,10 +831,10 @@ func (p *envoyPatch) matches(svc service, port int32) (bool, error) {
 				if c.SNI != "" || c.TransportProtocol != "" || c.ApplicationProtocols != "" || c.DestinationPort != 0 {
 					return false, fmt.Errorf("a filterChain match is only supported by name and filter")
 				}
-				if c.Name != "" && c.Name != fmt.Sprintf("inbound-vip|%d|http|%s.%s.svc.cluster.local", port, svc.Metadata.Name, svc.Metadata.Namespace) {
+				if c.Name != "" && c.Name != fmt.Sprintf("inbound-vip|%d|%s|%s.%s.svc.cluster.local", port, protocol, svc.Metadata.Name, svc.Metadata.Namespace) {
 					return false, nil
 				}
-				if c.Filter != nil && c.Filter.Name != "" && c.Filter.Name != hcmFilter {
+				if c.Filter != nil && c.Filter.Name != "" && c.Filter.Name != last {
 					return false, nil
 				}
 			}

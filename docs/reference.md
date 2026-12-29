@@ -205,7 +205,9 @@ CORS filter of an HTTPRoute becomes such a policy.
 
 Access policies run in nginx's order once the route is chosen:
 `rateLimit` (a leaky bucket per key with burst, delay or noDelay, as
-limit_req) and `connLimit` (requests in progress per key, as limit_conn),
+limit_req) and `connLimit` (requests in progress per key, as limit_conn; whole connections
+in a site's `connectionLimits` and on a stream's routes, closed after `delay`
+when over the limit),
 each policy one zone shared by the routes it applies to; then
 `globalRateLimit`, which asks an Envoy rate limit service (the
 `envoy.service.ratelimit.v3` gRPC API, such as envoyproxy/ratelimit) on an
@@ -872,7 +874,10 @@ How Kubernetes objects map to Proxelo:
     `NETWORK_FILTER` patch can merge `server_name` and, in
     `common_http_protocol_options`, `idle_timeout`, `max_connection_duration`
     (the connection closes after the first response past it) and
-    `max_requests_per_connection` into the `http_connection_manager`. `ratelimit`
+    `max_requests_per_connection` into the `http_connection_manager`, and
+    `INSERT_FIRST` or `INSERT_BEFORE` can put `connection_limit` before the
+    connections to a Service's port, HTTP or not (each port of each proxy counts
+    its own; `delay` is kept). `ratelimit`
     asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
     or one a `CLUSTER` patch adds, with endpoints of priority 0 and 1
     and `ROUND_ROBIN`, `LEAST_REQUEST` or `RANDOM` between several (`RING_HASH`

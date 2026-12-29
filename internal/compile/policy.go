@@ -402,6 +402,7 @@ func (st *site) connZone(p *model.Policy) (uint32, bool) {
 	i := uint32(len(st.snap.ConnZones))
 	st.snap.ConnZones = append(st.snap.ConnZones, &snapshotv1.ConnZone{
 		Id: p.ID, Key: cmp.Or(c.Key, defaultLimitKey), Max: c.Max, Status: c.Status, DryRun: c.DryRun, MaxKeys: c.MaxKeys,
+		DelayMs: millis(c.Delay),
 	})
 	st.zones.conn[p.ID] = i
 	return i, true

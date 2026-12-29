@@ -1157,6 +1157,10 @@
       "type": "object",
       "description": "ConnLimitPolicy is nginx limit_conn_zone with limit_conn: requests in progress per key.",
       "properties": {
+        "delay": {
+          "type": "string",
+          "description": "Hold a connection over the limit this long before closing it, so that a client cannot retry at once. Only for a site's connectionLimits and the policies of a stream's routes."
+        },
         "dryRun": {
           "type": "boolean"
         },
@@ -1183,7 +1187,8 @@
         "max",
         "status",
         "dryRun",
-        "maxKeys"
+        "maxKeys",
+        "delay"
       ],
       "required": [
         "max"
@@ -5177,6 +5182,13 @@
             "x-ref": "certificates"
           }
         },
+        "connectionLimits": {
+          "type": "array",
+          "description": "connLimit policy IDs that count whole connections to the destinations, from the PROXY protocol header until they close; one over the limit is closed without an answer. Requires destinations.",
+          "items": {
+            "type": "string"
+          }
+        },
         "destinations": {
           "type": "array",
           "description": "ip:port destinations of the PROXY protocol header the site serves whatever the Host, before any site chosen by hostname; the listeners need proxyProtocol. Such a site is never a listener's default by being its first.",
@@ -5263,6 +5275,7 @@
         "hostnames",
         "destinations",
         "sourceNamespace",
+        "connectionLimits",
         "routes",
         "rewrite",
         "return",
@@ -5585,7 +5598,7 @@
         },
         "policies": {
           "type": "array",
-          "description": "Policy IDs, on tcp streams: authorization, and wasm, whose plugins see the session's bytes in order. Those of phase authn and authz see the connection before the authorizations are checked, the others after.",
+          "description": "Policy IDs, on tcp streams: connLimit, which counts the route's sessions; authorization; and wasm, whose plugins see the session's bytes in order. Those of phase authn and authz see the connection before the authorizations are checked, the others after.",
           "items": {
             "type": "string",
             "x-ref": "policies"

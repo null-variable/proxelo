@@ -3394,6 +3394,42 @@ func TestStreamPolicies(t *testing.T) {
 	}
 }
 
+// TestConnectionLimits: a site counts the connections to its destinations and a
+// stream route its sessions, in the zone of the policy.
+func TestConnectionLimits(t *testing.T) {
+	cfg := validConfig()
+	cfg.Policies = append(cfg.Policies,
+		&model.Policy{Meta: meta("pol_n", "n"), Spec: model.PolicySpec{Type: model.PolicyConnLimit, ConnLimit: &model.ConnLimitPolicy{Key: "k", Max: 3, Delay: "1.5s"}}},
+		&model.Policy{Meta: meta("pol_gz", "gz"), Spec: model.PolicySpec{Type: model.PolicyCompression, Compression: &model.CompressionPolicy{Gunzip: true}}},
+	)
+	cfg.Streams = []*model.Stream{{Meta: meta("st_x", "x"), Spec: model.StreamSpec{Address: "0.0.0.0:9000",
+		Routes: []model.StreamRoute{{Upstream: "up_api", Policies: []string{"pol_n", "pol_n"}}}}}}
+	site := &cfg.Sites[0].Spec
+	site.Destinations = []string{"10.0.0.1:80"}
+	site.ConnectionLimits = []string{"pol_n"}
+	cfg.Listeners[0].Spec.ProxyProtocol = true
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for what, zones := range map[string][]uint32{"site": snap.Sites[0].GetConnLimits(), "stream": snap.Streams[0].Routes[0].GetConnLimits()} {
+		if len(zones) != 1 {
+			t.Errorf("%s: zones %v", what, zones)
+		} else if z := snap.ConnZones[zones[0]]; z.GetMax() != 3 || z.GetDelayMs() != 1500 {
+			t.Errorf("%s: zone %v", what, z)
+		}
+	}
+
+	site.ConnectionLimits = []string{"pol_gz"}
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "is not a connLimit policy") {
+		t.Errorf("another policy: %v", err)
+	}
+	site.ConnectionLimits, site.Destinations = []string{"pol_n"}, nil
+	if got := fmt.Sprint(model.Validate(cfg.Sites[0])); !strings.Contains(got, "spec.connectionLimits: requires destinations") {
+		t.Errorf("without destinations: %s", got)
+	}
+}
+
 // TestRouteTier: routes with the same path may differ by tier alone; nested
 // routes have none.
 func TestRouteTier(t *testing.T) {

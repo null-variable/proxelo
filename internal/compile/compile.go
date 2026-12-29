@@ -212,6 +212,19 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			snap: snap, logs: logs, zones: zs,
 			named: map[string]uint32{}, placed: map[string]string{},
 		}
+		for i, id := range s.Spec.ConnectionLimits {
+			at := fmt.Sprintf("%s.connectionLimits[%d]", base, i)
+			pi, ok := policies.resolve(c, at, "policy", id)
+			if !ok {
+				continue
+			}
+			zi, ok := st.connZone(policies.items[pi])
+			if !ok {
+				c.add(at, "policy %q is not a connLimit policy", id)
+			} else if !slices.Contains(out.ConnLimits, zi) {
+				out.ConnLimits = append(out.ConnLimits, zi)
+			}
+		}
 		st.sitePolicies = st.resolvePolicies(base+".policies", s.Spec.Policies)
 		for i, p := range st.resolvePolicies(base+".preRouting", s.Spec.PreRouting) {
 			if p.Spec.Type != model.PolicyForwardAuth {

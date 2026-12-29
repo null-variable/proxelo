@@ -78,6 +78,10 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 					if f := st.wasmFilter(p); f != nil {
 						sr.Wasm = append(sr.Wasm, f)
 					}
+				case model.PolicyConnLimit:
+					if zi, ok := st.connZone(p); ok && !slices.Contains(sr.ConnLimits, zi) {
+						sr.ConnLimits = append(sr.ConnLimits, zi)
+					}
 				case model.PolicyAuthorization:
 					if z := p.Spec.Authorization; z != nil {
 						sr.Authorizations = append(sr.Authorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})

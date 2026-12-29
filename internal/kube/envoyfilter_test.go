@@ -785,6 +785,60 @@ func TestEnvoyBasicAuth(t *testing.T) {
 	}
 }
 
+func TestEnvoyConnectionLimit(t *testing.T) {
+	patch := func(op, match, conf string) string {
+		return `{"applyTo":"NETWORK_FILTER","match":{"context":"SIDECAR_INBOUND"` + match + `},"patch":{"operation":"` + op + `","value":{"name":"limit",
+			"typed_config":{"@type":"type.googleapis.com/` + connLimitType + `","stat_prefix":"x"` + conf + `}}}}`
+	}
+	before := func(filter string) string {
+		return `,"listener":{"filterChain":{"filter":{"name":"` + filter + `"}}}`
+	}
+	chain := func(name string) string { return `,"listener":{"filterChain":{"name":"` + name + `"}}` }
+	limit := func(n uint32, delay string) *model.ConnLimitPolicy {
+		return &model.ConnLimitPolicy{Key: "connections", Max: n, Delay: delay}
+	}
+	for _, c := range []struct {
+		name, patch string
+		http, tcp   *model.ConnLimitPolicy
+		problem     string
+	}{
+		{"every chain", patch("INSERT_FIRST", "", `,"max_connections":5`), limit(5, ""), limit(5, ""), ""},
+		{"quoted, delay", patch("INSERT_BEFORE", "", `,"maxConnections":"7","delay":"0.5s"`), limit(7, "500ms"), limit(7, "500ms"), ""},
+		{"before HTTP", patch("INSERT_BEFORE", before(hcmFilter), `,"max_connections":5`), limit(5, ""), nil, ""},
+		{"before TCP", patch("INSERT_BEFORE", before(tcpProxyFilter), `,"max_connections":5`), nil, limit(5, ""), ""},
+		{"TCP chain", patch("INSERT_FIRST", chain("inbound-vip|80|tcp|api.shop.svc.cluster.local"), `,"max_connections":5`), nil, limit(5, ""), ""},
+		{"another port", patch("INSERT_FIRST", chain("inbound-vip|81|http|api.shop.svc.cluster.local"), `,"max_connections":5`), nil, nil, ""},
+		{"off", patch("INSERT_FIRST", "", `,"max_connections":5,"runtime_enabled":{"default_value":false,"runtime_key":"k"}`), nil, nil, ""},
+		{"no limit", patch("INSERT_FIRST", "", ``), nil, nil, "max_connections must be at least 1"},
+		{"bad delay", patch("INSERT_FIRST", "", `,"max_connections":5,"delay":"-1s"`), nil, nil, "delay"},
+		{"another filter", strings.Replace(patch("INSERT_FIRST", "", ``), connLimitType, "x.Other", 1), nil, nil, `network filter "x.Other" is not supported`},
+	} {
+		b, g, svc := envoyBuilder(t, c.patch)
+		for http, want := range map[bool]*model.ConnLimitPolicy{true: c.http, false: c.tcp} {
+			var got *model.ConnLimitPolicy
+			if ids := b.envoyConnLimits(g, svc, 80, http); len(ids) == 1 {
+				got = b.policies[ids[0]].Spec.ConnLimit
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("%s, http %v: %+v, want %+v", c.name, http, got, want)
+			}
+		}
+		// The HTTP filters have nothing to say of it.
+		b.envoyFilters(g, svc, 80)
+		if p := b.efProblems["shop/f"]; !strings.Contains(p, c.problem) || (c.problem == "") != (p == "") {
+			t.Errorf("%s: problems %q", c.name, p)
+		}
+		checkPolicies(t, b)
+	}
+
+	// The last one inserted comes first, and each port counts its own.
+	b, g, svc := envoyBuilder(t, patch("INSERT_FIRST", "", `,"max_connections":1`), patch("INSERT_FIRST", "", `,"max_connections":2`))
+	ids := b.envoyConnLimits(g, svc, 80, true)
+	if len(ids) != 2 || b.policies[ids[0]].Spec.ConnLimit.Max != 2 || slices.Contains(ids, b.envoyConnLimits(g, svc, 81, true)[0]) {
+		t.Errorf("policies = %v", ids)
+	}
+}
+
 func TestEnvoyConnectionManager(t *testing.T) {
 	hcm := func(op, conf string) string {
 		return `{"applyTo":"NETWORK_FILTER","match":{"context":"SIDECAR_INBOUND","listener":{"filterChain":{"filter":{"name":"` + hcmFilter + `"}}}},
