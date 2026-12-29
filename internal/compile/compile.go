@@ -198,6 +198,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		out.Destinations = s.Spec.Destinations
 		out.SourceNamespace = s.Spec.SourceNamespace
 		out.Head = requestHead(s.Spec.RequestHead)
+		out.LocalReplies = localReplies(s.Spec.LocalReplies)
 		if len(s.Spec.Destinations) > 0 {
 			for i, id := range s.Spec.Listeners {
 				if li, ok := listeners.pos[id]; ok && !listeners.items[li].Spec.ProxyProtocol {
@@ -1438,4 +1439,25 @@ func share(percent string) uint32 {
 	}
 	bp, _ := model.ParsePercent(percent)
 	return bp
+}
+
+func localReplies(l *model.LocalReplies) *snapshotv1.LocalReplies {
+	if l == nil {
+		return nil
+	}
+	out := &snapshotv1.LocalReplies{Format: localReplyFormat(l.Format)}
+	for _, m := range l.Mappers {
+		h := newHeaderSet()
+		h.apply(m.Headers)
+		out.Mappers = append(out.Mappers, &snapshotv1.LocalReplyMapper{
+			Expr: m.Expr, Status: m.Status, Body: m.Body, Format: localReplyFormat(m.Format), Headers: h.ops()})
+	}
+	return out
+}
+
+func localReplyFormat(f *model.LocalReplyFormat) *snapshotv1.LocalReplyFormat {
+	if f == nil {
+		return nil
+	}
+	return &snapshotv1.LocalReplyFormat{Text: f.Text, EscapeJson: f.EscapeJSON, ContentType: f.ContentType}
 }

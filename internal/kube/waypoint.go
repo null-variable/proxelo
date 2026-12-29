@@ -229,7 +229,7 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	if ef.streamMax != "" {
 		ef.head = cmp.Or(ef.head, b.meshHead())
 	}
-	s.Spec.HTTP, s.Spec.RequestHead = &ef.http, ef.head
+	s.Spec.HTTP, s.Spec.RequestHead, s.Spec.LocalReplies = &ef.http, ef.head, ef.replies
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,
 		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, http1Bridge: ef.http1Bridge, sticky: ef.sticky, stickyFrom: ef.stickyFrom,
 		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom, idle: idle, longest: ef.streamMax}

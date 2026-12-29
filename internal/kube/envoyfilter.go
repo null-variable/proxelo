@@ -138,6 +138,8 @@ type envoyResult struct {
 	http model.HTTPSettings
 	// How request heads are read; nil: as for every Service.
 	head *model.RequestHead
+	// Changes to the responses the proxy makes.
+	replies *model.LocalReplies
 	// How long a request may stand still. Empty: any time.
 	streamIdle string
 	// How long a request of a route of its own may take. Empty: any time.
@@ -1063,7 +1065,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response",
 			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port",
 			"use_remote_address", "xff_num_trusted_hops", "skip_xff_append", "original_ip_detection_extensions",
-			"common_http_protocol_options", "stat_prefix"),
+			"common_http_protocol_options", "stat_prefix", "local_reply_config"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1199,6 +1201,13 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		case *m.on:
 			port = m.mode
 		}
+	}
+	if r, ok := conf["local_reply_config"].(map[string]any); ok {
+		replies, err := b.envoyLocalReply(r, out.replies)
+		if err != nil {
+			return fmt.Errorf("http_connection_manager: local_reply_config: %w", err)
+		}
+		out.replies = replies
 	}
 	out.streamIdle = cmp.Or(streamIdle, out.streamIdle)
 	out.streamMax = cmp.Or(streamMax, out.streamMax)

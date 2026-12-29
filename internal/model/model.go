@@ -395,6 +395,8 @@ type SiteSpec struct {
 	// How request heads are read on connections to the destinations, which
 	// it requires, in place of the listener's.
 	RequestHead *RequestHead `json:"requestHead,omitempty"`
+	// Changes to the responses the proxy makes itself.
+	LocalReplies *LocalReplies `json:"localReplies,omitempty"`
 	// Route IDs in display order. Matching priority does not depend on it.
 	Routes []string `json:"routes,omitempty"`
 	// Server-level rewrites, run before a route is chosen.
