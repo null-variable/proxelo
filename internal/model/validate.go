@@ -2131,6 +2131,7 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 		es.add("spec.requestHead", "requires destinations")
 	}
 	s.RequestHead.validate(es, "spec.requestHead")
+	s.LocalReplies.validate(es, "spec.localReplies")
 	checkIDs(es, "spec.routes", s.Routes)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)
 	checkNoIfRoutes(es, "spec.rewrite", s.Rewrite)

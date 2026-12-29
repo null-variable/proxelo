@@ -886,7 +886,10 @@ How Kubernetes objects map to Proxelo:
     `remoteIpBlocks` and `remote_ip` see, as in Istio),
     `request_timeout` (from the end of the head; 408
     past it), `stream_idle_timeout` (none by default), `request_headers_timeout`
-    (a client that stops sending is disconnected, without a 408)
+    (a client that stops sending is disconnected, without a 408),
+    `local_reply_config` (mappers with `status_code_filter`, `header_filter`,
+    `and_filter`, `or_filter` and CEL filters; `%LOCAL_REPLY_BODY%` of an error
+    the proxy makes is its reason phrase, and a missing value is `-`, in JSON too)
     and, in `common_http_protocol_options`, `max_headers_count` (1000
     by default), `headers_with_underscores_action`, `idle_timeout`, `max_connection_duration`
     (the connection closes after the first response past it), `max_stream_duration`

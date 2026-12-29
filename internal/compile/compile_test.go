@@ -3548,3 +3548,34 @@ func TestDecompressors(t *testing.T) {
 		t.Errorf("decompressors = %v", got)
 	}
 }
+
+func TestLocalReplies(t *testing.T) {
+	empty := ""
+	cfg := validConfig()
+	cfg.Sites[0].Spec.LocalReplies = &model.LocalReplies{
+		Mappers: []model.LocalReplyMapper{{Expr: "response.code == 502", Status: 503, Body: &empty,
+			Headers: model.HeaderOps{Set: map[string]string{"X-A": "$status"}, Add: []model.HeaderValue{{Name: "X-B", Value: "b"}}}}},
+		Format: &model.LocalReplyFormat{Text: "$local_reply_body", EscapeJSON: true, ContentType: "a/b"},
+	}
+	if es := model.Validate(cfg.Sites[0]); es != nil {
+		t.Fatal(es)
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := snap.Sites[0].GetLocalReplies()
+	if f := l.GetFormat(); f.GetText() != "$local_reply_body" || !f.GetEscapeJson() || f.GetContentType() != "a/b" {
+		t.Errorf("format = %v", f)
+	}
+	// An empty body is set: it replaces the page.
+	m := l.GetMappers()[0]
+	if m.GetExpr() != "response.code == 502" || m.GetStatus() != 503 || m.Body == nil || m.Format != nil ||
+		m.GetHeaders().GetSet()[0].GetName() != "X-A" || m.GetHeaders().GetAdd()[0].GetName() != "X-B" {
+		t.Errorf("mapper = %v", m)
+	}
+	cfg.Sites[0].Spec.LocalReplies.Mappers[0] = model.LocalReplyMapper{Expr: "auth.user", Status: 99}
+	if es := model.Validate(cfg.Sites[0]); es == nil || !strings.Contains(es.Error(), "expr") || !strings.Contains(es.Error(), "status") {
+		t.Errorf("errors: %v", es)
+	}
+}

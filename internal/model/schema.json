@@ -3347,6 +3347,90 @@
         "separateNames"
       ]
     },
+    "LocalReplies": {
+      "type": "object",
+      "description": "LocalReplies change the responses the proxy makes itself: error pages, redirects, return texts and the answers of filters, not an upstream's (Envoy local_reply_config).",
+      "properties": {
+        "format": {
+          "$ref": "#/$defs/LocalReplyFormat",
+          "description": "The body of every such response, unless its mapper has a format. Nil: the body stays.",
+          "x-nullable": true
+        },
+        "mappers": {
+          "type": "array",
+          "description": "The first whose expr is true changes the response.",
+          "items": {
+            "$ref": "#/$defs/LocalReplyMapper"
+          }
+        }
+      },
+      "x-order": [
+        "mappers",
+        "format"
+      ]
+    },
+    "LocalReplyFormat": {
+      "type": "object",
+      "properties": {
+        "contentType": {
+          "type": "string",
+          "description": "Empty: \"text/plain\", or \"application/json\" with escapeJson."
+        },
+        "escapeJson": {
+          "type": "boolean",
+          "description": "Escape values for JSON."
+        },
+        "text": {
+          "type": "string",
+          "description": "Template of the body. $local_reply_body is the body so far; for an error page of the proxy it is the reason phrase of the status. Unset values are \"-\"."
+        }
+      },
+      "x-order": [
+        "text",
+        "escapeJson",
+        "contentType"
+      ],
+      "required": [
+        "text"
+      ]
+    },
+    "LocalReplyMapper": {
+      "type": "object",
+      "properties": {
+        "body": {
+          "type": "string",
+          "description": "Text in place of the body, before the format. Nil: the body stays.",
+          "x-nullable": true
+        },
+        "expr": {
+          "type": "string",
+          "description": "CEL expression over request and response, whose code is the status before any change and whose size is 0."
+        },
+        "format": {
+          "$ref": "#/$defs/LocalReplyFormat",
+          "x-nullable": true
+        },
+        "headers": {
+          "$ref": "#/$defs/HeaderOps",
+          "description": "They go with every status."
+        },
+        "status": {
+          "type": "integer",
+          "description": "200 to 599. Zero: the status stays.",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "expr",
+        "status",
+        "body",
+        "format",
+        "headers"
+      ],
+      "required": [
+        "expr"
+      ]
+    },
     "LookupSpec": {
       "type": "object",
       "description": "LookupSpec carries the table for Type and nothing else.",
@@ -5277,6 +5361,11 @@
             "x-ref": "listeners"
           }
         },
+        "localReplies": {
+          "$ref": "#/$defs/LocalReplies",
+          "description": "Changes to the responses the proxy makes itself.",
+          "x-nullable": true
+        },
         "policies": {
           "type": "array",
           "description": "Policy IDs applied to every route of the site.",
@@ -5337,6 +5426,7 @@
         "sourceNamespace",
         "connectionPolicies",
         "requestHead",
+        "localReplies",
         "routes",
         "rewrite",
         "return",
