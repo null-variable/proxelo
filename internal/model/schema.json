@@ -1403,6 +1403,65 @@
         "codes"
       ]
     },
+    "ExternalProcessorPolicy": {
+      "type": "object",
+      "description": "ExternalProcessorPolicy hands requests and responses to an Envoy external processing service (envoy.service.ext_proc.v3.ExternalProcessor, gRPC), which may change them or answer itself. It runs among the wasm policies, in their order.",
+      "properties": {
+        "failOpen": {
+          "type": "boolean",
+          "description": "When the service fails or is late, go on without it. Otherwise the request gets statusOnError, or 504 when it is late."
+        },
+        "maxBody": {
+          "type": "string",
+          "description": "\"1m\" by default."
+        },
+        "requestBody": {
+          "type": "boolean",
+          "description": "Send bodies, whole. A larger one than maxBody gets 413, or 500 for a response."
+        },
+        "responseBody": {
+          "type": "boolean"
+        },
+        "responseTrailers": {
+          "type": "boolean"
+        },
+        "skipRequestHeaders": {
+          "type": "boolean",
+          "description": "Leave out the request's or the response's headers."
+        },
+        "skipResponseHeaders": {
+          "type": "boolean"
+        },
+        "statusOnError": {
+          "type": "integer",
+          "description": "500 by default.",
+          "minimum": 0
+        },
+        "timeout": {
+          "type": "string",
+          "description": "For each answer, \"200ms\" by default."
+        },
+        "upstream": {
+          "type": "string",
+          "x-ref": "upstreams"
+        }
+      },
+      "x-order": [
+        "upstream",
+        "timeout",
+        "failOpen",
+        "statusOnError",
+        "skipRequestHeaders",
+        "skipResponseHeaders",
+        "requestBody",
+        "responseBody",
+        "responseTrailers",
+        "maxBody"
+      ],
+      "required": [
+        "upstream"
+      ]
+    },
     "Fault": {
       "type": "object",
       "description": "Fault injects a delay or an error into a share of a route's requests, decided once per request.",
@@ -4027,6 +4086,10 @@
           "$ref": "#/$defs/CORSPolicy",
           "x-nullable": true
         },
+        "externalProcessor": {
+          "$ref": "#/$defs/ExternalProcessorPolicy",
+          "x-nullable": true
+        },
         "filters": {
           "$ref": "#/$defs/FiltersPolicy",
           "x-nullable": true
@@ -4091,7 +4154,8 @@
             "globalRateLimit",
             "cors",
             "authorization",
-            "admission"
+            "admission",
+            "externalProcessor"
           ]
         },
         "waf": {
@@ -4125,7 +4189,8 @@
         "globalRateLimit",
         "cors",
         "authorization",
-        "admission"
+        "admission",
+        "externalProcessor"
       ],
       "required": [
         "type"

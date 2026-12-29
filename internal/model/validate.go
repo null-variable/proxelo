@@ -673,10 +673,11 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		PolicyFilters:     s.Filters != nil,
 		PolicyTracing:     s.Tracing != nil,
 
-		PolicyGlobalRateLimit: s.GlobalRateLimit != nil,
-		PolicyCORS:            s.CORS != nil,
-		PolicyAuthorization:   s.Authorization != nil,
-		PolicyAdmission:       s.Admission != nil,
+		PolicyGlobalRateLimit:   s.GlobalRateLimit != nil,
+		PolicyCORS:              s.CORS != nil,
+		PolicyAuthorization:     s.Authorization != nil,
+		PolicyAdmission:         s.Admission != nil,
+		PolicyExternalProcessor: s.ExternalProcessor != nil,
 	}
 	for _, t := range slices.Sorted(maps.Keys(set)) {
 		if set[t] && t != s.Type {
@@ -911,6 +912,14 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 				es.add(fmt.Sprintf("spec.forwardAuth.sets[%d].variable", i), "must be 1-63 lowercase letters, digits or '_'")
 			}
 		}
+	case PolicyExternalProcessor:
+		e := s.ExternalProcessor
+		if e.Upstream == "" {
+			es.add("spec.externalProcessor.upstream", "is required")
+		}
+		checkDuration(es, "spec.externalProcessor.timeout", e.Timeout)
+		checkLimitStatus(es, "spec.externalProcessor.statusOnError", e.StatusOnError)
+		checkSizeField(es, "spec.externalProcessor.maxBody", e.MaxBody)
 	case PolicyWasm:
 		w := s.Wasm
 		if !IsModuleHash(w.Module) {

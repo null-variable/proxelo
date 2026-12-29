@@ -253,7 +253,7 @@ func (st *site) effective(all []*model.Policy) effect {
 					KeyCacheS: seconds(j.KeyCache), Issuer: j.Issuer, Audiences: j.Audiences, LeewayS: seconds(j.Leeway),
 				}
 			}
-		case model.PolicyWasm, model.PolicyWAF:
+		case model.PolicyWasm, model.PolicyWAF, model.PolicyExternalProcessor:
 			if f := st.wasmFilter(p); f != nil {
 				a.Wasm = append(a.Wasm, f)
 			}
@@ -636,11 +636,25 @@ func (st *site) wasmModule(sha string) uint32 {
 	return i
 }
 
-// wasmFilter compiles a wasm or waf policy.
+// wasmFilter compiles a wasm, waf or externalProcessor policy.
 func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 	size := func(s string) uint64 {
 		n, _ := model.ParseSize(s)
 		return n
+	}
+	if e := p.Spec.ExternalProcessor; p.Spec.Type == model.PolicyExternalProcessor && e != nil {
+		ui, ok := st.upstreams.resolve(st.c, fmt.Sprintf("policies[%s].spec.externalProcessor.upstream", p.ID), "upstream", e.Upstream)
+		if !ok {
+			return nil
+		}
+		return &snapshotv1.WasmFilter{
+			Name: p.Name, FailOpen: e.FailOpen, TimeoutMs: cmp.Or(millis(e.Timeout), 200),
+			RequestBody: e.RequestBody, ResponseBody: e.ResponseBody, MaxBody: size(e.MaxBody),
+			External: &snapshotv1.ExternalProcessor{
+				Upstream: ui, SkipRequestHeaders: e.SkipRequestHeaders, SkipResponseHeaders: e.SkipResponseHeaders,
+				ResponseTrailers: e.ResponseTrailers, StatusOnError: e.StatusOnError,
+			},
+		}
 	}
 	if w := p.Spec.Wasm; p.Spec.Type == model.PolicyWasm && w != nil {
 		var env []string
@@ -742,7 +756,7 @@ func (st *site) accessSettings(r *model.Route, out *snapshotv1.Route, h model.HT
 		for i, p := range pols {
 			switch p.Spec.Type {
 			case model.PolicyIPAccess, model.PolicyBasicAuth, model.PolicyJWT, model.PolicyOIDC, model.PolicyForwardAuth, model.PolicyGlobalRateLimit,
-				model.PolicyAuthorization, model.PolicyRateLimit, model.PolicyConnLimit, model.PolicyWasm, model.PolicyWAF:
+				model.PolicyAuthorization, model.PolicyRateLimit, model.PolicyConnLimit, model.PolicyWasm, model.PolicyWAF, model.PolicyExternalProcessor:
 			default:
 				st.c.add(fmt.Sprintf("%s[%d]", at, i), "%s policy %q does not apply inside limitExcept", p.Spec.Type, p.ID)
 			}

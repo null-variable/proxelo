@@ -874,7 +874,11 @@ func TestCompileWasmAndWAF(t *testing.T) {
 			Phase: model.WasmAuthz, Env: map[string]string{"B": "2", "A": "1=x"}, HostEnv: []string{"H"},
 		}}},
 	}
-	cfg.Routes[0].Spec.Policies = []string{"pol_waf", "pol_wasm"}
+	up := cfg.Upstreams[0].ID
+	cfg.Policies = append(cfg.Policies, &model.Policy{Meta: meta("pol_ext", "ext"), Spec: model.PolicySpec{
+		Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{
+			Upstream: up, FailOpen: true, StatusOnError: 503, SkipRequestHeaders: true, ResponseBody: true, ResponseTrailers: true, MaxBody: "2m"}}})
+	cfg.Routes[0].Spec.Policies = []string{"pol_waf", "pol_wasm", "pol_ext"}
 	for _, p := range cfg.Policies {
 		if es := model.Validate(p); es != nil {
 			t.Fatalf("%s: %v", p.ID, es)
@@ -893,8 +897,14 @@ func TestCompileWasmAndWAF(t *testing.T) {
 			a = r.GetAccess()
 		}
 	}
-	if len(a.GetWasm()) != 2 {
+	if len(a.GetWasm()) != 3 {
 		t.Fatalf("wasm = %v", a.GetWasm())
+	}
+	ext := a.GetWasm()[2]
+	if e := ext.GetExternal(); e == nil || snap.GetUpstreams()[e.GetUpstream()].GetId() != up || !e.GetSkipRequestHeaders() || e.GetSkipResponseHeaders() ||
+		!e.GetResponseTrailers() || e.GetStatusOnError() != 503 || ext.GetTimeoutMs() != 200 || !ext.GetFailOpen() || ext.GetRequestBody() ||
+		!ext.GetResponseBody() || ext.GetMaxBody() != 2<<20 {
+		t.Errorf("external processor = %v", ext)
 	}
 	waf, plug := a.GetWasm()[0], a.GetWasm()[1]
 	if h := plug.GetHostEnvironment(); len(h) != 1 || h[0] != "H" {
@@ -918,6 +928,9 @@ func TestValidateWasmAndWAF(t *testing.T) {
 	sha := strings.Repeat("ab", 32)
 	bad := []model.PolicySpec{
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: "nope"}},
+		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{}},
+		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", StatusOnError: 200}},
+		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", MaxBody: "lots"}},
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, MaxMemory: "lots"}},
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, Phase: "stats"}},
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, Env: map[string]string{"A=B": "1"}}},

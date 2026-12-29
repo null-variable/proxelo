@@ -44,6 +44,7 @@ const (
 	bufferFilterType = "envoy.extensions.filters.http.buffer.v3.Buffer"
 	transcoderType   = "envoy.extensions.filters.http.grpc_json_transcoder.v3.GrpcJsonTranscoder"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
+	extProcType      = "envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor"
 	wasmFilterType   = "envoy.extensions.filters.http.wasm.v3.Wasm"
 	jwtFilterType    = "envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication"
 	rbacFilterType   = "envoy.extensions.filters.http.rbac.v3.RBAC"
@@ -170,6 +171,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		upstreams map[string]string
 		// wasm is a plugin of the user's instead of a script.
 		wasm *model.WasmPolicy
+		// process is a service instead of the script.
+		process *model.ExternalProcessorPolicy
 		// guard refuses every request when the script cannot run.
 		guard bool
 	}
@@ -371,6 +374,13 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			if err = problem; w != nil {
 				scripts = append(scripts, script{from: e.from, wasm: w})
 			} else if !open {
+				authDeny = true
+			}
+		case extProcType:
+			var p *model.ExternalProcessorPolicy
+			if p, err = b.envoyExtProc(e.conf, clusters, g.Metadata.Namespace); p != nil {
+				scripts = append(scripts, script{from: e.from, process: p})
+			} else if err != nil && e.conf["failure_mode_allow"] != true {
 				authDeny = true
 			}
 		case faultFilterType:
@@ -580,6 +590,13 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		}
 	}
 	for i, s := range scripts {
+		if s.process != nil {
+			if err := add("ext-proc"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyExternalProcessor, ExternalProcessor: s.process}); err != nil {
+				b.warnEnvoy(s.from, "ext_proc: "+err.Error())
+				authDeny = authDeny || !s.process.FailOpen
+			}
+			continue
+		}
 		if s.wasm != nil {
 			if err := add("wasm"+strconv.Itoa(i), model.PolicySpec{Type: model.PolicyWasm, Wasm: s.wasm}); err != nil {
 				b.warnEnvoy(s.from, "wasm: "+err.Error())

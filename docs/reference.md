@@ -235,7 +235,12 @@ client certificate, as in `"admin" in auth.claims.roles`. An expression that
 cannot be evaluated, such as one reading a claim the token does not have,
 refuses the request in `deny` and does not hold in `allow`;
 `has(auth.claims.x)` tests for a claim. Every authorization policy of the
-site and the route must let the request pass, also with `satisfyAny`. `waf` runs the Coraza web application firewall with
+site and the route must let the request pass, also with `satisfyAny`. `externalProcessor` hands
+requests and responses to an Envoy external processing service (`ext_proc`,
+gRPC), which may change headers and whole bodies or answer itself; it runs
+among the `wasm` policies, waits `timeout` (200ms) for each answer, and when
+the service fails answers `statusOnError` (500), or 504 when it is late, unless
+`failOpen`. `waf` runs the Coraza web application firewall with
 the OWASP Core Rule Set (paranoia level, anomaly threshold, extra SecLang
 rules, rule exceptions everywhere or under a path), in `detect` mode,
 which only logs, or `block`, which answers 403; `wasm` runs any proxy-wasm
@@ -813,6 +818,10 @@ How Kubernetes objects map to Proxelo:
     `adaptive_concurrency` (one; a limit for each backend a route goes to,
     with the lowest latency of `interval` as minRTT, so requests are never
     held back to measure it),
+    `ext_proc` (`envoy_grpc` only; bodies `NONE` or `BUFFERED`, no request
+    trailers, and no `mutation_rules`, `forward_rules`, attributes, metadata,
+    mode overrides or `observability_mode`; refuses every request when it cannot
+    be converted, unless `failure_mode_allow`),
     `grpc_json_transcoder` (for gRPC ports; `proto_descriptor_bin` only, and
     `reject_unknown_method` and `reject_unknown_query_parameters` only
     together unless unknown parameters are ignored),

@@ -1961,6 +1961,8 @@ const (
 	PolicyCORS            PolicyType = "cors"
 	PolicyAuthorization   PolicyType = "authorization"
 	PolicyAdmission       PolicyType = "admission"
+	// An Envoy external processing service sees and changes requests and responses.
+	PolicyExternalProcessor PolicyType = "externalProcessor"
 )
 
 // PolicySpec carries the settings for Type and nothing else.
@@ -1984,10 +1986,11 @@ type PolicySpec struct {
 	Filters     *FiltersPolicy     `json:"filters,omitempty"`
 	Tracing     *TracingPolicy     `json:"tracing,omitempty"`
 	// Type globalRateLimit.
-	GlobalRateLimit *GlobalRateLimitPolicy `json:"globalRateLimit,omitempty"`
-	CORS            *CORSPolicy            `json:"cors,omitempty"`
-	Authorization   *AuthorizationPolicy   `json:"authorization,omitempty"`
-	Admission       *AdmissionPolicy       `json:"admission,omitempty"`
+	GlobalRateLimit   *GlobalRateLimitPolicy   `json:"globalRateLimit,omitempty"`
+	CORS              *CORSPolicy              `json:"cors,omitempty"`
+	Authorization     *AuthorizationPolicy     `json:"authorization,omitempty"`
+	Admission         *AdmissionPolicy         `json:"admission,omitempty"`
+	ExternalProcessor *ExternalProcessorPolicy `json:"externalProcessor,omitempty"`
 }
 
 // AuthorizationPolicy answers 403 to requests its CEL expressions do not
@@ -2209,6 +2212,31 @@ type ConnLimitPolicy struct {
 	Status  uint32 `json:"status,omitempty"`
 	DryRun  bool   `json:"dryRun,omitempty"`
 	MaxKeys uint32 `json:"maxKeys,omitempty"`
+}
+
+// ExternalProcessorPolicy hands requests and responses to an Envoy external
+// processing service (envoy.service.ext_proc.v3.ExternalProcessor, gRPC),
+// which may change them or answer itself. It runs among the wasm policies, in
+// their order.
+type ExternalProcessorPolicy struct {
+	Upstream string `json:"upstream"`
+	// For each answer, "200ms" by default.
+	Timeout string `json:"timeout,omitempty"`
+	// When the service fails or is late, go on without it. Otherwise the
+	// request gets statusOnError, or 504 when it is late.
+	FailOpen bool `json:"failOpen,omitempty"`
+	// 500 by default.
+	StatusOnError uint32 `json:"statusOnError,omitempty"`
+	// Leave out the request's or the response's headers.
+	SkipRequestHeaders  bool `json:"skipRequestHeaders,omitempty"`
+	SkipResponseHeaders bool `json:"skipResponseHeaders,omitempty"`
+	// Send bodies, whole. A larger one than maxBody gets 413, or 500 for a
+	// response.
+	RequestBody      bool `json:"requestBody,omitempty"`
+	ResponseBody     bool `json:"responseBody,omitempty"`
+	ResponseTrailers bool `json:"responseTrailers,omitempty"`
+	// "1m" by default.
+	MaxBody string `json:"maxBody,omitempty"`
 }
 
 // AdmissionPolicy turns a growing share of the requests for an upstream away
@@ -3404,6 +3432,9 @@ func Refs(r Resource) []Ref {
 		}
 		if g := r.Spec.GlobalRateLimit; g != nil {
 			add(UpstreamKind, "spec.globalRateLimit.upstream", g.Upstream)
+		}
+		if e := r.Spec.ExternalProcessor; e != nil {
+			add(UpstreamKind, "spec.externalProcessor.upstream", e.Upstream)
 		}
 		if w := r.Spec.Wasm; w != nil {
 			for _, name := range slices.Sorted(maps.Keys(w.Upstreams)) {
