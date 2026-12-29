@@ -1,0 +1,38 @@
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['**/*.md', 'docs/**', 'examples/**']
+
+sdlc:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
+          - '.all-contributorsrc'
+          - 'release-please-config.json'
+          - '.release-please-manifest.json'
+          - 'CONTRIBUTING.md'
+          - 'CODE_OF_CONDUCT.md'
+          - 'SECURITY.md'
+
+dependencies:
+  - changed-files:
+      - any-glob-to-any-file: ['go.mod', 'go.sum', 'web/package.json', 'web/bun.lock']
+
+docker:
+  - changed-files:
+      - any-glob-to-any-file: ['**/Dockerfile', '.dockerignore', 'compose*.yaml']
+
+go:
+  - changed-files:
+      - any-glob-to-any-file: ['**/*.go', 'go.mod', 'go.sum']
+
+web:
+  - changed-files:
+      - any-glob-to-any-file: ['web/**', 'internal/ui/**']
+
+helm:
+  - changed-files:
+      - any-glob-to-any-file: 'charts/**'
+
+tests:
+  - changed-files:
+      - any-glob-to-any-file: ['**/*_test.go', 'test/**', 'web/e2e/**', 'web/playwright.config.ts']
