@@ -2526,6 +2526,13 @@ type RealIPPolicy struct {
 	Header string `json:"header,omitempty"`
 	// Skip trusted addresses from the right of the header.
 	Recursive bool `json:"recursive,omitempty"`
+	// After the above, as Envoy: the client is the address this many places
+	// from the right of X-Forwarded-For, 1 being the last, whoever sent it.
+	// Without a valid one there the client stays. 0: not read.
+	ForwardedHop uint32 `json:"forwardedHop,omitempty"`
+	// In place of forwardedHop: for a client in these CIDRs, the last address
+	// of X-Forwarded-For outside of them, or the first when all are inside.
+	ForwardedFrom []string `json:"forwardedFrom,omitempty"`
 }
 
 // DecompressionPolicy decodes encoded bodies as they pass, as Envoy's

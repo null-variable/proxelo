@@ -275,7 +275,9 @@ see them, in `response` bodies, after the plugins, or in both. Bodies under
 `responseNoTransform` is set, `maxBodySize` holds for the decoded size too, and
 `advertise` adds the encoding to the Accept-Encoding the upstream gets.
 `realIp`, on sites, takes the client address from a
-header set by trusted proxies. Refusals go through the error pages.
+header set by trusted proxies; `forwardedHop` and `forwardedFrom` read
+`X-Forwarded-For` as Envoy does, by place from the right or past trusted
+CIDRs. Refusals go through the error pages.
 
 ### Caching
 
@@ -878,7 +880,11 @@ How Kubernetes objects map to Proxelo:
     `pathNormalization` by default), `generate_request_id` (on unless istiod's
     `proxyHeaders` turn it off), `always_set_request_id_in_response`,
     `strip_matching_host_port`, `strip_any_host_port`, `strip_trailing_host_dot`,
-    `append_x_forwarded_port`, `request_timeout` (from the end of the head; 408
+    `append_x_forwarded_port`, `use_remote_address`, `xff_num_trusted_hops`,
+    `skip_xff_append`, `original_ip_detection_extensions` (one `xff`; without
+    any of these the last address of `X-Forwarded-For` is the client that
+    `remoteIpBlocks` and `remote_ip` see, as in Istio),
+    `request_timeout` (from the end of the head; 408
     past it), `stream_idle_timeout` (none by default), `request_headers_timeout`
     (a client that stops sending is disconnected, without a 408)
     and, in `common_http_protocol_options`, `max_headers_count` (1000
