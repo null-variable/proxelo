@@ -138,10 +138,18 @@ type envoyResult struct {
 	http model.HTTPSettings
 	// How request heads are read; nil: as for every Service.
 	head *model.RequestHead
+	// Which requests keep their X-Forwarded-Client-Cert; nil: head says.
+	keepCert certRule
 	// Changes to the responses the proxy makes.
 	replies *model.LocalReplies
 	// The Proxy-Status header of failed requests.
 	proxyStatus *model.ProxyStatus
+	// Access logs besides that of the Telemetry resources, and the lines all
+	// of them have.
+	logs   []*model.AccessLogPolicy
+	events envoyLogEvents
+	// Changes to the tracing of the Telemetry resources.
+	trace *envoyTrace
 	// How long a request may stand still. Empty: any time.
 	streamIdle string
 	// How long a request of a route of its own may take. Empty: any time.
@@ -256,6 +264,9 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	var decompressFrom *envoyFilter
 	var cors *model.CORSPolicy
 	var corsFrom *envoyFilter
+	// The health_check filters that answer.
+	var healths []map[string]any
+	var healthFrom *envoyFilter
 	for _, f := range fs {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
@@ -287,7 +298,9 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			}
 			if p.ApplyTo == "NETWORK_FILTER" {
 				before := ident
-				warn(b.envoyConnections(value, &out, &ident))
+				warn(b.envoyConnections(value, &out, &ident, func(msg string) {
+					b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: http_connection_manager: %s", i, msg))
+				}))
 				if ident != before {
 					identFrom = f
 				}
@@ -409,7 +422,10 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				code, err = envoyIPTagging(e.conf, !tagged)
 				tagged = tagged || err == nil
 			default:
-				code, err = envoyHealth(e.conf)
+				if code, err = envoyHealth(e.conf); code != "" {
+					healths = append(healths, e.conf)
+					healthFrom = e.from
+				}
 			}
 			if code != "" {
 				scripts = append(scripts, script{from: e.from, name: e.name, code: code, guard: guard})
@@ -717,6 +733,9 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			b.warnEnvoy(identFrom, "http_connection_manager: "+err.Error())
 		}
 	}
+	if err := out.setHealthChecked(healths); err != nil {
+		b.warnEnvoy(healthFrom, err.Error())
+	}
 	if s := out.proxyStatus; s != nil && s.Name == "" {
 		// The server_name, which Istio sets when nobody else does.
 		s.Name = cmp.Or(ident.server, "istio-envoy")
@@ -724,6 +743,10 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			b.warnEnvoy(identFrom, "http_connection_manager: proxy_status_config: "+err.Error())
 			out.proxyStatus = nil
 		}
+	}
+	if ops := b.envoyInternal(ident); len(ops) > 0 {
+		out.head = cmp.Or(out.head, b.meshHead(b.gateway))
+		out.head.EarlyHeaders = append(out.head.EarlyHeaders, ops...)
 	}
 	// Envoy sets them last, whatever the filters did.
 	if h, err := b.envoyIdentity(ident); err != nil {
@@ -1061,16 +1084,28 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 const longestTimeout = math.MaxUint32 * time.Millisecond
 
 // envoyConnections reads what a patch of the HTTP connection manager says of
-// the connections of clients into out, and of its own name into id.
-func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity) error {
+// the connections of clients into out, and of its own name into id. What
+// access logs and spans cannot tell goes to warn.
+func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *envoyIdentity, warn func(string)) error {
 	h := &out.http
 	typ, conf := typedConfig(value["typed_config"])
 	if typ != hcmType {
 		return fmt.Errorf("network filter %q is not supported", typ)
 	}
+	if _, ok := conf["typed_header_validation_config"]; ok {
+		// Envoy as it is released refuses the listener too.
+		return fmt.Errorf("http_connection_manager: typed_header_validation_config is not supported: Envoy needs a build with header validators for it")
+	}
 	common, _ := conf["common_http_protocol_options"].(map[string]any)
+	// Without a use here: http3_protocol_options, as no waypoint listens on
+	// QUIC, and the two that Envoy has not implemented itself,
+	// represent_ipv4_remote_address_as_ipv4_mapped_ipv6 and
+	// path_normalization_options. add_proxy_protocol_connection_state is for
+	// PROXY protocol headers to upstreams, which a waypoint sends none of.
 	if err := cmp.Or(
-		only(conf, "server_name", "server_header_transformation", "via", "max_request_headers_kb", "stream_idle_timeout",
+		only(conf, "http3_protocol_options", "represent_ipv4_remote_address_as_ipv4_mapped_ipv6",
+			"path_normalization_options", "drain_timeout", "drain_timeout_jitter", "stream_flush_timeout", "add_user_agent", "internal_address_config",
+			"add_proxy_protocol_connection_state", "server_name", "server_header_transformation", "via", "max_request_headers_kb", "stream_idle_timeout",
 			"request_headers_timeout", "normalize_path", "merge_slashes", "path_with_escaped_slashes_action",
 			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response",
 			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port",
@@ -1079,7 +1114,9 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			"forward_client_cert_details", "scheme_header_transformation", "early_header_mutation_extensions",
 			"http_protocol_options", "upgrade_configs", "delayed_close_timeout", "codec_type", "set_current_client_cert_details",
 			"stream_error_on_invalid_http_message", "proxy_100_continue", "http1_safe_max_connection_duration",
-			"append_local_overload", "record_route_resolution_stats"),
+			"append_local_overload", "record_route_resolution_stats", "http2_protocol_options",
+			"forward_proto_config", "request_id_extension", "access_log", "access_log_options",
+			"access_log_flush_interval", "flush_access_log_on_new_request", "tracing", "forward_client_cert_matcher"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1091,6 +1128,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		Via            string  `json:"via"`
 		HeadersKB      *uint32 `json:"max_request_headers_kb"`
 		StreamIdle     *string `json:"stream_idle_timeout"`
+		StreamFlush    *string `json:"stream_flush_timeout"`
 		Normalize      *bool   `json:"normalize_path"`
 		Merge          *bool   `json:"merge_slashes"`
 		Escaped        string  `json:"path_with_escaped_slashes_action"`
@@ -1154,7 +1192,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	default:
 		return fmt.Errorf("http_connection_manager: scheme_to_overwrite %q is not supported", s)
 	}
-	chunkedLength, err := envoyProtocol(conf)
+	proto, err := envoyProtocol(conf)
 	if err != nil {
 		return fmt.Errorf("http_connection_manager: %w", err)
 	}
@@ -1166,10 +1204,20 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		}
 		early = append(early, ops...)
 	}
-	switch d := c.ClientCert; d {
-	case "", "SANITIZE", "FORWARD_ONLY", "APPEND_FORWARD", "SANITIZE_SET", "ALWAYS_FORWARD_ONLY":
-	default:
-		return fmt.Errorf("http_connection_manager: forward_client_cert_details %s is not supported", d)
+	if err := checkClientCertDetails(c.ClientCert); err != nil {
+		return fmt.Errorf("http_connection_manager: %w", err)
+	}
+	keepCert := out.keepCert
+	if m, ok := conf["forward_client_cert_matcher"].(map[string]any); ok {
+		if keepCert != nil {
+			return fmt.Errorf("http_connection_manager: only one forward_client_cert_matcher is supported")
+		}
+		if keepCert, err = clientCertMatcher(m); err != nil {
+			return fmt.Errorf("http_connection_manager: forward_client_cert_matcher: %w", err)
+		}
+		if err := model.CheckAuthExpr(keepCert("false")); err != nil {
+			return fmt.Errorf("http_connection_manager: forward_client_cert_matcher: %w", err)
+		}
 	}
 	switch t := c.Transformation; t {
 	case "", "OVERWRITE", "APPEND_IF_ABSENT", "PASS_THROUGH":
@@ -1203,6 +1251,10 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if err != nil {
 		return err
 	}
+	flush, err := span("stream_flush_timeout", c.StreamFlush, longestTimeout)
+	if err != nil {
+		return err
+	}
 	streamMax, err := span("max_stream_duration", c.Common.Stream, longestTimeout)
 	if err != nil {
 		return err
@@ -1214,6 +1266,16 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	whole, err := span("request_timeout", c.RequestTimeout, longestTimeout)
 	if err != nil {
 		return err
+	}
+	// The proxy accepts the streams that race with its GOAWAY for a round
+	// trip, measured with a PING, so there is no time to set.
+	if err := checkDrain(conf); err != nil {
+		return fmt.Errorf("http_connection_manager: %w", err)
+	}
+	for _, f := range []string{"drain_timeout", "drain_timeout_jitter"} {
+		if _, ok := conf[f]; ok {
+			warn(f + " has no effect: the proxy waits one round trip between its GOAWAY frames")
+		}
 	}
 	closing, ok := conf["delayed_close_timeout"].(string)
 	linger, err := span("delayed_close_timeout", &closing, 0)
@@ -1240,6 +1302,12 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		if err := addr.detection(d.Config); err != nil {
 			return fmt.Errorf("http_connection_manager: original_ip_detection_extensions: %w", err)
 		}
+	}
+	if err := addr.addresses(conf); err != nil {
+		return fmt.Errorf("http_connection_manager: %w", err)
+	}
+	if addr.userAgent && !id.userAgent {
+		warn("add_user_agent: X-Envoy-Downstream-Service-Node is not sent")
 	}
 	if addr.detect && (addr.remote || addr.hops > 0) {
 		return fmt.Errorf("http_connection_manager: original_ip_detection_extensions cannot be mixed with use_remote_address and xff_num_trusted_hops")
@@ -1269,6 +1337,24 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		}
 		out.replies = replies
 	}
+	events := out.events
+	if err := envoyLogOptions(conf, &events); err != nil {
+		return fmt.Errorf("http_connection_manager: %w", err)
+	}
+	var logs []*model.AccessLogPolicy
+	list, _ := conf["access_log"].([]any)
+	for i, v := range list {
+		m, _ := v.(map[string]any)
+		l, err := b.envoyAccessLog(m, func(msg string) { warn("access_log: " + msg) })
+		if err != nil {
+			return fmt.Errorf("http_connection_manager: access_log[%d]: %w", i, err)
+		}
+		logs = append(logs, l)
+	}
+	trace, err := b.envoyTracing(conf["tracing"], func(msg string) { warn("tracing: " + msg) })
+	if err != nil {
+		return fmt.Errorf("http_connection_manager: tracing: %w", err)
+	}
 	if s, ok := conf["proxy_status_config"].(map[string]any); ok {
 		status, err := envoyProxyStatus(s, out.proxyStatus)
 		if err != nil {
@@ -1276,8 +1362,13 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		}
 		out.proxyStatus = status
 	}
+	out.keepCert = keepCert
+	// Merging a list appends to it.
+	out.logs, out.events = append(out.logs, logs...), events
+	out.trace = out.trace.merge(trace)
 	out.streamIdle = cmp.Or(streamIdle, out.streamIdle)
 	out.streamMax = cmp.Or(streamMax, out.streamMax)
+	h.FlushTimeout = cmp.Or(flush, h.FlushTimeout)
 	h.KeepaliveTimeout = cmp.Or(idle, h.KeepaliveTimeout)
 	h.KeepaliveTime = cmp.Or(duration, h.KeepaliveTime)
 	if n := c.Common.Requests; n != nil {
@@ -1287,7 +1378,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" ||
 		c.Normalize != nil || c.Merge != nil || c.Escaped != "" || c.RequestID != nil ||
 		c.StripMatching != nil || c.StripAny != nil || c.StripDot != nil || whole != "" ||
-		c.ClientCert != "" && c.ClientCert != "SANITIZE" || c.Scheme.To != "" || len(early) > 0 || chunkedLength != nil {
+		c.ClientCert != "" && c.ClientCert != "SANITIZE" || keepCert != nil || c.Scheme.To != "" || len(early) > 0 || !proto.empty() {
 		out.head = cmp.Or(out.head, b.meshHead(b.gateway))
 	}
 	if out.head != nil {
@@ -1297,8 +1388,8 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		// Merging a list appends to it.
 		out.head.EarlyHeaders = append(out.head.EarlyHeaders, early...)
 	}
-	if chunkedLength != nil {
-		out.head.AllowChunkedLength = *chunkedLength
+	if !proto.empty() {
+		proto.apply(out.head)
 	}
 	if d := c.StripDot; d != nil {
 		out.head.StripHostDot = *d
@@ -1316,6 +1407,9 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	// those a waypoint reads requests from are not.
 	if d := c.ClientCert; d != "" && d != "SANITIZE" {
 		out.head.DropForwardedClientCert = d != "ALWAYS_FORWARD_ONLY"
+	}
+	if keepCert != nil {
+		out.head.KeepClientCertExpr = keepCert(strconv.FormatBool(!out.head.DropForwardedClientCert))
 	}
 	if m := c.Merge; m != nil {
 		mergeSlashes(out.head, *m)
@@ -1352,10 +1446,32 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	return nil
 }
 
+// checkDrain checks how long a connection manager waits between its two
+// GOAWAY frames.
+func checkDrain(conf map[string]any) error {
+	var c struct {
+		Timeout *string `json:"drain_timeout"`
+		Jitter  struct {
+			Value float64 `json:"value"`
+		} `json:"drain_timeout_jitter"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return err
+	}
+	if t := c.Timeout; t != nil {
+		if d, err := time.ParseDuration(*t); err != nil || d < 0 {
+			return fmt.Errorf("drain_timeout %q is not supported", *t)
+		}
+	}
+	if v := c.Jitter.Value; v < 0 || v > 100 {
+		return fmt.Errorf("drain_timeout_jitter %v is not a percentage", v)
+	}
+	return nil
+}
+
 // envoyProtocol checks the settings of a connection manager that the proxy
-// either has no other way for or always follows, and returns
-// allow_chunked_length, nil when it is not set.
-func envoyProtocol(conf map[string]any) (*bool, error) {
+// either has no other way for or always follows, and returns the rest.
+func envoyProtocol(conf map[string]any) (*envoyProto, error) {
 	http1, _ := conf["http_protocol_options"].(map[string]any)
 	if err := only(http1, "accept_http_10", "allow_absolute_url", "allow_chunked_length", "header_key_format",
 		"override_stream_error_on_invalid_http_message"); err != nil {
@@ -1365,13 +1481,17 @@ func envoyProtocol(conf map[string]any) (*bool, error) {
 		HTTP1 struct {
 			Absolute *bool          `json:"allow_absolute_url"`
 			Chunked  *bool          `json:"allow_chunked_length"`
-			Keep     bool           `json:"override_stream_error_on_invalid_http_message"`
+			Keep     *bool          `json:"override_stream_error_on_invalid_http_message"`
 			Keys     map[string]any `json:"header_key_format"`
 		} `json:"http_protocol_options"`
 		Upgrades []map[string]any `json:"upgrade_configs"`
 		Codec    any              `json:"codec_type"`
-		Keep     bool             `json:"stream_error_on_invalid_http_message"`
+		Keep     *bool            `json:"stream_error_on_invalid_http_message"`
 		Continue bool             `json:"proxy_100_continue"`
+		Ports    struct {
+			HTTPS []uint32 `json:"https_destination_ports"`
+			HTTP  []uint32 `json:"http_destination_ports"`
+		} `json:"forward_proto_config"`
 	}
 	if err := decode(conf, &c); err != nil {
 		return nil, err
@@ -1379,10 +1499,6 @@ func envoyProtocol(conf map[string]any) (*bool, error) {
 	switch {
 	case c.HTTP1.Absolute != nil && !*c.HTTP1.Absolute:
 		return nil, fmt.Errorf("allow_absolute_url false is not supported")
-	case c.Keep || c.HTTP1.Keep:
-		return nil, fmt.Errorf("keeping connections after invalid messages is not supported")
-	case c.Continue:
-		return nil, fmt.Errorf("proxy_100_continue is not supported")
 	case c.Codec != nil && c.Codec != "AUTO" && c.Codec != 0.0:
 		return nil, fmt.Errorf("codec_type %v is not supported", c.Codec)
 	}
@@ -1393,20 +1509,131 @@ func envoyProtocol(conf map[string]any) (*bool, error) {
 			return nil, fmt.Errorf("header_key_format other than preserve_case is not supported")
 		}
 	}
-	// Requests may switch to any protocol.
+	// Requests may switch to any other protocol.
+	var refused []string
 	for _, u := range c.Upgrades {
 		name, _ := u["upgrade_type"].(string)
 		if err := only(u, "upgrade_type", "enabled"); err != nil {
 			return nil, fmt.Errorf("upgrade_configs: %w", err)
 		}
 		if on, ok := u["enabled"].(bool); ok && !on {
-			return nil, fmt.Errorf("upgrade_configs: turning %q off is not supported", name)
+			refused = append(refused, name)
 		}
 		if name == "" || strings.EqualFold(name, "websocket") {
 			return nil, fmt.Errorf("upgrade_configs: %q is empty or one Istio has already", name)
 		}
 	}
-	return c.HTTP1.Chunked, nil
+	h2, err := envoyHTTP2(conf["http2_protocol_options"])
+	if err != nil {
+		return nil, fmt.Errorf("http2_protocol_options: %w", err)
+	}
+	ports, _ := conf["forward_proto_config"].(map[string]any)
+	if err := only(ports, "https_destination_ports", "http_destination_ports"); err != nil {
+		return nil, fmt.Errorf("forward_proto_config: %w", err)
+	}
+	if id, ok := conf["request_id_extension"].(map[string]any); ok {
+		typ, own := typedConfig(id["typed_config"])
+		if typ != "envoy.extensions.request_id.uuid.v3.UuidRequestIdConfig" {
+			return nil, fmt.Errorf("request_id_extension %q is not supported", typ)
+		}
+		if err := only(own, "pack_trace_reason", "use_request_id_for_trace_sampling"); err != nil {
+			return nil, fmt.Errorf("request_id_extension: %w", err)
+		}
+		// The proxy never writes the trace decision into the ID.
+		if on, ok := own["pack_trace_reason"].(bool); !ok || on {
+			return nil, fmt.Errorf("request_id_extension: only pack_trace_reason false is supported")
+		}
+		if on, ok := own["use_request_id_for_trace_sampling"].(bool); !ok || on {
+			return nil, fmt.Errorf("request_id_extension: only use_request_id_for_trace_sampling false is supported")
+		}
+	}
+	keep := c.HTTP1.Keep
+	if keep == nil {
+		keep = c.Keep
+	}
+	return &envoyProto{chunked: c.HTTP1.Chunked, keep: keep, expect: c.Continue, refused: refused,
+		https: c.Ports.HTTPS, http: c.Ports.HTTP, http2: h2}, nil
+}
+
+// envoyProto is what a patch says of the protocol of clients; nil or empty
+// where it says nothing.
+type envoyProto struct {
+	chunked, keep *bool
+	expect        bool
+	refused       []string
+	https, http   []uint32
+	http2         *model.HTTP2Settings
+}
+
+func (p *envoyProto) empty() bool { return reflect.ValueOf(*p).IsZero() }
+
+// apply merges p into h: lists grow, and zeros change nothing.
+func (p *envoyProto) apply(h *model.RequestHead) {
+	if p.chunked != nil {
+		h.AllowChunkedLength = *p.chunked
+	}
+	if p.keep != nil {
+		h.KeepInvalid = *p.keep
+	}
+	h.ForwardExpect = h.ForwardExpect || p.expect
+	h.RefusedUpgrades = append(h.RefusedUpgrades, p.refused...)
+	h.HTTPSPorts = append(h.HTTPSPorts, p.https...)
+	h.HTTPPorts = append(h.HTTPPorts, p.http...)
+	if n := p.http2; n != nil {
+		var old model.HTTP2Settings
+		if h.HTTP2 != nil {
+			old = *h.HTTP2
+		}
+		h.HTTP2 = &model.HTTP2Settings{
+			MaxConcurrentStreams: cmp.Or(n.MaxConcurrentStreams, old.MaxConcurrentStreams),
+			StreamWindow:         cmp.Or(n.StreamWindow, old.StreamWindow),
+			ConnectionWindow:     cmp.Or(n.ConnectionWindow, old.ConnectionWindow),
+			PingInterval:         cmp.Or(n.PingInterval, old.PingInterval),
+			PingTimeout:          cmp.Or(n.PingTimeout, old.PingTimeout),
+		}
+	}
+}
+
+// envoyHTTP2 reads Http2ProtocolOptions; nil when there are none.
+func envoyHTTP2(v any) (*model.HTTP2Settings, error) {
+	conf, _ := v.(map[string]any)
+	if len(conf) == 0 {
+		return nil, nil
+	}
+	ping, _ := conf["connection_keepalive"].(map[string]any)
+	if err := cmp.Or(
+		only(conf, "max_concurrent_streams", "initial_stream_window_size", "initial_connection_window_size", "connection_keepalive"),
+		only(ping, "interval", "timeout"),
+	); err != nil {
+		return nil, err
+	}
+	var c struct {
+		Streams    uint32 `json:"max_concurrent_streams"`
+		Stream     uint32 `json:"initial_stream_window_size"`
+		Connection uint32 `json:"initial_connection_window_size"`
+		Ping       struct {
+			Interval string `json:"interval"`
+			Timeout  string `json:"timeout"`
+		} `json:"connection_keepalive"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return nil, err
+	}
+	for _, w := range []uint32{c.Stream, c.Connection} {
+		if w != 0 && (w < 65535 || w > math.MaxInt32) {
+			return nil, fmt.Errorf("window size %d is not between 65535 and 2147483647", w)
+		}
+	}
+	for _, d := range []string{c.Ping.Interval, c.Ping.Timeout} {
+		if d == "" {
+			continue
+		}
+		if t, err := time.ParseDuration(d); err != nil || t < time.Millisecond || t > longestTimeout {
+			return nil, fmt.Errorf("connection_keepalive: %q is not supported", d)
+		}
+	}
+	return &model.HTTP2Settings{MaxConcurrentStreams: c.Streams, StreamWindow: c.Stream, ConnectionWindow: c.Connection,
+		PingInterval: c.Ping.Interval, PingTimeout: c.Ping.Timeout}, nil
 }
 
 const earlyHeaderType = "envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation"
@@ -1451,6 +1678,11 @@ type envoyIdentity struct {
 	detect, detectAppend bool
 	detectHops           uint32
 	trusted              string
+	// Requests from the networks in internal, joined with ",", are internal.
+	internalSet bool
+	internal    string
+	// Upstreams are told the name of the waypoint.
+	userAgent bool
 }
 
 const xffDetectionType = "envoy.extensions.http.original_ip_detection.xff.v3.XffConfig"
@@ -1710,7 +1942,7 @@ func snakeKeys(v any) any {
 		for k, e := range v {
 			k = snakeKey(k)
 			switch m, _ := e.(map[string]any); {
-			case m != nil && (k == "key_values" || k == "json_format"):
+			case m != nil && (k == "key_values" || k == "json_format" || k == "typed_json_format"):
 				out[k] = m
 			case m != nil && slices.Contains([]string{"providers", "requirement_map", "policies", "map"}, k):
 				// Maps, whose keys are names the user chose.

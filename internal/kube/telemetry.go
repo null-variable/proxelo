@@ -213,6 +213,10 @@ func (b *builder) warnTelemetry(t *telemetry, msg string) {
 	}
 }
 
+func (b *builder) telemetryWarner(t *telemetry) func(string) {
+	return func(msg string) { b.warnTelemetry(t, msg) }
+}
+
 // telemetryPolicies are the access log and tracing of svc's site.
 func (b *builder) telemetryPolicies(g *gateway, svc service, name, key string) []string {
 	var out []string
@@ -311,7 +315,7 @@ func (b *builder) telemetryLog(ts []*telemetry) *model.AccessLogPolicy {
 			continue
 		}
 		f := p.EnvoyFileAccessLog
-		out = b.fileLog(f.Path, f.LogFormat.Text, f.LogFormat.Labels, u.from)
+		out = b.fileLog(f.Path, f.LogFormat.Text, f.LogFormat.Labels, b.telemetryWarner(u.from))
 		if u.filter != "" {
 			expr := logFilter(u.filter)
 			if err := model.CheckLogExpr(expr); err != nil {
@@ -377,7 +381,7 @@ var istioLogLabels = map[string]any{
 
 // fileLog is Envoy's file access log to path: JSON of labels when there are
 // any, else a line of text, Istio's when empty.
-func (b *builder) fileLog(path, text string, labels map[string]any, from *telemetry) *model.AccessLogPolicy {
+func (b *builder) fileLog(path, text string, labels map[string]any, warn func(string)) *model.AccessLogPolicy {
 	out := &model.AccessLogPolicy{Path: path}
 	switch path {
 	case "/dev/stdout":
@@ -386,46 +390,46 @@ func (b *builder) fileLog(path, text string, labels map[string]any, from *teleme
 		out.Path = "stderr"
 	}
 	if len(labels) > 0 {
-		out.Format, out.EscapeJSON = b.logJSON(labels, from), true
+		out.Format, out.EscapeJSON = b.logJSON(labels, warn), true
 		return out
 	}
 	text = strings.TrimRight(text, "\r\n")
 	if text == "" {
 		// What of its own format has no counterpart is no news.
-		text, from = istioLogText, nil
+		text, warn = istioLogText, nil
 	}
-	out.Format = b.logText(strings.NewReplacer("\r", "", "\n", " ").Replace(text), from)
+	out.Format = b.logText(strings.NewReplacer("\r", "", "\n", " ").Replace(text), warn)
 	return out
 }
 
 // logNumbers are the operators whose value alone is a JSON number.
 var logNumbers = []string{"%RESPONSE_CODE%", "%BYTES_RECEIVED%", "%BYTES_SENT%", "%DURATION%"}
 
-func (b *builder) logJSON(v any, from *telemetry) string {
+func (b *builder) logJSON(v any, warn func(string)) string {
 	switch v := v.(type) {
 	case map[string]any:
 		var fields []string
 		for _, k := range slices.Sorted(maps.Keys(v)) {
 			name, _ := json.Marshal(strings.ReplaceAll(k, "$", ""))
-			fields = append(fields, string(name)+":"+b.logJSON(v[k], from))
+			fields = append(fields, string(name)+":"+b.logJSON(v[k], warn))
 		}
 		return "{" + strings.Join(fields, ",") + "}"
 	case []any:
 		var items []string
 		for _, e := range v {
-			items = append(items, b.logJSON(e, from))
+			items = append(items, b.logJSON(e, warn))
 		}
 		return "[" + strings.Join(items, ",") + "]"
 	case string:
 		if slices.Contains(logNumbers, v) {
-			return b.logText(v, from)
+			return b.logText(v, warn)
 		}
 		// Quoted first: no operator has a character JSON escapes.
 		var quoted strings.Builder
 		enc := json.NewEncoder(&quoted)
 		enc.SetEscapeHTML(false)
 		_ = enc.Encode(v)
-		return b.logText(strings.TrimSpace(quoted.String()), from)
+		return b.logText(strings.TrimSpace(quoted.String()), warn)
 	}
 	out, _ := json.Marshal(v)
 	return string(out)
@@ -435,7 +439,7 @@ var logOperator = regexp.MustCompile(`%%|%([A-Z_0-9]+)(?:\(([^)]*)\))?(?::[0-9]+
 
 // logText is an Envoy format as a template. What has no counterpart is "-",
 // Envoy's own word for no value.
-func (b *builder) logText(format string, from *telemetry) string {
+func (b *builder) logText(format string, warn func(string)) string {
 	format = strings.ReplaceAll(format, "$", "$$")
 	return logOperator.ReplaceAllStringFunc(format, func(op string) string {
 		if op == "%%" {
@@ -445,7 +449,9 @@ func (b *builder) logText(format string, from *telemetry) string {
 		if v := b.logVariable(m[1], m[2]); v != "" {
 			return v
 		}
-		b.warnTelemetry(from, op+" is always \"-\"")
+		if warn != nil {
+			warn(op + " is always \"-\"")
+		}
 		return "-"
 	})
 }
@@ -535,9 +541,24 @@ func (b *builder) millis(variable string) string {
 }
 
 func (b *builder) logLookup(source string, t model.MapTable) string {
-	key := fmt.Sprintf("%s/%v", source, t)
-	lk := &model.Lookup{Meta: meta(model.LookupKind, "mesh-log", "lookup/log/"+key), Spec: model.LookupSpec{
-		Type: model.LookupMap, Variable: "k8s_log_" + hash(key, 12), Source: source, Map: &t}}
+	return b.lookup(fmt.Sprintf("%s/%v", source, t), model.LookupSpec{Type: model.LookupMap, Source: source, Map: &t})
+}
+
+// within is "1" when source is an address in one of the networks, else empty.
+func (b *builder) within(source string, networks []string) string {
+	// What is no address looks up as this one.
+	t := model.GeoTable{Entries: []model.GeoEntry{{Network: "255.255.255.255/32"}}}
+	for _, n := range networks {
+		if n != "255.255.255.255/32" {
+			t.Entries = append(t.Entries, model.GeoEntry{Network: n, Value: "1"})
+		}
+	}
+	return b.lookup(fmt.Sprintf("geo/%s/%v", source, t), model.LookupSpec{Type: model.LookupGeo, Source: source, Geo: &t})
+}
+
+func (b *builder) lookup(key string, spec model.LookupSpec) string {
+	spec.Variable = "k8s_log_" + hash(key, 12)
+	lk := &model.Lookup{Meta: meta(model.LookupKind, "mesh-log", "lookup/log/"+key), Spec: spec}
 	b.lookups[lk.ID] = lk
 	return "${" + lk.Spec.Variable + "}"
 }
@@ -552,7 +573,7 @@ func (b *builder) telemetryTrace(ts []*telemetry, svc service) *model.TracingPol
 	}
 	// PILOT_TRACE_SAMPLING's default.
 	sampling := cmp.Or(mc.DefaultConfig.Tracing.Sampling, 1)
-	off := false
+	off, detached := false, false
 	var tags map[string]telemetryTag
 	var from *telemetry
 	for _, t := range ts {
@@ -574,7 +595,7 @@ func (b *builder) telemetryTrace(ts []*telemetry, svc service) *model.TracingPol
 				sampling = *r.RandomSamplingPercentage
 			}
 			if r.DisableContextPropagation {
-				b.warnTelemetry(t, "disableContextPropagation: a traced request always carries traceparent")
+				detached = true
 			}
 		}
 	}
@@ -592,9 +613,10 @@ func (b *builder) telemetryTrace(ts []*telemetry, svc service) *model.TracingPol
 		host = h
 	}
 	out := &model.TracingPolicy{
-		Endpoint:    fmt.Sprintf("http://%s:%d/%s", host, o.Port, strings.TrimPrefix(o.HTTP.Path, "/")),
-		ServiceName: svc.Metadata.Name + "." + svc.Metadata.Namespace + ".svc.cluster.local",
-		Sampling:    strconv.FormatFloat(min(max(sampling, 0), 100), 'f', 2, 64) + "%",
+		Endpoint:      fmt.Sprintf("http://%s:%d/%s", host, o.Port, strings.TrimPrefix(o.HTTP.Path, "/")),
+		ServiceName:   svc.Metadata.Name + "." + svc.Metadata.Namespace + ".svc.cluster.local",
+		Sampling:      strconv.FormatFloat(min(max(sampling, 0), 100), 'f', 2, 64) + "%",
+		NoPropagation: detached,
 	}
 	for _, h := range o.HTTP.Headers {
 		if h.EnvName != "" {
@@ -611,7 +633,7 @@ func (b *builder) telemetryTrace(ts []*telemetry, svc service) *model.TracingPol
 		case t.Header != nil:
 			a.Value, a.Default = requestVariable(t.Header.Name), t.Header.DefaultValue
 		case t.Formatter != nil:
-			a.Value = b.logText(t.Formatter.Value, from)
+			a.Value = b.logText(t.Formatter.Value, b.telemetryWarner(from))
 		case t.Environment != nil:
 			b.warnTelemetry(from, fmt.Sprintf("tag %s: the proxy's environment is not read, only defaultValue", k))
 			a.Default = t.Environment.DefaultValue

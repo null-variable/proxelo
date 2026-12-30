@@ -1144,7 +1144,6 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		"operation REMOVE":                 hcmPatch("REMOVE", `"server_name":"x"`),
 		"needs a server_name":              hcmPatch("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
 		"transformation X is":              hcmPatch("MERGE", `"server_header_transformation":"X"`),
-		"proxy_100_continue is not":        hcmPatch("MERGE", `"proxy_100_continue":true`),
 		"max_headers_count 0":              hcmPatch("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
 		"max_request_headers_kb":           hcmPatch("MERGE", `"max_request_headers_kb":9000`),
 		"path_with_escaped_slashes_action": hcmPatch("MERGE", `"path_with_escaped_slashes_action":"DROP"`),
@@ -1536,14 +1535,11 @@ func TestConnectionProtocol(t *testing.T) {
 	}
 	for conf, want := range map[string]string{
 		`"delayed_close_timeout":"-1s"`:                                          "delayed_close_timeout",
-		`"stream_error_on_invalid_http_message":true`:                            "invalid messages",
-		`"proxy_100_continue":true`:                                              "proxy_100_continue",
 		`"codec_type":"HTTP2"`:                                                   "codec_type HTTP2",
 		`"http_protocol_options":{"allow_absolute_url":false}`:                   "allow_absolute_url",
 		`"http_protocol_options":{"enable_trailers":true}`:                       "enable_trailers",
 		`"http_protocol_options":{"header_key_format":{"proper_case_words":{}}}`: "header_key_format",
 		`"upgrade_configs":[{"upgrade_type":"WebSocket"}]`:                       "already",
-		`"upgrade_configs":[{"upgrade_type":"foo","enabled":false}]`:             "turning",
 		`"upgrade_configs":[{"upgrade_type":"foo","filters":[{}]}]`:              "filters",
 	} {
 		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", conf))

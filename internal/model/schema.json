@@ -133,6 +133,18 @@
           "type": "string",
           "description": "Template; a request it expands to \"\" or \"0\" for is not logged (nginx access_log if=)."
         },
+        "interval": {
+          "type": "string",
+          "description": "Also a line this often while the request runs, such as \"10s\". HTTP only."
+        },
+        "onRequest": {
+          "type": "boolean",
+          "description": "Also a line when the request arrives, before its policies run. What is not known yet logs as \"-\". HTTP only."
+        },
+        "onUpgrade": {
+          "type": "boolean",
+          "description": "Also a line when the connection switched protocols, such as to WebSocket. HTTP only."
+        },
         "path": {
           "type": "string",
           "description": "\"stdout\", \"stderr\" or an absolute file path."
@@ -148,6 +160,9 @@
         "buffer",
         "flush",
         "gzip",
+        "onRequest",
+        "onUpgrade",
+        "interval",
         "enabled"
       ],
       "required": [
@@ -2298,6 +2313,41 @@
         "descriptors"
       ]
     },
+    "HTTP2Settings": {
+      "type": "object",
+      "description": "HTTP2Settings are of the HTTP/2 connections of clients. Unset fields keep the proxy's defaults.",
+      "properties": {
+        "connectionWindow": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "maxConcurrentStreams": {
+          "type": "integer",
+          "description": "Requests a connection may have open at once.",
+          "minimum": 0
+        },
+        "pingInterval": {
+          "type": "string",
+          "description": "How often clients get a PING, such as \"30s\". Empty: never."
+        },
+        "pingTimeout": {
+          "type": "string",
+          "description": "How long its answer may take before the connection ends. Empty: 20s."
+        },
+        "streamWindow": {
+          "type": "integer",
+          "description": "Bytes a client may send ahead per request and per connection, 65535 to 2147483647.",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "maxConcurrentStreams",
+        "streamWindow",
+        "connectionWindow",
+        "pingInterval",
+        "pingTimeout"
+      ]
+    },
     "HTTPSettings": {
       "type": "object",
       "description": "HTTPSettings are nginx's core per-location settings. An unset field is inherited; unset everywhere it is nginx's default.",
@@ -2348,6 +2398,10 @@
         "expires": {
           "type": "string",
           "description": "Expires and Cache-Control on success and redirect responses, in nginx expires syntax: \"1h\", \"-1\", \"@15h30m\" (daily, local time), \"modified 1d\" (after Last-Modified), \"epoch\", \"max\" or \"off\"; it may use variables (expires). Empty: inherited, off at the top."
+        },
+        "flushTimeout": {
+          "type": "string",
+          "description": "Between two writes to the client once the whole response of the upstream is there. Empty: sendTimeout."
         },
         "ifModifiedSince": {
           "type": "string",
@@ -2477,6 +2531,7 @@
         "maxBodySize",
         "bodyTimeout",
         "sendTimeout",
+        "flushTimeout",
         "keepaliveTimeout",
         "keepaliveHeader",
         "keepaliveRequests",
@@ -4864,6 +4919,10 @@
           "type": "string",
           "description": "What becomes of %2F and %5C in the request's path, before the other two. Empty: they stay. \"decode\": they are decoded. \"redirect\": the client gets 307 to the path with them decoded, or 400 for gRPC. \"reject\": 400."
         },
+        "forwardExpect": {
+          "type": "boolean",
+          "description": "Leaves \"Expect: 100-continue\" to the upstream, whose 100 goes on to the client, instead of answering 100 itself."
+        },
         "forwardedClientCertBy": {
           "type": "string",
           "description": "Replaces them with \"By=<this>;URI=<the identity ztunnel tells of the client>\", such as spiffe://cluster.local/ns/shop/sa/waypoint."
@@ -4872,10 +4931,38 @@
           "type": "boolean",
           "description": "Gives a request without an X-Request-Id header one with a random UUID, for logs, policies and upstreams alike."
         },
+        "http2": {
+          "$ref": "#/$defs/HTTP2Settings",
+          "description": "Settings of clients' HTTP/2 connections.",
+          "x-nullable": true
+        },
+        "httpPorts": {
+          "type": "array",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
+        "httpsPorts": {
+          "type": "array",
+          "description": "Destination ports, told by the PROXY protocol, whose requests are taken to have the scheme https or http. Scheme goes before them.",
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          }
+        },
         "ignoreInvalidHeaders": {
           "type": "boolean",
           "description": "False answers 400 to a header name other than letters, digits and hyphens instead of dropping the header.",
           "x-nullable": true
+        },
+        "keepClientCertExpr": {
+          "type": "string",
+          "description": "CEL expression over request and auth that decides instead: the headers stay when it is true. Of auth only the connection's fields and request_path are set."
+        },
+        "keepInvalid": {
+          "type": "boolean",
+          "description": "Leaves an HTTP/1.1 connection open after a 400 for a request that was read whole, such as one with a bad path."
         },
         "lineSize": {
           "type": "string",
@@ -4902,6 +4989,13 @@
         "normalizePath": {
           "type": "boolean",
           "description": "Rewrites the path of the request itself, as Envoy does, so upstreams get what was matched: dot segments are resolved and \"\\\" becomes \"/\". Other escapes stay as sent; a path with %00 gets 400."
+        },
+        "refusedUpgrades": {
+          "type": "array",
+          "description": "Protocols requests may not switch to with Upgrade: they get 403.",
+          "items": {
+            "type": "string"
+          }
         },
         "requestTimeout": {
           "type": "string",
@@ -4945,10 +5039,17 @@
         "escapedSlashes",
         "generateRequestId",
         "dropForwardedClientCert",
+        "keepClientCertExpr",
         "forwardedClientCertBy",
         "scheme",
         "earlyHeaders",
         "allowChunkedLength",
+        "refusedUpgrades",
+        "forwardExpect",
+        "httpsPorts",
+        "httpPorts",
+        "keepInvalid",
+        "http2",
         "stripHostDot",
         "stripHostPort",
         "requestTimeout",
@@ -5425,6 +5526,13 @@
           "description": "Changes to the responses the proxy makes itself.",
           "x-nullable": true
         },
+        "moreAccessLogs": {
+          "type": "array",
+          "description": "IDs of accessLog policies that log every request of the site, besides the one that applies to it from the policies of the site or route.",
+          "items": {
+            "type": "string"
+          }
+        },
         "policies": {
           "type": "array",
           "description": "Policy IDs applied to every route of the site.",
@@ -5502,6 +5610,7 @@
         "bodyEarlyRead",
         "policies",
         "preRouting",
+        "moreAccessLogs",
         "http"
       ],
       "required": [
@@ -6227,6 +6336,10 @@
             "$ref": "#/$defs/SpanAttribute"
           }
         },
+        "clientSampling": {
+          "type": "string",
+          "description": "Share of the requests with an X-Client-Trace-Id header recorded for it, such as \"100%\". Empty: none for that reason."
+        },
         "enabled": {
           "type": "boolean",
           "description": "False turns tracing off below a policy that turned it on. Nil: true.",
@@ -6243,6 +6356,19 @@
             "$ref": "#/$defs/HeaderValue"
           }
         },
+        "maxPathLength": {
+          "type": "integer",
+          "description": "Bytes of the path a span keeps. Zero: all.",
+          "minimum": 0
+        },
+        "noPropagation": {
+          "type": "boolean",
+          "description": "Requests go upstream with the trace headers they came with, if any, instead of the span's own traceparent."
+        },
+        "overallSampling": {
+          "type": "string",
+          "description": "Share of all requests that may be recorded, such as \"50%\", whatever else asks for it. Empty: \"100%\"."
+        },
         "sampling": {
           "type": "string",
           "description": "Share of new traces recorded, such as \"10%\"; a request whose traceparent is sampled is always recorded. Empty: \"100%\"."
@@ -6256,6 +6382,10 @@
         "endpoint",
         "serviceName",
         "sampling",
+        "overallSampling",
+        "clientSampling",
+        "noPropagation",
+        "maxPathLength",
         "headers",
         "attributes",
         "enabled"

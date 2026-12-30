@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/null-variable/proxelo/internal/model"
@@ -52,7 +51,7 @@ func (b *builder) envoyReplyMapper(m map[string]any) (out model.LocalReplyMapper
 	if err = decode(m, &c); err != nil {
 		return out, err
 	}
-	if out.Expr, err = replyFilter(m["filter"]); err != nil {
+	if out.Expr, err = logFilterExpr(m["filter"]); err != nil {
 		return out, fmt.Errorf("filter: %w", err)
 	}
 	if c.Status != nil {
@@ -82,72 +81,6 @@ func (b *builder) envoyReplyMapper(m map[string]any) (out model.LocalReplyMapper
 		}
 	}
 	return out, nil
-}
-
-// replyFilter writes an AccessLogFilter of a local reply.
-func replyFilter(v any) (string, error) {
-	m, _ := v.(map[string]any)
-	if len(m) != 1 {
-		return "", fmt.Errorf("needs one kind of filter")
-	}
-	for kind, v := range m {
-		o, _ := v.(map[string]any)
-		switch kind {
-		case "status_code_filter":
-			var c struct {
-				Comparison struct {
-					Op    string `json:"op"`
-					Value struct {
-						// Without a runtime this is the value.
-						Default uint32 `json:"default_value"`
-					} `json:"value"`
-				} `json:"comparison"`
-			}
-			if err := decode(o, &c); err != nil {
-				return "", err
-			}
-			op, ok := map[string]string{"": "==", "EQ": "==", "GE": ">=", "LE": "<=", "NE": "!="}[c.Comparison.Op]
-			if !ok {
-				return "", fmt.Errorf("op %s is not supported", c.Comparison.Op)
-			}
-			return "response.code " + op + " " + strconv.FormatUint(uint64(c.Comparison.Value.Default), 10), nil
-		case "header_filter":
-			if err := only(o, "header"); err != nil {
-				return "", err
-			}
-			h, _ := o["header"].(map[string]any)
-			return rbacHeader(h)
-		case "and_filter", "or_filter":
-			if err := only(o, "filters"); err != nil {
-				return "", err
-			}
-			list, _ := o["filters"].([]any)
-			if len(list) < 2 {
-				return "", fmt.Errorf("%s needs two filters", kind)
-			}
-			var all []string
-			for _, f := range list {
-				e, err := replyFilter(f)
-				if err != nil {
-					return "", err
-				}
-				all = append(all, "("+e+")")
-			}
-			return strings.Join(all, map[string]string{"and_filter": " && ", "or_filter": " || "}[kind]), nil
-		case "extension_filter":
-			typ, conf := typedConfig(o["typed_config"])
-			if typ != celFilterType {
-				return "", fmt.Errorf("extension %q is not supported", typ)
-			}
-			if err := only(conf, "expression"); err != nil {
-				return "", err
-			}
-			e, _ := conf["expression"].(string)
-			return logFilter(e), nil
-		}
-		return "", fmt.Errorf("%s is not supported", kind)
-	}
-	return "", nil
 }
 
 func (b *builder) envoyReplyFormat(f map[string]any) (*model.LocalReplyFormat, error) {

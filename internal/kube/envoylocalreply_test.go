@@ -42,7 +42,7 @@ func TestEnvoyLocalReply(t *testing.T) {
 
 	for want, bad := range map[string]string{
 		"needs one kind":               `"mappers":[{"status_code":500}]`,
-		"runtime_filter":               `"mappers":[{"filter":{"runtime_filter":{}}}]`,
+		"metadata_filter":              `"mappers":[{"filter":{"metadata_filter":{}}}]`,
 		"needs two filters":            `"mappers":[{"filter":{"and_filter":{"filters":[]}}}]`,
 		"status_code 100":              `"mappers":[{` + code("", "500") + `,"status_code":100}]`,
 		"filename not":                 `"mappers":[{` + code("", "500") + `,"body":{"filename":"/x"}}]`,

@@ -242,6 +242,28 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	s.Spec.Policies = append(s.Spec.Policies, b.wasmPolicies(b.gateway, p.svc, p.port, false)...)
 	s.Spec.ConnectionPolicies = b.envoyConnPolicies(b.gateway, p.svc, p.port, true).policies
 	ef := b.envoyFilters(b.gateway, p.svc, p.port)
+	traced := false
+	for _, id := range s.Spec.Policies {
+		spec := &b.policies[id].Spec
+		if l := spec.AccessLog; l != nil {
+			ef.events.apply(l)
+		}
+		if spec.Tracing != nil {
+			spec.Tracing, traced = ef.trace.apply(spec.Tracing), true
+		}
+	}
+	if t := ef.trace.apply(nil); t != nil && !traced {
+		pol := &model.Policy{Meta: meta(model.PolicyKind, "mesh-trace-"+s.Name, "policy/trace/"+key), Spec: model.PolicySpec{Type: model.PolicyTracing, Tracing: t}}
+		b.policies[pol.ID] = pol
+		s.Spec.Policies = append(s.Spec.Policies, pol.ID)
+	}
+	for i, l := range ef.logs {
+		ef.events.apply(l)
+		n := strconv.Itoa(i)
+		pol := &model.Policy{Meta: meta(model.PolicyKind, "mesh-log"+n+"-"+s.Name, "policy/log"+n+"/"+key), Spec: model.PolicySpec{Type: model.PolicyAccessLog, AccessLog: l}}
+		b.policies[pol.ID] = pol
+		s.Spec.MoreAccessLogs = append(s.Spec.MoreAccessLogs, pol.ID)
+	}
 	s.Spec.Policies = append(s.Spec.Policies, ef.policies...)
 	// Unlike nginx, a mesh limits no request body by itself; "0" is no limit.
 	ef.http.MaxBodySize = strconv.FormatUint(ef.maxBody, 10)

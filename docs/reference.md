@@ -888,7 +888,14 @@ How Kubernetes objects map to Proxelo:
     `early_header_mutation_extensions` (header mutation; before routing and policies),
     `delayed_close_timeout`, `http_protocol_options` (`allow_chunked_length`; `accept_http_10`,
     `allow_absolute_url` and preserved header case are always on), `upgrade_configs`
-    (accepted: requests may switch to any protocol),
+    (a protocol can be turned off; the others may be switched to),
+    `http2_protocol_options` (stream limit, windows and `connection_keepalive`),
+    `proxy_100_continue`, `forward_proto_config`, `stream_error_on_invalid_http_message`,
+    `forward_client_cert_matcher` (which requests keep `X-Forwarded-Client-Cert`),
+    `access_log` with filters, `access_log_options`, `tracing`,
+    `internal_address_config` (sets `X-Envoy-Internal` and drops the `X-Envoy-*`
+    headers only internal requests may have; without it nothing is dropped),
+    `add_user_agent` (no `X-Envoy-Downstream-Service-Node`), `stream_flush_timeout`,
     `append_x_forwarded_port`, `use_remote_address`, `xff_num_trusted_hops`,
     `skip_xff_append`, `original_ip_detection_extensions` (one `xff`; without
     any of these the last address of `X-Forwarded-For` is the client that
@@ -928,6 +935,12 @@ How Kubernetes objects map to Proxelo:
     merged into `HTTP_ROUTE`, and `bodyChunks` gives the whole body as one
     chunk. One that fails is logged and
     the request goes on, as in Envoy; one that runs over a second gets 500.
+    `drain_timeout` and `drain_timeout_jitter` have no effect, which an Event
+    tells: the proxy waits one round trip between its two GOAWAY frames.
+    `http3_protocol_options`, `path_normalization_options`,
+    `represent_ipv4_remote_address_as_ipv4_mapped_ipv6` and
+    `add_proxy_protocol_connection_state` are accepted and change nothing on a
+    waypoint. `typed_header_validation_config` is refused, as by released Envoys.
     Anything else is left out and becomes a `NotConverted` Event.
 - **Conflicts**: the oldest object keeps a host and path that several claim.
 - **Hostname precedence**: routes a listener narrows to the same name rank by

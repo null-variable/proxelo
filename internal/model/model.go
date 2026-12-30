@@ -216,6 +216,10 @@ type RequestHead struct {
 	// Drops the X-Forwarded-Client-Cert headers of requests, which clients can
 	// make up, before logs, policies and upstreams see them.
 	DropForwardedClientCert bool `json:"dropForwardedClientCert,omitempty"`
+	// CEL expression over request and auth that decides instead: the headers
+	// stay when it is true. Of auth only the connection's fields and
+	// request_path are set.
+	KeepClientCertExpr string `json:"keepClientCertExpr,omitempty"`
 	// Replaces them with "By=<this>;URI=<the identity ztunnel tells of the
 	// client>", such as spiffe://cluster.local/ns/shop/sa/waypoint.
 	ForwardedClientCertBy string `json:"forwardedClientCertBy,omitempty"`
@@ -230,6 +234,20 @@ type RequestHead struct {
 	// Content-Length, without the latter, instead of answering 400. Only safe
 	// when every proxy in front reads such requests the same way.
 	AllowChunkedLength bool `json:"allowChunkedLength,omitempty"`
+	// Protocols requests may not switch to with Upgrade: they get 403.
+	RefusedUpgrades []string `json:"refusedUpgrades,omitempty"`
+	// Leaves "Expect: 100-continue" to the upstream, whose 100 goes on to
+	// the client, instead of answering 100 itself.
+	ForwardExpect bool `json:"forwardExpect,omitempty"`
+	// Destination ports, told by the PROXY protocol, whose requests are
+	// taken to have the scheme https or http. Scheme goes before them.
+	HTTPSPorts []uint32 `json:"httpsPorts,omitempty"`
+	HTTPPorts  []uint32 `json:"httpPorts,omitempty"`
+	// Leaves an HTTP/1.1 connection open after a 400 for a request that was
+	// read whole, such as one with a bad path.
+	KeepInvalid bool `json:"keepInvalid,omitempty"`
+	// Settings of clients' HTTP/2 connections.
+	HTTP2 *HTTP2Settings `json:"http2,omitempty"`
 	// Takes a dot at the end of the name out of the Host, for upstreams too.
 	StripHostDot bool `json:"stripHostDot,omitempty"`
 	// Takes the port out of the Host, for upstreams too. "any": every port.
@@ -243,6 +261,21 @@ type RequestHead struct {
 	IgnoreInvalidHeaders *bool `json:"ignoreInvalidHeaders,omitempty"`
 	// False keeps adjacent slashes in the path as sent.
 	MergeSlashes *bool `json:"mergeSlashes,omitempty"`
+}
+
+// HTTP2Settings are of the HTTP/2 connections of clients. Unset fields keep
+// the proxy's defaults.
+type HTTP2Settings struct {
+	// Requests a connection may have open at once.
+	MaxConcurrentStreams uint32 `json:"maxConcurrentStreams,omitempty"`
+	// Bytes a client may send ahead per request and per connection, 65535 to
+	// 2147483647.
+	StreamWindow     uint32 `json:"streamWindow,omitempty"`
+	ConnectionWindow uint32 `json:"connectionWindow,omitempty"`
+	// How often clients get a PING, such as "30s". Empty: never.
+	PingInterval string `json:"pingInterval,omitempty"`
+	// How long its answer may take before the connection ends. Empty: 20s.
+	PingTimeout string `json:"pingTimeout,omitempty"`
 }
 
 type ListenerTLS struct {
@@ -443,6 +476,9 @@ type SiteSpec struct {
 	// the site's rewrites and before a route is chosen: routes match the
 	// request as the services changed it. Routes do not inherit them.
 	PreRouting []string `json:"preRouting,omitempty"`
+	// IDs of accessLog policies that log every request of the site, besides
+	// the one that applies to it from the policies of the site or route.
+	MoreAccessLogs []string `json:"moreAccessLogs,omitempty"`
 	// Core HTTP settings of the site's requests; routes override them
 	// field by field. Nil: nginx's defaults.
 	HTTP *HTTPSettings `json:"http,omitempty"`
@@ -646,6 +682,9 @@ type HTTPSettings struct {
 	BodyTimeout string `json:"bodyTimeout,omitempty"`
 	// Between two writes to the client. Empty: 60s (send_timeout).
 	SendTimeout string `json:"sendTimeout,omitempty"`
+	// Between two writes to the client once the whole response of the
+	// upstream is there. Empty: sendTimeout.
+	FlushTimeout string `json:"flushTimeout,omitempty"`
 	// How long a keepalive connection waits for the next request; "0s"
 	// closes connections after each response. Empty: 75s
 	// (keepalive_timeout).
@@ -894,6 +933,7 @@ func (h *HTTPSettings) Merge(parent HTTPSettings) HTTPSettings {
 	str(&out.MaxBodySize, h.MaxBodySize)
 	str(&out.BodyTimeout, h.BodyTimeout)
 	str(&out.SendTimeout, h.SendTimeout)
+	str(&out.FlushTimeout, h.FlushTimeout)
 	str(&out.KeepaliveTimeout, h.KeepaliveTimeout)
 	str(&out.KeepaliveHeader, h.KeepaliveHeader)
 	if h.KeepaliveRequests != 0 {
@@ -2150,6 +2190,17 @@ type TracingPolicy struct {
 	// Share of new traces recorded, such as "10%"; a request whose
 	// traceparent is sampled is always recorded. Empty: "100%".
 	Sampling string `json:"sampling,omitempty"`
+	// Share of all requests that may be recorded, such as "50%", whatever
+	// else asks for it. Empty: "100%".
+	OverallSampling string `json:"overallSampling,omitempty"`
+	// Share of the requests with an X-Client-Trace-Id header recorded for
+	// it, such as "100%". Empty: none for that reason.
+	ClientSampling string `json:"clientSampling,omitempty"`
+	// Requests go upstream with the trace headers they came with, if any,
+	// instead of the span's own traceparent.
+	NoPropagation bool `json:"noPropagation,omitempty"`
+	// Bytes of the path a span keeps. Zero: all.
+	MaxPathLength uint32 `json:"maxPathLength,omitempty"`
 	// Headers sent to the collector, such as an API key.
 	Headers []HeaderValue `json:"headers,omitempty"`
 	// Attributes added to every span.
@@ -2246,6 +2297,15 @@ type AccessLogPolicy struct {
 	// Each write is one gzip member at this level, 1 to 9 (nginx gzip).
 	// Zero: plain.
 	Gzip uint32 `json:"gzip,omitempty"`
+	// Also a line when the request arrives, before its policies run. What is
+	// not known yet logs as "-". HTTP only.
+	OnRequest bool `json:"onRequest,omitempty"`
+	// Also a line when the connection switched protocols, such as to
+	// WebSocket. HTTP only.
+	OnUpgrade bool `json:"onUpgrade,omitempty"`
+	// Also a line this often while the request runs, such as "10s". HTTP
+	// only.
+	Interval string `json:"interval,omitempty"`
 	// False turns logging off for the routes it applies to.
 	Enabled *bool `json:"enabled,omitempty"`
 }
@@ -3505,6 +3565,7 @@ func Refs(r Resource) []Ref {
 		add(CertificateKind, "spec.certificates", r.Spec.Certificates...)
 		add(PolicyKind, "spec.policies", r.Spec.Policies...)
 		add(PolicyKind, "spec.preRouting", r.Spec.PreRouting...)
+		add(PolicyKind, "spec.moreAccessLogs", r.Spec.MoreAccessLogs...)
 		add(PolicyKind, "spec.connectionPolicies", r.Spec.ConnectionPolicies...)
 		pages("spec.errorPages", r.Spec.ErrorPages)
 		post(r.Spec.HTTP)
