@@ -219,6 +219,9 @@ type RequestHead struct {
 	// Replaces them with "By=<this>;URI=<the identity ztunnel tells of the
 	// client>", such as spiffe://cluster.local/ns/shop/sa/waypoint.
 	ForwardedClientCertBy string `json:"forwardedClientCertBy,omitempty"`
+	// The scheme requests are taken to have, "http" or "https", also in
+	// X-Forwarded-Proto. Empty: "https" on TLS connections, else "http".
+	Scheme string `json:"scheme,omitempty"`
 	// Takes a dot at the end of the name out of the Host, for upstreams too.
 	StripHostDot bool `json:"stripHostDot,omitempty"`
 	// Takes the port out of the Host, for upstreams too. "any": every port.

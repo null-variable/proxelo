@@ -604,6 +604,7 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 		GenerateRequestId:        h.GenerateRequestID,
 		DropForwardedClientCert:  h.DropForwardedClientCert,
 		ForwardedClientCertBy:    h.ForwardedClientCertBy,
+		Scheme:                   h.Scheme,
 		StripHostDot:             h.StripHostDot,
 		StripHostPort:            h.StripHostPort == "any",
 		StripMatchingHostPort:    h.StripHostPort == "matching",
