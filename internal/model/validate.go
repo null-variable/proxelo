@@ -2066,6 +2066,13 @@ func checkHeaderValue(es *FieldErrors, path, v string) {
 	}
 }
 
+// Check tells what the proxy would refuse.
+func (o *HeaderOps) Check() error {
+	es := &FieldErrors{}
+	o.validate(es, "headers")
+	return es.Err()
+}
+
 func (o *HeaderOps) validate(es *FieldErrors, path string) {
 	for _, name := range slices.Sorted(maps.Keys(o.Set)) {
 		p := fmt.Sprintf("%s.set[%s]", path, name)
@@ -2310,6 +2317,9 @@ func (h *RequestHead) validate(es *FieldErrors, path string) {
 	case "", "http", "https":
 	default:
 		es.add(path+".scheme", "must be \"http\" or \"https\"")
+	}
+	for i := range h.EarlyHeaders {
+		h.EarlyHeaders[i].validate(es, fmt.Sprintf("%s.earlyHeaders[%d]", path, i))
 	}
 	switch h.StripHostPort {
 	case "", "any", "matching":

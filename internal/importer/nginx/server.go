@@ -382,7 +382,7 @@ func (c *converter) server(d *Directive, sc scope) {
 		}
 		// nginx reads heads with the default server's settings; the first
 		// server seen sets them here, as with socket options.
-		if sc.head != (model.RequestHead{}) && lst.Spec.RequestHead == nil && (l.defaultServer || lst.Spec.DefaultSite == "") {
+		if !reflect.ValueOf(sc.head).IsZero() && lst.Spec.RequestHead == nil && (l.defaultServer || lst.Spec.DefaultSite == "") {
 			h := sc.head
 			lst.Spec.RequestHead = &h
 		}

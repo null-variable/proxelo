@@ -885,6 +885,7 @@ How Kubernetes objects map to Proxelo:
     `ambient.istio.io/xfcc-include-client-identity: "true"` puts the client's
     identity there instead, as in Istio),
     `scheme_header_transformation`,
+    `early_header_mutation_extensions` (header mutation; before routing and policies),
     `append_x_forwarded_port`, `use_remote_address`, `xff_num_trusted_hops`,
     `skip_xff_append`, `original_ip_detection_extensions` (one `xff`; without
     any of these the last address of `X-Forwarded-For` is the client that

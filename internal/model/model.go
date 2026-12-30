@@ -222,6 +222,10 @@ type RequestHead struct {
 	// The scheme requests are taken to have, "http" or "https", also in
 	// X-Forwarded-Proto. Empty: "https" on TLS connections, else "http".
 	Scheme string `json:"scheme,omitempty"`
+	// Changes to the headers of requests, one after the other, before routing,
+	// policies and the headers the proxy sets itself. Always and Replace have
+	// no meaning here.
+	EarlyHeaders []HeaderOps `json:"earlyHeaders,omitempty"`
 	// Takes a dot at the end of the name out of the Host, for upstreams too.
 	StripHostDot bool `json:"stripHostDot,omitempty"`
 	// Takes the port out of the Host, for upstreams too. "any": every port.

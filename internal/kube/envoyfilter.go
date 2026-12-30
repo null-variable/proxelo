@@ -1076,7 +1076,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port",
 			"use_remote_address", "xff_num_trusted_hops", "skip_xff_append", "original_ip_detection_extensions",
 			"common_http_protocol_options", "stat_prefix", "local_reply_config", "proxy_status_config",
-			"forward_client_cert_details", "scheme_header_transformation"),
+			"forward_client_cert_details", "scheme_header_transformation", "early_header_mutation_extensions"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1096,6 +1096,9 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		Scheme         struct {
 			To string `json:"scheme_to_overwrite"`
 		} `json:"scheme_header_transformation"`
+		Early []struct {
+			Config map[string]any `json:"typed_config"`
+		} `json:"early_header_mutation_extensions"`
 		AnswerID       *bool   `json:"always_set_request_id_in_response"`
 		StripMatching  *bool   `json:"strip_matching_host_port"`
 		StripAny       *bool   `json:"strip_any_host_port"`
@@ -1147,6 +1150,14 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	case "", "http", "https":
 	default:
 		return fmt.Errorf("http_connection_manager: scheme_to_overwrite %q is not supported", s)
+	}
+	var early []model.HeaderOps
+	for _, e := range c.Early {
+		ops, err := b.envoyEarlyHeaders(e.Config)
+		if err != nil {
+			return fmt.Errorf("http_connection_manager: early_header_mutation_extensions: %w", err)
+		}
+		early = append(early, ops...)
 	}
 	switch d := c.ClientCert; d {
 	case "", "SANITIZE", "FORWARD_ONLY", "APPEND_FORWARD", "SANITIZE_SET", "ALWAYS_FORWARD_ONLY":
@@ -1258,13 +1269,15 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" ||
 		c.Normalize != nil || c.Merge != nil || c.Escaped != "" || c.RequestID != nil ||
 		c.StripMatching != nil || c.StripAny != nil || c.StripDot != nil || whole != "" ||
-		c.ClientCert != "" && c.ClientCert != "SANITIZE" || c.Scheme.To != "" {
+		c.ClientCert != "" && c.ClientCert != "SANITIZE" || c.Scheme.To != "" || len(early) > 0 {
 		out.head = cmp.Or(out.head, b.meshHead(b.gateway))
 	}
 	if out.head != nil {
 		out.head.StripHostPort = port
 		out.head.RequestTimeout = cmp.Or(whole, out.head.RequestTimeout)
 		out.head.Scheme = cmp.Or(c.Scheme.To, out.head.Scheme)
+		// Merging a list appends to it.
+		out.head.EarlyHeaders = append(out.head.EarlyHeaders, early...)
 	}
 	if d := c.StripDot; d != nil {
 		out.head.StripHostDot = *d
@@ -1316,6 +1329,30 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		id.forwardedPort = *p
 	}
 	return nil
+}
+
+const earlyHeaderType = "envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation"
+
+// envoyEarlyHeaders is what an extension changes in the headers of requests
+// before anything else reads them.
+func (b *builder) envoyEarlyHeaders(v map[string]any) ([]model.HeaderOps, error) {
+	typ, conf := typedConfig(v)
+	if typ != earlyHeaderType {
+		return nil, fmt.Errorf("%q is not supported", typ)
+	}
+	if err := only(conf, "mutations"); err != nil {
+		return nil, err
+	}
+	all, err := b.envoyMutations(conf["mutations"], false)
+	if err != nil {
+		return nil, err
+	}
+	for i := range all {
+		if err := all[i].Check(); err != nil {
+			return nil, err
+		}
+	}
+	return all, nil
 }
 
 // envoyIdentity is how the connection manager names itself in messages.

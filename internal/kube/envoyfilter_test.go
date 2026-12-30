@@ -1019,6 +1019,14 @@ func TestEnvoyConnectionManager(t *testing.T) {
 			h.Scheme = "https"
 		}),
 		`"scheme_header_transformation":{"match_upstream":true}`: nil,
+		`"early_header_mutation_extensions":[{"name":"e","typed_config":{"@type":"type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation","mutations":[{"remove":"X-A"},{"append":{"header":{"key":"X-B","value":"%REQ(X-A)%"},"append_action":"OVERWRITE_IF_EXISTS_OR_ADD"}},{"remove":"X-B"}]}},{"name":"e","typed_config":{"@type":"type.googleapis.com/envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation","mutations":[{"append":{"header":{"key":"X-C","value":"1"},"append_action":"ADD_IF_ABSENT"}}]}}]`: head(func(h *model.RequestHead) {
+			h.EarlyHeaders = []model.HeaderOps{
+				{Remove: []string{"X-A"}, Set: map[string]string{"X-B": "${http_x_a}"}},
+				{Remove: []string{"X-B"}},
+				{Add: []model.HeaderValue{{Name: "X-C", Value: "1", When: model.HeaderAbsent}}},
+			}
+		}),
+		`"early_header_mutation_extensions":[]`: nil,
 		`"request_headers_timeout":"5s"`: head(func(h *model.RequestHead) {
 			h.Timeout = "5s"
 		}),
@@ -1481,6 +1489,29 @@ func TestEnvoyFilterScripts(t *testing.T) {
 		}
 		if p := b.efProblems["shop/f"]; !strings.Contains(p, c.problem) || (c.problem == "") != (p == "") {
 			t.Errorf("%s: problems %q", c.name, p)
+		}
+	}
+}
+
+func TestEarlyHeadersRefused(t *testing.T) {
+	ext := func(typ, conf string) string {
+		return `"early_header_mutation_extensions":[{"name":"e","typed_config":{"@type":"x/` + typ + `",` + conf + `}}]`
+	}
+	set := func(key, value string) string {
+		return ext(earlyHeaderType, `"mutations":[{"append":{"header":{"key":"`+key+`","value":"`+value+`"}}}]`)
+	}
+	for want, conf := range map[string]string{
+		"must be a header name":         set(":path", "/x"),
+		"is managed by the proxy":       set("Connection", "close"),
+		"%RESPONSE_FLAGS% is not":       set("X-A", "%RESPONSE_FLAGS%"),
+		`"x.Other" is not supported`:    ext("x.Other", `"mutations":[]`),
+		"formatters not supported":      ext(earlyHeaderType, `"formatters":[{}]`),
+		"a mutation needs remove or ap": ext(earlyHeaderType, `"mutations":[{}]`),
+	} {
+		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", conf))
+		r := b.envoyFilters(g, svc, 80)
+		if p := b.efProblems["shop/f"]; r.head != nil || !strings.Contains(p, "early_header_mutation_extensions: ") || !strings.Contains(p, want) {
+			t.Errorf("want %q: %+v, problems %v", want, r.head, b.efProblems)
 		}
 	}
 }

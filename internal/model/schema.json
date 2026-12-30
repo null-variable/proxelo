@@ -4849,6 +4849,13 @@
           "type": "boolean",
           "description": "Drops the X-Forwarded-Client-Cert headers of requests, which clients can make up, before logs, policies and upstreams see them."
         },
+        "earlyHeaders": {
+          "type": "array",
+          "description": "Changes to the headers of requests, one after the other, before routing, policies and the headers the proxy sets itself. Always and Replace have no meaning here.",
+          "items": {
+            "$ref": "#/$defs/HeaderOps"
+          }
+        },
         "escapedSlashes": {
           "type": "string",
           "description": "What becomes of %2F and %5C in the request's path, before the other two. Empty: they stay. \"decode\": they are decoded. \"redirect\": the client gets 307 to the path with them decoded, or 400 for gRPC. \"reject\": 400."
@@ -4936,6 +4943,7 @@
         "dropForwardedClientCert",
         "forwardedClientCertBy",
         "scheme",
+        "earlyHeaders",
         "stripHostDot",
         "stripHostPort",
         "requestTimeout",
