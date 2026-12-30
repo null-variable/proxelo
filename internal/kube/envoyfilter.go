@@ -226,7 +226,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		guard bool
 	}
 	var scripts []script
-	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeSession, routeBandwidth, routeCustom, routeExtProc map[string]any
+	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeSession, routeBandwidth, routeCustom, routeExtProc, routeTransform map[string]any
 	tagged := false
 	type bandwidth struct {
 		from *envoyFilter
@@ -341,6 +341,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 							routeCustom = conf
 						case extProcRouteType:
 							routeExtProc = conf
+						case transformType:
+							routeTransform = conf
 						case corsPolicyType:
 							c, err := envoyCORS(conf)
 							warn(err)
@@ -398,7 +400,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				scripts = append(scripts, script{from: e.from, name: e.name, code: code, upstreams: ups})
 			}
 		case csrfFilterType, apiKeyType, healthFilterType, toMetadataType,
-			setMetadataType, jsonMetadataType, cdnLoopType, ipTaggingType, customResponseType:
+			setMetadataType, jsonMetadataType, cdnLoopType, ipTaggingType, customResponseType, transformType:
 			var code string
 			guard := e.typ == csrfFilterType || e.typ == apiKeyType
 			switch e.typ {
@@ -437,6 +439,13 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 					replies.Custom = append(custom, replies.Custom...)
 					out.replies = &replies
 				}
+			case transformType:
+				// A route's settings replace the filter's.
+				conf := e.conf
+				if routeTransform != nil {
+					conf = routeTransform
+				}
+				code, err = envoyTransform(conf)
 			case cdnLoopType:
 				code, err = envoyCDNLoop(e.conf)
 			case ipTaggingType:

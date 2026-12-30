@@ -1,7 +1,9 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
+	"maps"
 	"math"
 	"net/netip"
 	"regexp"
@@ -20,6 +22,8 @@ var filterFuncs = map[string]lua.LGFunction{
 	"jsonToMetadata": jsonToMetadata,
 	"cdnLoopCount":   cdnLoopCount,
 	"ipTagger":       ipTagger,
+	"jsonObject":     jsonObject,
+	"mergeJSON":      mergeJSON,
 }
 
 func configured(l *lua.LState, out any) {
@@ -152,6 +156,62 @@ func jsonToMetadata(l *lua.LState) int {
 		return 0
 	}))
 	return 1
+}
+
+// parseObject is the JSON object s is, nil when it is none.
+func parseObject(s string) (m map[string]any) {
+	d := json.NewDecoder(strings.NewReader(s))
+	d.UseNumber()
+	if !json.Valid([]byte(s)) || d.Decode(&m) != nil {
+		return nil
+	}
+	return m
+}
+
+func pushJSON(l *lua.LState, v any) int {
+	var b bytes.Buffer
+	e := json.NewEncoder(&b)
+	e.SetEscapeHTML(false)
+	check(l, e.Encode(v))
+	l.Push(lua.LString(strings.TrimSuffix(b.String(), "\n")))
+	return 1
+}
+
+// jsonObject(text) returns a function for the JSON object text is, and nil for
+// anything else. It takes whether to write strings in JSON too, and the keys
+// that lead to a value, and returns that, nil when it is null or not there.
+func jsonObject(l *lua.LState) int {
+	doc := parseObject(l.CheckString(1))
+	if doc == nil {
+		return 0
+	}
+	l.Push(l.NewFunction(func(l *lua.LState) int {
+		var keys []string
+		for i := 2; i <= l.GetTop(); i++ {
+			keys = append(keys, l.CheckString(i))
+		}
+		v, _ := at(doc, keys)
+		if v == nil {
+			return 0
+		}
+		if s, ok := v.(string); ok && !l.ToBool(1) {
+			l.Push(lua.LString(s))
+			return 1
+		}
+		return pushJSON(l, v)
+	}))
+	return 1
+}
+
+// mergeJSON(text, with) is the first object with the fields of the second in
+// place of its own, nil when either is not an object.
+func mergeJSON(l *lua.LState) int {
+	m, with := parseObject(l.CheckString(1)), parseObject(l.CheckString(2))
+	if m == nil || with == nil {
+		return 0
+	}
+	maps.Copy(m, with)
+	return pushJSON(l, m)
 }
 
 // at is what doc has under keys, each one inside the one before.

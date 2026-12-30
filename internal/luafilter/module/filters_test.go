@@ -133,3 +133,31 @@ function envoy_on_request(h) h:headers():add("x-got", "<" .. tags() .. ">") end`
 		})
 	}
 }
+
+func TestJSONObject(t *testing.T) {
+	for _, c := range []struct{ call, want string }{
+		{`jsonObject('{"a":{"b":"x"}}')(false, "a", "b")`, "x"},
+		{`jsonObject('{"a":{"b":"x"}}')(true, "a", "b")`, `"x"`},
+		{`jsonObject('{"a":[9007199254740993,"<"]}')(false, "a")`, `[9007199254740993,"<"]`},
+		{`jsonObject('{"a":null}')(true, "a")`, "nil"},
+		{`jsonObject('{"a":1}')(true, "a", "b")`, "nil"},
+		{`jsonObject('[1]')`, "nil"},
+		{`jsonObject('{} {}')`, "nil"},
+		{`jsonObject('null')`, "nil"},
+		{`mergeJSON('{"a":{"x":1},"b":2}', '{"a":{"y":1}}')`, `{"a":{"y":1},"b":2}`},
+		{`mergeJSON('{}', 'no')`, "nil"},
+	} {
+		t.Run("", func(t *testing.T) {
+			host := start(t, `
+function envoy_on_request(h)
+  local got = `+c.call+`
+  h:headers():add("x-got", tostring(got))
+end`)
+			id := host.InitializeHttpContext()
+			host.CallOnRequestHeaders(id, [][2]string{{":path", "/"}}, true)
+			if got := values(host.GetCurrentRequestHeaders(id), "x-got"); got != c.want {
+				t.Errorf("%s = %q; %v", c.call, got, host.GetErrorLogs())
+			}
+		})
+	}
+}
