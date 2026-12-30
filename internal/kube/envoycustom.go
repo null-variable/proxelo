@@ -240,6 +240,8 @@ func (c *customResponse) input(v any) (string, error) {
 		return "code", nil
 	case "HttpResponseStatusCodeClassMatchInput":
 		return `(string.sub(code, 1, 1) .. "xx")`, nil
+	case "HttpResponseLocalReplyMatchInput":
+		return `"false"`, nil // the script sees only what upstreams answer
 	case "HttpResponseHeaderMatchInput", "HttpRequestHeaderMatchInput":
 		if name == "" {
 			return "", fmt.Errorf("%s needs header_name", kind)
@@ -288,28 +290,55 @@ func (c *customResponse) answer(conf map[string]any) error {
 			return fmt.Errorf("body_format: %w", err)
 		}
 	}
-	// They are added to a response that has none yet.
-	values, order := map[string][]string{}, []string{}
-	for _, h := range p.Headers {
-		k := strings.ToLower(h.Header.Key)
-		if k == "" || k[0] == ':' {
-			return fmt.Errorf("header %q cannot be set", k)
-		}
-		if h.Header.Value == "" {
-			continue // Envoy leaves out empty values
-		}
-		ts, err := envoyTokens(h.Header.Value)
-		if err != nil {
-			return fmt.Errorf("header %s: %w", k, err)
-		}
-		for _, t := range ts {
-			if t.op != "" && t.op != "RESPONSE_CODE" && t.op != "PROTOCOL" {
-				return fmt.Errorf("header %s: %%%s%% is not supported", k, t.op)
+	headers, err := customHeaders(p.Headers)
+	if err != nil {
+		return err
+	}
+	var hs []string
+	for _, h := range headers {
+		var vs []string
+		for _, v := range h.values {
+			ts, err := envoyTokens(v)
+			if err != nil {
+				return fmt.Errorf("header %s: %w", h.name, err)
 			}
+			for _, t := range ts {
+				if t.op != "" && t.op != "RESPONSE_CODE" && t.op != "PROTOCOL" {
+					return fmt.Errorf("header %s: %%%s%% is not supported", h.name, t.op)
+				}
+			}
+			if v, err = c.text(ts, "", `""`); err != nil {
+				return err
+			}
+			vs = append(vs, v)
 		}
-		v, err := c.text(ts, "", `""`)
-		if err != nil {
-			return err
+		v := vs[0]
+		if len(vs) > 1 {
+			v = "{" + strings.Join(vs, ", ") + "}"
+		}
+		hs = append(hs, "["+luaString(h.name)+"] = "+v)
+	}
+	c.answers = append(c.answers, fmt.Sprintf("function(hs, req, code, protocol) return %s, {%s}, %s end,\n",
+		status, strings.Join(hs, ", "), text))
+	return nil
+}
+
+type customHeader struct {
+	name   string
+	values []string
+}
+
+// customHeaders are what response_headers_to_add makes of a response that has
+// none yet.
+func customHeaders(hs []envoyHeader) ([]customHeader, error) {
+	values, order := map[string][]string{}, []string{}
+	for _, h := range hs {
+		k, v := strings.ToLower(h.Header.Key), h.Header.Value
+		if k == "" || k[0] == ':' {
+			return nil, fmt.Errorf("header %q cannot be set", k)
+		}
+		if v == "" {
+			continue // Envoy leaves out empty values
 		}
 		action, had := h.AppendAction, values[k] != nil
 		if h.Append != nil && !*h.Append {
@@ -329,23 +358,17 @@ func (c *customResponse) answer(conf map[string]any) error {
 				values[k] = []string{v}
 			}
 		default:
-			return fmt.Errorf("header %s: append_action %s is not supported", k, action)
+			return nil, fmt.Errorf("header %s: append_action %s is not supported", k, action)
 		}
 		if !had && values[k] != nil {
 			order = append(order, k)
 		}
 	}
-	var hs []string
+	var out []customHeader
 	for _, k := range order {
-		v := values[k][0]
-		if len(values[k]) > 1 {
-			v = "{" + strings.Join(values[k], ", ") + "}"
-		}
-		hs = append(hs, "["+luaString(k)+"] = "+v)
+		out = append(out, customHeader{k, values[k]})
 	}
-	c.answers = append(c.answers, fmt.Sprintf("function(hs, req, code, protocol) return %s, {%s}, %s end,\n",
-		status, strings.Join(hs, ", "), text))
-	return nil
+	return out, nil
 }
 
 // envoyInline is the text of a DataSource.

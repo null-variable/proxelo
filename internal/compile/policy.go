@@ -662,12 +662,38 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 		if !ok {
 			return nil
 		}
+		attributes := func(l []model.ProcessorAttribute) []*snapshotv1.ExternalProcessor_Attribute {
+			var out []*snapshotv1.ExternalProcessor_Attribute
+			for _, a := range l {
+				out = append(out, &snapshotv1.ExternalProcessor_Attribute{Name: a.Name, Value: a.Value, Number: a.Number})
+			}
+			return out
+		}
+		var rules *snapshotv1.ExternalProcessor_MutationRules
+		if r := e.MutationRules; r != nil {
+			rules = &snapshotv1.ExternalProcessor_MutationRules{
+				AllowAllRouting: r.AllowAllRouting, AllowEnvoy: r.AllowEnvoy, DisallowSystem: r.DisallowSystem, DisallowAll: r.DisallowAll,
+				AllowExpression: r.AllowExpression, DisallowExpression: r.DisallowExpression, DisallowIsError: r.DisallowIsError,
+			}
+		}
+		var modes []*snapshotv1.ExternalProcessor_Mode
+		for _, m := range e.AllowedModes {
+			modes = append(modes, &snapshotv1.ExternalProcessor_Mode{
+				SkipRequestHeaders: m.SkipRequestHeaders, SkipResponseHeaders: m.SkipResponseHeaders,
+				RequestBody: m.RequestBody, ResponseBody: m.ResponseBody,
+				RequestTrailers: m.RequestTrailers, ResponseTrailers: m.ResponseTrailers,
+			})
+		}
 		return &snapshotv1.WasmFilter{
 			Name: p.Name, FailOpen: e.FailOpen, TimeoutMs: cmp.Or(millis(e.Timeout), 200),
 			RequestBody: e.RequestBody, ResponseBody: e.ResponseBody, MaxBody: size(e.MaxBody),
 			External: &snapshotv1.ExternalProcessor{
 				Upstream: ui, SkipRequestHeaders: e.SkipRequestHeaders, SkipResponseHeaders: e.SkipResponseHeaders,
-				ResponseTrailers: e.ResponseTrailers, StatusOnError: e.StatusOnError,
+				RequestTrailers: e.RequestTrailers, ResponseTrailers: e.ResponseTrailers, StatusOnError: e.StatusOnError,
+				MutationRules: rules, ForwardHeaders: e.ForwardHeaders, WithheldHeaders: e.WithheldHeaders,
+				RequestAttributes: attributes(e.RequestAttributes), ResponseAttributes: attributes(e.ResponseAttributes),
+				MaxTimeoutMs: millis(e.MaxTimeout), DisableImmediateResponse: e.DisableImmediateResponse,
+				AllowModeOverride: e.AllowModeOverride, AllowedModes: modes,
 			},
 		}
 	}

@@ -346,6 +346,16 @@ func headerSubject(name string) (subject, has string, err error) {
 
 // envoyString writes a StringMatcher of subject.
 func envoyString(subject string, v any) (string, error) {
+	re, err := envoyPattern(v)
+	if err != nil {
+		return "", err
+	}
+	return regexTerm(subject, re), nil
+}
+
+// envoyPattern is what a StringMatcher matches, as a regular expression of
+// the whole string.
+func envoyPattern(v any) (string, error) {
 	m, _ := v.(map[string]any)
 	if err := only(m, "exact", "prefix", "suffix", "contains", "safe_regex", "ignore_case"); err != nil {
 		return "", err
@@ -356,7 +366,7 @@ func envoyString(subject string, v any) (string, error) {
 		if _, err := regexp.Compile(re); err != nil || re == "" {
 			return "", fmt.Errorf("safe_regex %q is not valid", re)
 		}
-		return regexTerm(subject, re), nil
+		return re, nil
 	}
 	for _, k := range []string{"exact", "prefix", "suffix", "contains"} {
 		s, ok := m[k].(string)
@@ -377,7 +387,7 @@ func envoyString(subject string, v any) (string, error) {
 		if fold {
 			flags = "(?is)"
 		}
-		return regexTerm(subject, flags+before+regexp.QuoteMeta(s)+after), nil
+		return flags + before + regexp.QuoteMeta(s) + after, nil
 	}
 	return "", fmt.Errorf("a string match needs exact, prefix, suffix, contains or safe_regex")
 }

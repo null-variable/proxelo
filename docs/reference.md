@@ -250,7 +250,13 @@ requests and responses to an Envoy external processing service (`ext_proc`,
 gRPC), which may change headers and whole bodies or answer itself; it runs
 among the `wasm` policies, waits `timeout` (200ms) for each answer, and when
 the service fails answers `statusOnError` (500), or 504 when it is late, unless
-`failOpen`. `waf` runs the Coraza web application firewall with
+`failOpen`. `mutationRules` say which headers it may change (by default not the
+host, the method, the scheme or `x-envoy-` headers), `forwardHeaders` and
+`withheldHeaders` which it sees, and `requestAttributes` and
+`responseAttributes` add values from templates. `maxTimeout` lets it ask for
+more time and `allowModeOverride` for other parts of the message. Request
+trailers (`requestTrailers`) reach the upstream only with request buffering
+off. `waf` runs the Coraza web application firewall with
 the OWASP Core Rule Set (paranoia level, anomaly threshold, extra SecLang
 rules, rule exceptions everywhere or under a path), in `detect` mode,
 which only logs, or `block`, which answers 403; `wasm` runs any proxy-wasm
@@ -828,7 +834,7 @@ How Kubernetes objects map to Proxelo:
     `fault`, `lua`, `ext_authz` (gRPC or HTTP; exact header names; one that
     cannot be converted refuses every request unless `failure_mode_allow`),
     `compressor` (gzip, brotli, zstd; responses only), `decompressor` (one for
-    each of these encodings; no `max_inflate_ratio` or `dictionaries`), `header_mutation`
+    each of these encodings; no `dictionaries`), `header_mutation`
     (headers, not trailers or query parameters), `buffer` and
     `body_size_limit` (the smallest `max_request_bytes`; without one, request
     bodies have no limit),
@@ -838,10 +844,11 @@ How Kubernetes objects map to Proxelo:
     `adaptive_concurrency` (one; a limit for each backend a route goes to,
     with the lowest latency of `interval` as minRTT, so requests are never
     held back to measure it),
-    `ext_proc` (`envoy_grpc` only; bodies `NONE` or `BUFFERED`, no request
-    trailers, and no `mutation_rules`, `forward_rules`, attributes, metadata,
-    mode overrides or `observability_mode`; refuses every request when it cannot
-    be converted, unless `failure_mode_allow`),
+    `ext_proc` (`envoy_grpc` only; bodies `NONE` or `BUFFERED`, also in mode
+    overrides, attributes of the request, the connection's addresses and the
+    response's code and headers, and no metadata, `observability_mode` or
+    settings of a route; refuses every request when it cannot be converted,
+    unless `failure_mode_allow`),
     `grpc_json_transcoder` (for gRPC ports; `proto_descriptor_bin` only, and
     `reject_unknown_method` and `reject_unknown_query_parameters` only
     together unless unknown parameters are ignored),
@@ -855,7 +862,9 @@ How Kubernetes objects map to Proxelo:
     `grpc_web` and `grpc_http1_bridge` (for gRPC ports), `stateful_session` (cookies for the path `/`,
     not `strict`; the cookie's value is the proxy's own, and weighted backends
     get none), `custom_response` (a `local_response_policy` in place of what an
-    upstream answered, not of the proxy's own errors; no `redirect_policy`;
+    upstream answered or of the proxy's own responses, after
+    `local_reply_config`, which then applies to the new response too; not of
+    responses to requests that do not parse; no `redirect_policy`;
     formats take `%RESPONSE_CODE%`, `%LOCAL_REPLY_BODY%`, `%REQ()%`, `%RESP()%`
     and `%PROTOCOL%`), `cdn_loop`, `ip_tagging` (inline `ip_tags` for `request_type: BOTH`; an
     `x-envoy-ip-tags` of the client's is always dropped),

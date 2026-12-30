@@ -20,7 +20,7 @@ func (b *builder) envoyLocalReply(conf map[string]any, old *model.LocalReplies) 
 	}
 	out := &model.LocalReplies{}
 	if old != nil {
-		out.Mappers, out.Format = slices.Clone(old.Mappers), old.Format
+		out.Mappers, out.Format, out.Custom = slices.Clone(old.Mappers), old.Format, old.Custom
 	}
 	mappers, _ := conf["mappers"].([]any)
 	for i, v := range mappers {
@@ -87,13 +87,14 @@ func (b *builder) envoyReplyFormat(f map[string]any) (*model.LocalReplyFormat, e
 	if err := only(f, "text_format", "text_format_source", "json_format", "omit_empty_values", "content_type"); err != nil {
 		return nil, err
 	}
-	if omit, _ := f["omit_empty_values"].(bool); omit {
-		return nil, fmt.Errorf("omit_empty_values is not supported")
-	}
 	out := &model.LocalReplyFormat{}
+	out.OmitEmpty, _ = f["omit_empty_values"].(bool)
 	out.ContentType, _ = f["content_type"].(string)
 	var err error
 	if j, ok := f["json_format"]; ok {
+		if out.OmitEmpty {
+			return nil, fmt.Errorf("omit_empty_values is not supported with json_format")
+		}
 		out.EscapeJSON = true
 		out.Text, err = b.replyJSON(j)
 		out.Text += "\n"

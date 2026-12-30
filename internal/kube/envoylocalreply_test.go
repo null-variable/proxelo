@@ -49,7 +49,7 @@ func TestEnvoyLocalReply(t *testing.T) {
 		"is managed by the proxy":      `"mappers":[{` + code("", "500") + `,"headers_to_add":[{"header":{"key":"content-length","value":"1"}}]}]`,
 		"\":status\" cannot":           `"mappers":[{` + code("", "500") + `,"headers_to_add":[{"header":{"key":":status","value":"1"}}]}]`,
 		"%RESPONSE_FLAGS%":             `"body_format":{"text_format":"%RESPONSE_FLAGS%"}`,
-		"omit_empty_values":            `"body_format":{"text_format":"a","omit_empty_values":true}`,
+		"omit_empty_values":            `"body_format":{"json_format":{"a":"b"},"omit_empty_values":true}`,
 		"mappers[0].expr":              `"mappers":[{"filter":{"extension_filter":{"typed_config":{"@type":"x/` + celFilterType + `","expression":"1 +"}}}}]`,
 		"local_reply_config: x not su": `"x":1`,
 	} {
