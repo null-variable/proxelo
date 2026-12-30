@@ -304,7 +304,7 @@ func (a *api) logout(w http.ResponseWriter, r *http.Request) {
 	if c, err := r.Cookie(sessionCookie); err == nil {
 		a.st.DeleteSession(r.Context(), auth.Hash(c.Value))
 	}
-	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	http.SetCookie(w, &http.Cookie{Name: sessionCookie, Path: "/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil || a.secureCookies, SameSite: http.SameSiteStrictMode})
 	a.audit(r, "auth.logout", who(r).user.ID, nil)
 	w.WriteHeader(http.StatusNoContent)
 }

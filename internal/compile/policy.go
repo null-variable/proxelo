@@ -596,7 +596,7 @@ func (st *site) cache(pols []*model.Policy) *snapshotv1.Cache {
 				cv.Any = true
 				continue
 			}
-			n, _ := strconv.Atoi(s)
+			n, _ := strconv.ParseUint(s, 10, 32)
 			cv.Statuses = append(cv.Statuses, uint32(n))
 		}
 		out.Valid = append(out.Valid, cv)

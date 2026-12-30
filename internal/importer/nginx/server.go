@@ -750,13 +750,13 @@ func mergeTLS(dst *model.ListenerTLS, src model.ListenerTLS) {
 func returnAction(a []string) (*model.ReturnAction, bool) {
 	switch len(a) {
 	case 1:
-		if n, err := strconv.Atoi(a[0]); err == nil {
+		if n, err := strconv.ParseUint(a[0], 10, 32); err == nil {
 			return &model.ReturnAction{Status: uint32(n)}, true
 		}
 		// return URL: 302.
 		return &model.ReturnAction{Status: 302, Text: a[0]}, true
 	case 2:
-		n, err := strconv.Atoi(a[0])
+		n, err := strconv.ParseUint(a[0], 10, 32)
 		if err != nil {
 			return nil, false
 		}
