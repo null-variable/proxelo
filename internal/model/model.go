@@ -438,8 +438,9 @@ type SiteSpec struct {
 	SourceNamespace string `json:"sourceNamespace,omitempty"`
 	// Policy IDs for whole connections to the destinations, once the PROXY
 	// protocol header is read: rateLimit, where a connection is a request;
-	// connLimit, which counts it until it closes; and authorization, which
-	// knows only the connection. One they refuse is closed without an answer.
+	// connLimit, which counts it until it closes; authorization, which knows
+	// only the connection; and accessLog, a line for each connection when it
+	// ends, without expr. One they refuse is closed without an answer.
 	// Requires destinations.
 	ConnectionPolicies []string `json:"connectionPolicies,omitempty"`
 	// How request heads are read on connections to the destinations, which

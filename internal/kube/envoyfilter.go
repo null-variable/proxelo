@@ -803,7 +803,14 @@ func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bo
 			if err == nil && on {
 				value, _ := snakeKeys(p.Patch.Value).(map[string]any)
 				if p.ApplyTo == "LISTENER" {
-					err = envoyListener(value)
+					c, err = b.envoyListener(value, func(msg string) {
+						b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: listener: access_log: %s", i, msg))
+					})
+					if _, ok := value["access_log"]; ok && err == nil && p.Patch.Operation == "MERGE_AND_REPLACE_LIST" {
+						out.policies = slices.DeleteFunc(out.policies, func(id string) bool {
+							return b.policies[id].Spec.Type == model.PolicyAccessLog
+						})
+					}
 				} else {
 					c, err = envoyNetworkFilter(value, http)
 				}
@@ -838,25 +845,42 @@ func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bo
 	return out
 }
 
-// envoyListener checks what a patch merges into a waypoint's listener. None
-// of the fields it lets pass has anything to change here.
-func envoyListener(value map[string]any) error {
+// envoyListener is what a patch merges into a waypoint's listener: its access
+// logs. None of the other fields it lets pass has anything to change here.
+func (b *builder) envoyListener(value map[string]any, warn func(string)) (envoyNetwork, error) {
+	var out envoyNetwork
 	// The listener is an internal one, without a socket of its own.
 	for _, field := range []string{"address", "additional_addresses", "socket_options", "enable_reuse_port",
 		"tcp_backlog_size", "tcp_fast_open_queue_length"} {
 		if _, ok := value[field]; ok {
-			return fmt.Errorf("listener: Envoy refuses %s on a waypoint's listener too", field)
+			return out, fmt.Errorf("listener: Envoy refuses %s on a waypoint's listener too", field)
 		}
 	}
 	if err := only(value, "name", "stat_prefix", "stats_matcher", "metadata", "traffic_direction",
 		"per_connection_buffer_limit_bytes", "max_connections_to_accept_per_socket_event",
-		"ignore_global_conn_limit", "bypass_overload_manager"); err != nil {
-		return fmt.Errorf("listener: %w", err)
+		"ignore_global_conn_limit", "bypass_overload_manager", "access_log"); err != nil {
+		return out, fmt.Errorf("listener: %w", err)
 	}
 	if name, ok := value["name"]; ok && name != waypointListener {
-		return fmt.Errorf("listener: another name is not supported")
+		return out, fmt.Errorf("listener: another name is not supported")
 	}
-	return nil
+	list, _ := value["access_log"].([]any)
+	var logs []model.PolicySpec
+	for i, v := range list {
+		m, _ := v.(map[string]any)
+		if _, ok := m["filter"]; ok {
+			return out, fmt.Errorf("listener: access_log[%d]: filter is not supported", i)
+		}
+		l, err := b.envoyAccessLog(m, warn)
+		if err != nil {
+			return out, fmt.Errorf("listener: access_log[%d]: %w", i, err)
+		}
+		// Nothing has replaced a connection's client by one of X-Forwarded-For.
+		l.Format = strings.NewReplacer("${remote_addr}", "${proxy_protocol_addr}", "${remote_port}", "${proxy_protocol_port}").Replace(l.Format)
+		logs = append(logs, model.PolicySpec{Type: model.PolicyAccessLog, AccessLog: l})
+	}
+	out.specs = logs
+	return out, nil
 }
 
 // envoyNetwork is a converted network filter; without any of it, one that

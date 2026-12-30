@@ -3465,12 +3465,14 @@ func TestConnectionPolicies(t *testing.T) {
 		&model.Policy{Meta: meta("pol_r", "r"), Spec: model.PolicySpec{Type: model.PolicyRateLimit, RateLimit: &model.RateLimitPolicy{Key: "k", Rate: "7r/s"}}},
 		&model.Policy{Meta: meta("pol_z", "z"), Spec: model.PolicySpec{Type: model.PolicyAuthorization, Authorization: &model.AuthorizationPolicy{Deny: []string{"true"}}}},
 		&model.Policy{Meta: meta("pol_gz", "gz"), Spec: model.PolicySpec{Type: model.PolicyCompression, Compression: &model.CompressionPolicy{Gunzip: true}}},
+		&model.Policy{Meta: meta("pol_l", "l"), Spec: model.PolicySpec{Type: model.PolicyAccessLog, AccessLog: &model.AccessLogPolicy{Path: "/var/log/conn.log"}}},
+		&model.Policy{Meta: meta("pol_le", "le"), Spec: model.PolicySpec{Type: model.PolicyAccessLog, AccessLog: &model.AccessLogPolicy{Path: "/var/log/conn.log", Expr: "true"}}},
 	)
 	cfg.Streams = []*model.Stream{{Meta: meta("st_x", "x"), Spec: model.StreamSpec{Address: "0.0.0.0:9000",
-		Routes: []model.StreamRoute{{Upstream: "up_api", Policies: []string{"pol_n", "pol_r", "pol_z"}}}}}}
+		Routes: []model.StreamRoute{{Upstream: "up_api", Policies: []string{"pol_n", "pol_r", "pol_z", "pol_l"}}}}}}
 	site := &cfg.Sites[0].Spec
 	site.Destinations = []string{"10.0.0.1:80"}
-	site.ConnectionPolicies = []string{"pol_n", "pol_r", "pol_z"}
+	site.ConnectionPolicies = []string{"pol_n", "pol_r", "pol_z", "pol_l"}
 	cfg.Listeners[0].Spec.ProxyProtocol = true
 	snap, err := Compile(cfg, 1)
 	if err != nil {
@@ -3493,7 +3495,18 @@ func TestConnectionPolicies(t *testing.T) {
 			t.Errorf("%s: authorizations %v", what, zs)
 		}
 	}
+	for what, logs := range map[string][]uint32{"site": snap.Sites[0].GetConnAccessLogs(), "stream": snap.Streams[0].Routes[0].GetAccessLogs()} {
+		if len(logs) != 1 {
+			t.Errorf("%s: logs %v", what, logs)
+		} else if l := snap.AccessLogs[logs[0]]; l.GetPath() != "/var/log/conn.log" || l.GetFormat() != streamLogFormat {
+			t.Errorf("%s: log %v", what, l)
+		}
+	}
 
+	site.ConnectionPolicies = []string{"pol_le"}
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "expr does not apply to connections") {
+		t.Errorf("a log with expr: %v", err)
+	}
 	site.ConnectionPolicies = []string{"pol_gz"}
 	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "does not apply to connections") {
 		t.Errorf("another policy: %v", err)
