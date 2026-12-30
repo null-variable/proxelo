@@ -1,11 +1,16 @@
 apiVersion: v2
 name: proxelo
-description: Proxelo reverse proxy with its control plane, serving Ingresses and Gateway API routes (HTTP, gRPC, TLS passthrough, TCP, UDP).
+description: >-
+  Proxelo reverse proxy with its control plane, serving Ingresses and Gateway
+  API routes (HTTP, gRPC, TLS passthrough, TCP, UDP).
 type: application
-version: 0.1.19
-appVersion: "0.1.19"
+version: 0.1.20
+appVersion: 0.1.20
 home: https://github.com/null-variable/proxelo
 sources:
   - https://github.com/null-variable/proxelo
   - https://github.com/null-variable/proxelo-proxy
-keywords: [ingress, gateway-api, reverse-proxy]
+keywords:
+  - ingress
+  - gateway-api
+  - reverse-proxy
