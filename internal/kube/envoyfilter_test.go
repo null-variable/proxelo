@@ -1027,6 +1027,10 @@ func TestEnvoyConnectionManager(t *testing.T) {
 			}
 		}),
 		`"early_header_mutation_extensions":[]`: nil,
+		`"http_protocol_options":{"allow_chunked_length":true}`: head(func(h *model.RequestHead) {
+			h.AllowChunkedLength = true
+		}),
+		`"http_protocol_options":{"accept_http_10":true,"allow_absolute_url":true},"upgrade_configs":[{"upgrade_type":"foo"}],"codec_type":"AUTO"`: nil,
 		`"request_headers_timeout":"5s"`: head(func(h *model.RequestHead) {
 			h.Timeout = "5s"
 		}),
@@ -1140,7 +1144,7 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		"operation REMOVE":                 hcmPatch("REMOVE", `"server_name":"x"`),
 		"needs a server_name":              hcmPatch("MERGE", `"server_header_transformation":"APPEND_IF_ABSENT"`),
 		"transformation X is":              hcmPatch("MERGE", `"server_header_transformation":"X"`),
-		"proxy_100_continue not":           hcmPatch("MERGE", `"proxy_100_continue":true`),
+		"proxy_100_continue is not":        hcmPatch("MERGE", `"proxy_100_continue":true`),
 		"max_headers_count 0":              hcmPatch("MERGE", `"common_http_protocol_options":{"max_headers_count":0}`),
 		"max_request_headers_kb":           hcmPatch("MERGE", `"max_request_headers_kb":9000`),
 		"path_with_escaped_slashes_action": hcmPatch("MERGE", `"path_with_escaped_slashes_action":"DROP"`),
@@ -1512,6 +1516,40 @@ func TestEarlyHeadersRefused(t *testing.T) {
 		r := b.envoyFilters(g, svc, 80)
 		if p := b.efProblems["shop/f"]; r.head != nil || !strings.Contains(p, "early_header_mutation_extensions: ") || !strings.Contains(p, want) {
 			t.Errorf("want %q: %+v, problems %v", want, r.head, b.efProblems)
+		}
+	}
+}
+
+func TestConnectionProtocol(t *testing.T) {
+	for conf, want := range map[string]model.HTTPSettings{
+		`"delayed_close_timeout":"2s"`: {LingeringClose: "on", LingeringTime: "2s", LingeringTimeout: "2s"},
+		`"delayed_close_timeout":"0s"`: {LingeringClose: "off"},
+		`"http_protocol_options":{"header_key_format":{"stateful_formatter":{"name":"p","typed_config":{"@type":"x/envoy.extensions.http.header_formatters.preserve_case.v3.PreserveCaseFormatterConfig"}}}}`: {},
+		`"set_current_client_cert_details":{"uri":true},"http1_safe_max_connection_duration":true`:                                                                                                            {},
+	} {
+		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", conf))
+		h := b.envoyFilters(g, svc, 80).http
+		got := model.HTTPSettings{LingeringClose: h.LingeringClose, LingeringTime: h.LingeringTime, LingeringTimeout: h.LingeringTimeout}
+		if len(b.efProblems) != 0 || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %+v, problems %v", conf, got, b.efProblems)
+		}
+	}
+	for conf, want := range map[string]string{
+		`"delayed_close_timeout":"-1s"`:                                          "delayed_close_timeout",
+		`"stream_error_on_invalid_http_message":true`:                            "invalid messages",
+		`"proxy_100_continue":true`:                                              "proxy_100_continue",
+		`"codec_type":"HTTP2"`:                                                   "codec_type HTTP2",
+		`"http_protocol_options":{"allow_absolute_url":false}`:                   "allow_absolute_url",
+		`"http_protocol_options":{"enable_trailers":true}`:                       "enable_trailers",
+		`"http_protocol_options":{"header_key_format":{"proper_case_words":{}}}`: "header_key_format",
+		`"upgrade_configs":[{"upgrade_type":"WebSocket"}]`:                       "already",
+		`"upgrade_configs":[{"upgrade_type":"foo","enabled":false}]`:             "turning",
+		`"upgrade_configs":[{"upgrade_type":"foo","filters":[{}]}]`:              "filters",
+	} {
+		b, g, svc := envoyBuilder(t, hcmPatch("MERGE", conf))
+		b.envoyFilters(g, svc, 80)
+		if p := b.efProblems["shop/f"]; !strings.Contains(p, "http_connection_manager: ") || !strings.Contains(p, want) {
+			t.Errorf("%s: want %q, problems %v", conf, want, b.efProblems)
 		}
 	}
 }

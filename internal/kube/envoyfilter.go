@@ -1076,7 +1076,10 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port",
 			"use_remote_address", "xff_num_trusted_hops", "skip_xff_append", "original_ip_detection_extensions",
 			"common_http_protocol_options", "stat_prefix", "local_reply_config", "proxy_status_config",
-			"forward_client_cert_details", "scheme_header_transformation", "early_header_mutation_extensions"),
+			"forward_client_cert_details", "scheme_header_transformation", "early_header_mutation_extensions",
+			"http_protocol_options", "upgrade_configs", "delayed_close_timeout", "codec_type", "set_current_client_cert_details",
+			"stream_error_on_invalid_http_message", "proxy_100_continue", "http1_safe_max_connection_duration",
+			"append_local_overload", "record_route_resolution_stats"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1151,6 +1154,10 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	default:
 		return fmt.Errorf("http_connection_manager: scheme_to_overwrite %q is not supported", s)
 	}
+	chunkedLength, err := envoyProtocol(conf)
+	if err != nil {
+		return fmt.Errorf("http_connection_manager: %w", err)
+	}
 	var early []model.HeaderOps
 	for _, e := range c.Early {
 		ops, err := b.envoyEarlyHeaders(e.Config)
@@ -1207,6 +1214,17 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	whole, err := span("request_timeout", c.RequestTimeout, longestTimeout)
 	if err != nil {
 		return err
+	}
+	closing, ok := conf["delayed_close_timeout"].(string)
+	linger, err := span("delayed_close_timeout", &closing, 0)
+	if ok && err != nil {
+		// Zero closes at once.
+		if d, bad := time.ParseDuration(closing); bad != nil || d != 0 {
+			return err
+		}
+		h.LingeringClose, h.LingeringTime, h.LingeringTimeout = "off", "", ""
+	} else if ok {
+		h.LingeringClose, h.LingeringTime, h.LingeringTimeout = "on", linger, linger
 	}
 	addr := *id
 	if r := c.RemoteAddress; r != nil {
@@ -1269,7 +1287,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" ||
 		c.Normalize != nil || c.Merge != nil || c.Escaped != "" || c.RequestID != nil ||
 		c.StripMatching != nil || c.StripAny != nil || c.StripDot != nil || whole != "" ||
-		c.ClientCert != "" && c.ClientCert != "SANITIZE" || c.Scheme.To != "" || len(early) > 0 {
+		c.ClientCert != "" && c.ClientCert != "SANITIZE" || c.Scheme.To != "" || len(early) > 0 || chunkedLength != nil {
 		out.head = cmp.Or(out.head, b.meshHead(b.gateway))
 	}
 	if out.head != nil {
@@ -1278,6 +1296,9 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		out.head.Scheme = cmp.Or(c.Scheme.To, out.head.Scheme)
 		// Merging a list appends to it.
 		out.head.EarlyHeaders = append(out.head.EarlyHeaders, early...)
+	}
+	if chunkedLength != nil {
+		out.head.AllowChunkedLength = *chunkedLength
 	}
 	if d := c.StripDot; d != nil {
 		out.head.StripHostDot = *d
@@ -1329,6 +1350,63 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		id.forwardedPort = *p
 	}
 	return nil
+}
+
+// envoyProtocol checks the settings of a connection manager that the proxy
+// either has no other way for or always follows, and returns
+// allow_chunked_length, nil when it is not set.
+func envoyProtocol(conf map[string]any) (*bool, error) {
+	http1, _ := conf["http_protocol_options"].(map[string]any)
+	if err := only(http1, "accept_http_10", "allow_absolute_url", "allow_chunked_length", "header_key_format",
+		"override_stream_error_on_invalid_http_message"); err != nil {
+		return nil, fmt.Errorf("http_protocol_options: %w", err)
+	}
+	var c struct {
+		HTTP1 struct {
+			Absolute *bool          `json:"allow_absolute_url"`
+			Chunked  *bool          `json:"allow_chunked_length"`
+			Keep     bool           `json:"override_stream_error_on_invalid_http_message"`
+			Keys     map[string]any `json:"header_key_format"`
+		} `json:"http_protocol_options"`
+		Upgrades []map[string]any `json:"upgrade_configs"`
+		Codec    any              `json:"codec_type"`
+		Keep     bool             `json:"stream_error_on_invalid_http_message"`
+		Continue bool             `json:"proxy_100_continue"`
+	}
+	if err := decode(conf, &c); err != nil {
+		return nil, err
+	}
+	switch {
+	case c.HTTP1.Absolute != nil && !*c.HTTP1.Absolute:
+		return nil, fmt.Errorf("allow_absolute_url false is not supported")
+	case c.Keep || c.HTTP1.Keep:
+		return nil, fmt.Errorf("keeping connections after invalid messages is not supported")
+	case c.Continue:
+		return nil, fmt.Errorf("proxy_100_continue is not supported")
+	case c.Codec != nil && c.Codec != "AUTO" && c.Codec != 0.0:
+		return nil, fmt.Errorf("codec_type %v is not supported", c.Codec)
+	}
+	if k := c.HTTP1.Keys; len(k) > 0 {
+		// Names pass through as they are.
+		f, _ := k["stateful_formatter"].(map[string]any)
+		if typ, _ := typedConfig(f["typed_config"]); typ != "envoy.extensions.http.header_formatters.preserve_case.v3.PreserveCaseFormatterConfig" {
+			return nil, fmt.Errorf("header_key_format other than preserve_case is not supported")
+		}
+	}
+	// Requests may switch to any protocol.
+	for _, u := range c.Upgrades {
+		name, _ := u["upgrade_type"].(string)
+		if err := only(u, "upgrade_type", "enabled"); err != nil {
+			return nil, fmt.Errorf("upgrade_configs: %w", err)
+		}
+		if on, ok := u["enabled"].(bool); ok && !on {
+			return nil, fmt.Errorf("upgrade_configs: turning %q off is not supported", name)
+		}
+		if name == "" || strings.EqualFold(name, "websocket") {
+			return nil, fmt.Errorf("upgrade_configs: %q is empty or one Istio has already", name)
+		}
+	}
+	return c.HTTP1.Chunked, nil
 }
 
 const earlyHeaderType = "envoy.extensions.http.early_header_mutation.header_mutation.v3.HeaderMutation"
