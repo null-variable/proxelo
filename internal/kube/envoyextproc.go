@@ -43,10 +43,8 @@ func (b *builder) envoyExtProc(conf map[string]any, clusters map[string]envoyAdd
 			Allowed    envoyMatchers `json:"allowed_headers"`
 			Disallowed envoyMatchers `json:"disallowed_headers"`
 		} `json:"forward_rules"`
-		Timeout string `json:"message_timeout"`
-		Status  struct {
-			Code any `json:"code"`
-		} `json:"status_on_error"`
+		Timeout string      `json:"message_timeout"`
+		Status  envoyStatus `json:"status_on_error"`
 	}
 	if err := decode(conf, &c); err != nil {
 		return fail(err)
@@ -62,12 +60,8 @@ func (b *builder) envoyExtProc(conf map[string]any, clusters map[string]envoyAdd
 	if p.SkipRequestHeaders && p.SkipResponseHeaders && !p.RequestBody && !p.ResponseBody && !p.RequestTrailers && !p.ResponseTrailers {
 		return nil, nil
 	}
-	switch code := c.Status.Code.(type) {
-	case nil:
-	case float64:
-		p.StatusOnError = uint32(code)
-	default:
-		return fail(fmt.Errorf("status_on_error.code must be a number"))
+	if p.StatusOnError, err = c.Status.code(); err != nil {
+		return fail(err)
 	}
 	// Envoy's default is 200ms.
 	d, err := time.ParseDuration(cmp.Or(c.Timeout, "200ms"))
@@ -260,4 +254,20 @@ func extProcAttributes(names []string, response bool) ([]model.ProcessorAttribut
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// envoyStatus is the status_on_error of a filter.
+type envoyStatus struct {
+	Code any `json:"code"`
+}
+
+// code is the status, 0 when none is set.
+func (s envoyStatus) code() (uint32, error) {
+	switch code := s.Code.(type) {
+	case nil:
+		return 0, nil
+	case float64:
+		return uint32(code), nil
+	}
+	return 0, fmt.Errorf("status_on_error.code must be a number")
 }

@@ -893,6 +893,7 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		}
 		checkOneLine(es, "spec.forwardAuth.uri", f.URI)
 		checkDuration(es, "spec.forwardAuth.timeout", f.Timeout)
+		checkLimitStatus(es, "spec.forwardAuth.statusOnError", f.StatusOnError)
 		for i, h := range f.CopyHeaders {
 			checkHeaderName(es, fmt.Sprintf("spec.forwardAuth.copyHeaders[%d]", i), h)
 		}

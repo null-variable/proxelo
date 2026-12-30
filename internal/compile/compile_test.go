@@ -433,7 +433,7 @@ func TestCompileAccessPolicies(t *testing.T) {
 		}}}),
 		pol("pol_fwd", model.PolicySpec{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{
 			Upstream: "up_api", URI: "/check", Timeout: "2s", CopyHeaders: []string{"X-User"},
-			LimitHeaders: true, RequestHeaders: []string{"X-Token"}, MaxBody: "1k", FailureModeAllow: true, Original: true, PassDenial: true,
+			LimitHeaders: true, RequestHeaders: []string{"X-Token"}, MaxBody: "1k", FailureModeAllow: true, Original: true, PassDenial: true, StatusOnError: 403,
 		}}),
 		pol("pol_bw", model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "100k", After: "1m"}}),
 		pol("pol_share", model.PolicySpec{Type: model.PolicyBandwidth, Bandwidth: &model.BandwidthPolicy{Rate: "1m", Shared: "request"}}),
@@ -480,7 +480,7 @@ func TestCompileAccessPolicies(t *testing.T) {
 		t.Fatalf("auth = %v", a)
 	}
 	if f := a.GetForwardAuth(); f.GetGrpc() || !f.GetLimitHeaders() || f.GetRequestHeaders()[0] != "x-token" || f.GetMaxBody() != 1024 ||
-		!f.GetFailureModeAllow() || !f.GetOriginal() || !f.GetPassDenial() {
+		!f.GetFailureModeAllow() || !f.GetOriginal() || !f.GetPassDenial() || f.GetStatusOnError() != 403 {
 		t.Fatalf("forward auth = %v", f)
 	}
 	if b := api.GetBandwidth(); b.GetRate() != 100*1024 || b.GetAfter() != 1024*1024 {
@@ -551,6 +551,7 @@ func TestValidateAccessPolicies(t *testing.T) {
 		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", GRPC: true, URI: "/check"}},
 		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", RequestHeaders: []string{"x-a"}}},
 		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", MaxBody: "big"}},
+		{Type: model.PolicyForwardAuth, ForwardAuth: &model.ForwardAuthPolicy{Upstream: "up_a", StatusOnError: 200}},
 		{Type: model.PolicyRealIP, RealIP: &model.RealIPPolicy{}},
 		{Type: model.PolicyRealIP, IPAccess: &model.IPAccessPolicy{}},
 		{Type: "nope"},
