@@ -375,9 +375,10 @@ func infraObjects(g *gateway, extra []gatewayListener, gp GatewayProxies, name, 
 		"template": map[string]any{
 			"metadata": podMeta,
 			"spec": map[string]any{
-				"serviceAccountName":            name,
-				"automountServiceAccountToken":  false,
-				"terminationGracePeriodSeconds": 25,
+				"serviceAccountName":           name,
+				"automountServiceAccountToken": false,
+				// The preStop sleep, --drain 20 and some time to spare.
+				"terminationGracePeriodSeconds": 30,
 				"securityContext": map[string]any{
 					"runAsNonRoot": true, "runAsUser": 10001, "runAsGroup": 10001,
 					"sysctls": []map[string]string{{"name": "net.ipv4.ip_unprivileged_port_start", "value": "0"}},
@@ -393,6 +394,9 @@ func infraObjects(g *gateway, extra []gatewayListener, gp GatewayProxies, name, 
 					},
 					"ports":          containerPorts,
 					"readinessProbe": map[string]any{"httpGet": map[string]any{"path": "/ready", "port": "metrics"}, "periodSeconds": 2},
+					// New connections still come until every node, and ztunnel,
+					// knows that the pod stops.
+					"lifecycle": map[string]any{"preStop": map[string]any{"sleep": map[string]any{"seconds": 5}}},
 					"volumeMounts": []map[string]any{
 						{"name": "data", "mountPath": "/var/lib/proxelo"},
 						{"name": "node", "mountPath": "/run/proxelo-node", "readOnly": true},

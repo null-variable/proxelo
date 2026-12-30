@@ -610,6 +610,9 @@ With `proxy.deployment.enabled` the proxies run as a Deployment of their own
   whose `nodes` names the pool serves on every member.
 - `GET /ready` on the metrics port answers 200 once a snapshot serves,
   which the pods' readiness probe uses.
+- A pod that is deleted keeps accepting for 5 seconds (`preStop`), until the
+  nodes know that it stops, and then finishes its connections. This and the
+  proxies per Gateway below need Kubernetes 1.30 or later.
 
 ```sh
 helm install px oci://ghcr.io/null-variable/charts/proxelo -n proxelo --create-namespace \
