@@ -229,9 +229,9 @@ func extProcAttributes(names []string, response bool) ([]model.ProcessorAttribut
 		case "source.port":
 			a.Value, a.Number = "${remote_port}", true
 		case "destination.address":
-			a.Value = "${server_addr}:${server_port}"
+			a.Value = "${proxy_protocol_server_addr}:${proxy_protocol_server_port}"
 		case "destination.port":
-			a.Value, a.Number = "${server_port}", true
+			a.Value, a.Number = "${proxy_protocol_server_port}", true
 		case "connection.requested_server_name":
 			a.Value = "${ssl_server_name}"
 		case "response.code":
