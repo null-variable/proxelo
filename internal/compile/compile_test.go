@@ -889,7 +889,11 @@ func TestCompileWasmAndWAF(t *testing.T) {
 	up := cfg.Upstreams[0].ID
 	cfg.Policies = append(cfg.Policies, &model.Policy{Meta: meta("pol_ext", "ext"), Spec: model.PolicySpec{
 		Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{
-			Upstream: up, FailOpen: true, StatusOnError: 503, SkipRequestHeaders: true, ResponseBody: true, ResponseTrailers: true, MaxBody: "2m"}}})
+			Upstream: up, FailOpen: true, StatusOnError: 503, SkipRequestHeaders: true, ResponseBody: true, ResponseTrailers: true, MaxBody: "2m",
+			RequestTrailers: true, MaxTimeout: "2s", DisableImmediateResponse: true, WithheldHeaders: []string{"^x-secret$"},
+			MutationRules:     &model.HeaderMutationRules{AllowEnvoy: true},
+			RequestAttributes: []model.ProcessorAttribute{{Name: "port", Value: "$remote_port", Number: true}},
+			AllowModeOverride: true, AllowedModes: []model.ProcessingMode{{RequestBody: true}}}}})
 	cfg.Routes[0].Spec.Policies = []string{"pol_waf", "pol_wasm", "pol_ext"}
 	for _, p := range cfg.Policies {
 		if es := model.Validate(p); es != nil {
@@ -918,6 +922,12 @@ func TestCompileWasmAndWAF(t *testing.T) {
 		!ext.GetResponseBody() || ext.GetMaxBody() != 2<<20 {
 		t.Errorf("external processor = %v", ext)
 	}
+	if e := ext.GetExternal(); !e.GetRequestTrailers() || e.GetMaxTimeoutMs() != 2000 || !e.GetDisableImmediateResponse() ||
+		!slices.Equal(e.GetWithheldHeaders(), []string{"^x-secret$"}) || !e.GetMutationRules().GetAllowEnvoy() ||
+		len(e.GetRequestAttributes()) != 1 || !e.GetRequestAttributes()[0].GetNumber() || e.GetRequestAttributes()[0].GetValue() != "$remote_port" ||
+		!e.GetAllowModeOverride() || len(e.GetAllowedModes()) != 1 || !e.GetAllowedModes()[0].GetRequestBody() {
+		t.Errorf("external processor = %v", e)
+	}
 	waf, plug := a.GetWasm()[0], a.GetWasm()[1]
 	if h := plug.GetHostEnvironment(); len(h) != 1 || h[0] != "H" {
 		t.Errorf("host environment = %v", h)
@@ -943,6 +953,9 @@ func TestValidateWasmAndWAF(t *testing.T) {
 		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{}},
 		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", StatusOnError: 200}},
 		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", MaxBody: "lots"}},
+		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", AllowedModes: []model.ProcessingMode{{}}}},
+		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", ForwardHeaders: []string{""}}},
+		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", RequestAttributes: []model.ProcessorAttribute{{Value: "x"}}}},
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, MaxMemory: "lots"}},
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, Phase: "stats"}},
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: sha, Env: map[string]string{"A=B": "1"}}},
@@ -3567,11 +3580,11 @@ func TestDecompressors(t *testing.T) {
 	}
 	got := decompressors([]*model.Policy{
 		pol(model.Decoder{Encoding: "zstd", Request: true}),
-		pol(model.Decoder{Encoding: "gzip", Request: true, RequestNoTransform: true},
+		pol(model.Decoder{Encoding: "gzip", Request: true, RequestNoTransform: true, MaxRatio: 7},
 			model.Decoder{Encoding: "br", Response: true, ResponseNoTransform: true, Advertise: true}),
 	})
 	want := []*snapshotv1.Decompressor{
-		{Encoding: snapshotv1.Compression_ENCODING_GZIP, Request: true, RequestNoTransform: true},
+		{Encoding: snapshotv1.Compression_ENCODING_GZIP, Request: true, RequestNoTransform: true, MaxRatio: 7},
 		{Encoding: snapshotv1.Compression_ENCODING_BROTLI, Response: true, ResponseNoTransform: true, Advertise: true},
 	}
 	if !slices.EqualFunc(got, want, func(a, b *snapshotv1.Decompressor) bool { return proto.Equal(a, b) }) {
@@ -3638,6 +3651,7 @@ func TestLocalReplies(t *testing.T) {
 		Mappers: []model.LocalReplyMapper{{Expr: "response.code == 502", Status: 503, Body: &empty,
 			Headers: model.HeaderOps{Set: map[string]string{"X-A": "$status"}, Add: []model.HeaderValue{{Name: "X-B", Value: "b"}}}}},
 		Format: &model.LocalReplyFormat{Text: "$local_reply_body", EscapeJSON: true, ContentType: "a/b"},
+		Custom: []model.LocalReplyMapper{{Expr: `response.headers["x-a"] == "502"`, Format: &model.LocalReplyFormat{Text: "$arg_a", OmitEmpty: true}}},
 	}
 	if es := model.Validate(cfg.Sites[0]); es != nil {
 		t.Fatal(es)
@@ -3656,8 +3670,13 @@ func TestLocalReplies(t *testing.T) {
 		m.GetHeaders().GetSet()[0].GetName() != "X-A" || m.GetHeaders().GetAdd()[0].GetName() != "X-B" {
 		t.Errorf("mapper = %v", m)
 	}
+	if c := l.GetCustom(); len(c) != 1 || c[0].GetExpr() != `response.headers["x-a"] == "502"` || c[0].Body != nil || !c[0].GetFormat().GetOmitEmpty() {
+		t.Errorf("custom = %v", c)
+	}
 	cfg.Sites[0].Spec.LocalReplies.Mappers[0] = model.LocalReplyMapper{Expr: "auth.user", Status: 99}
-	if es := model.Validate(cfg.Sites[0]); es == nil || !strings.Contains(es.Error(), "expr") || !strings.Contains(es.Error(), "status") {
+	cfg.Sites[0].Spec.LocalReplies.Custom[0].Format.EscapeJSON = true
+	if es := model.Validate(cfg.Sites[0]); es == nil || !strings.Contains(es.Error(), "expr") || !strings.Contains(es.Error(), "status") ||
+		!strings.Contains(es.Error(), "custom[0].format.omitEmpty") {
 		t.Errorf("errors: %v", es)
 	}
 }

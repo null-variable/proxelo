@@ -2370,9 +2370,68 @@ type ExternalProcessorPolicy struct {
 	// response.
 	RequestBody      bool `json:"requestBody,omitempty"`
 	ResponseBody     bool `json:"responseBody,omitempty"`
+	RequestTrailers  bool `json:"requestTrailers,omitempty"`
 	ResponseTrailers bool `json:"responseTrailers,omitempty"`
 	// "1m" by default.
 	MaxBody string `json:"maxBody,omitempty"`
+	// What the service may change. By default everything but the host, the
+	// method, the scheme and x-envoy headers.
+	MutationRules *HeaderMutationRules `json:"mutationRules,omitempty"`
+	// Regular expressions of the lowercase names of the headers and trailers
+	// to send, all by default, and of those to leave out.
+	ForwardHeaders  []string `json:"forwardHeaders,omitempty"`
+	WithheldHeaders []string `json:"withheldHeaders,omitempty"`
+	// Sent once each, with the first message about the request and the first
+	// about the response.
+	RequestAttributes  []ProcessorAttribute `json:"requestAttributes,omitempty"`
+	ResponseAttributes []ProcessorAttribute `json:"responseAttributes,omitempty"`
+	// The longest time the service may ask for in place of timeout, for the
+	// answer it is working on. Empty: it may not.
+	MaxTimeout string `json:"maxTimeout,omitempty"`
+	// An answer to the client from the service is a failure of the service.
+	DisableImmediateResponse bool `json:"disableImmediateResponse,omitempty"`
+	// The service may change what it is sent of a request, to one of
+	// allowedModes or, without any, to anything.
+	AllowModeOverride bool             `json:"allowModeOverride,omitempty"`
+	AllowedModes      []ProcessingMode `json:"allowedModes,omitempty"`
+}
+
+// HeaderMutationRules decide which headers an external processing service may
+// change. Headers that frame the message never change.
+type HeaderMutationRules struct {
+	// Also the host, the method and the scheme.
+	AllowAllRouting bool `json:"allowAllRouting,omitempty"`
+	// Also x-envoy headers.
+	AllowEnvoy bool `json:"allowEnvoy,omitempty"`
+	// No header that starts with a colon.
+	DisallowSystem bool `json:"disallowSystem,omitempty"`
+	DisallowAll    bool `json:"disallowAll,omitempty"`
+	// Regular expressions of lowercase names, which come before the settings
+	// above, disallowExpression first.
+	AllowExpression    string `json:"allowExpression,omitempty"`
+	DisallowExpression string `json:"disallowExpression,omitempty"`
+	// A change that is not allowed is a failure of the service rather than
+	// ignored.
+	DisallowIsError bool `json:"disallowIsError,omitempty"`
+}
+
+// ProcessorAttribute is a value for an external processing service.
+type ProcessorAttribute struct {
+	Name string `json:"name"`
+	// Template. An empty value is left out.
+	Value string `json:"value"`
+	// Send a number rather than a string.
+	Number bool `json:"number,omitempty"`
+}
+
+// ProcessingMode is what an external processing service is sent.
+type ProcessingMode struct {
+	SkipRequestHeaders  bool `json:"skipRequestHeaders,omitempty"`
+	SkipResponseHeaders bool `json:"skipResponseHeaders,omitempty"`
+	RequestBody         bool `json:"requestBody,omitempty"`
+	ResponseBody        bool `json:"responseBody,omitempty"`
+	RequestTrailers     bool `json:"requestTrailers,omitempty"`
+	ResponseTrailers    bool `json:"responseTrailers,omitempty"`
 }
 
 // AdmissionPolicy turns a growing share of the requests for an upstream away
@@ -2638,6 +2697,9 @@ type Decoder struct {
 	// Add the encoding to the Accept-Encoding the upstream gets. Needs
 	// response.
 	Advertise bool `json:"advertise,omitempty"`
+	// Refuse a body that decodes to more than this many times its encoded
+	// size: 400 for a request, a cut connection for a response. 0: no limit.
+	MaxRatio uint32 `json:"maxRatio,omitempty"`
 }
 
 // CompressionPolicy is nginx gzip, gzip_static and gunzip, plus brotli and

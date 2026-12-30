@@ -403,6 +403,7 @@ func decompressors(pols []*model.Policy) []*snapshotv1.Decompressor {
 		out = append(out, &snapshotv1.Decompressor{
 			Encoding: encodings[c.Encoding], Request: c.Request, Response: c.Response,
 			RequestNoTransform: c.RequestNoTransform, ResponseNoTransform: c.ResponseNoTransform, Advertise: c.Advertise,
+			MaxRatio: c.MaxRatio,
 		})
 	}
 	return out

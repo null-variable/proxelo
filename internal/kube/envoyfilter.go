@@ -415,7 +415,21 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 				}
 				code, err = envoyJSONMetadata(conf)
 			case customResponseType:
-				code, err = envoyCustomResponse(e.conf, routeCustom)
+				var custom []model.LocalReplyMapper
+				if code, err = envoyCustomResponse(e.conf, routeCustom); err == nil {
+					custom, err = b.customReplies(e.conf, routeCustom)
+				}
+				if err != nil {
+					code = ""
+				} else if len(custom) > 0 {
+					replies := model.LocalReplies{}
+					if out.replies != nil {
+						replies = *out.replies
+					}
+					// Responses pass the last filter first.
+					replies.Custom = append(custom, replies.Custom...)
+					out.replies = &replies
+				}
 			case cdnLoopType:
 				code, err = envoyCDNLoop(e.conf)
 			case ipTaggingType:
@@ -3284,11 +3298,18 @@ func envoyDecompressor(conf map[string]any) (*model.Decoder, error) {
 	d.Advertise = d.Response && on(in.Advertise)
 
 	typ, l := typedConfig(lib["typed_config"])
-	// Window and chunk sizes change no result.
+	// Window and chunk sizes change no result. The ratio is Envoy's default,
+	// which only gzip can change.
 	var err error
+	d.MaxRatio = 100
 	switch typ {
 	case "envoy.extensions.compression.gzip.decompressor.v3.Gzip":
-		d.Encoding, err = "gzip", only(l, "window_bits", "chunk_size")
+		d.Encoding, err = "gzip", only(l, "window_bits", "chunk_size", "max_inflate_ratio")
+		if v, ok := l["max_inflate_ratio"]; ok && err == nil {
+			if err = decode(v, &d.MaxRatio); err == nil && d.MaxRatio == 0 {
+				err = fmt.Errorf("max_inflate_ratio must be positive")
+			}
+		}
 	case "envoy.extensions.compression.brotli.decompressor.v3.Brotli":
 		d.Encoding, err = "br", only(l, "disable_ring_buffer_reallocation", "chunk_size")
 	case "envoy.extensions.compression.zstd.decompressor.v3.Zstd":

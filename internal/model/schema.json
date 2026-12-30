@@ -1314,6 +1314,11 @@
           "type": "string",
           "description": "\"gzip\", \"br\" or \"zstd\"."
         },
+        "maxRatio": {
+          "type": "integer",
+          "description": "Refuse a body that decodes to more than this many times its encoded size: 400 for a request, a cut connection for a response. 0: no limit.",
+          "minimum": 0
+        },
         "request": {
           "type": "boolean",
           "description": "Which bodies to decode, at least one of the two."
@@ -1335,7 +1340,8 @@
         "response",
         "requestNoTransform",
         "responseNoTransform",
-        "advertise"
+        "advertise",
+        "maxRatio"
       ],
       "required": [
         "encoding"
@@ -1485,17 +1491,63 @@
       "type": "object",
       "description": "ExternalProcessorPolicy hands requests and responses to an Envoy external processing service (envoy.service.ext_proc.v3.ExternalProcessor, gRPC), which may change them or answer itself. It runs among the wasm policies, in their order.",
       "properties": {
+        "allowModeOverride": {
+          "type": "boolean",
+          "description": "The service may change what it is sent of a request, to one of allowedModes or, without any, to anything."
+        },
+        "allowedModes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProcessingMode"
+          }
+        },
+        "disableImmediateResponse": {
+          "type": "boolean",
+          "description": "An answer to the client from the service is a failure of the service."
+        },
         "failOpen": {
           "type": "boolean",
           "description": "When the service fails or is late, go on without it. Otherwise the request gets statusOnError, or 504 when it is late."
+        },
+        "forwardHeaders": {
+          "type": "array",
+          "description": "Regular expressions of the lowercase names of the headers and trailers to send, all by default, and of those to leave out.",
+          "items": {
+            "type": "string"
+          }
         },
         "maxBody": {
           "type": "string",
           "description": "\"1m\" by default."
         },
+        "maxTimeout": {
+          "type": "string",
+          "description": "The longest time the service may ask for in place of timeout, for the answer it is working on. Empty: it may not."
+        },
+        "mutationRules": {
+          "$ref": "#/$defs/HeaderMutationRules",
+          "description": "What the service may change. By default everything but the host, the method, the scheme and x-envoy headers.",
+          "x-nullable": true
+        },
+        "requestAttributes": {
+          "type": "array",
+          "description": "Sent once each, with the first message about the request and the first about the response.",
+          "items": {
+            "$ref": "#/$defs/ProcessorAttribute"
+          }
+        },
         "requestBody": {
           "type": "boolean",
           "description": "Send bodies, whole. A larger one than maxBody gets 413, or 500 for a response."
+        },
+        "requestTrailers": {
+          "type": "boolean"
+        },
+        "responseAttributes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ProcessorAttribute"
+          }
         },
         "responseBody": {
           "type": "boolean"
@@ -1522,6 +1574,12 @@
         "upstream": {
           "type": "string",
           "x-ref": "upstreams"
+        },
+        "withheldHeaders": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         }
       },
       "x-order": [
@@ -1533,8 +1591,18 @@
         "skipResponseHeaders",
         "requestBody",
         "responseBody",
+        "requestTrailers",
         "responseTrailers",
-        "maxBody"
+        "maxBody",
+        "mutationRules",
+        "forwardHeaders",
+        "withheldHeaders",
+        "requestAttributes",
+        "responseAttributes",
+        "maxTimeout",
+        "disableImmediateResponse",
+        "allowModeOverride",
+        "allowedModes"
       ],
       "required": [
         "upstream"
@@ -2567,6 +2635,47 @@
         "postAction"
       ]
     },
+    "HeaderMutationRules": {
+      "type": "object",
+      "description": "HeaderMutationRules decide which headers an external processing service may change. Headers that frame the message never change.",
+      "properties": {
+        "allowAllRouting": {
+          "type": "boolean",
+          "description": "Also the host, the method and the scheme."
+        },
+        "allowEnvoy": {
+          "type": "boolean",
+          "description": "Also x-envoy headers."
+        },
+        "allowExpression": {
+          "type": "string",
+          "description": "Regular expressions of lowercase names, which come before the settings above, disallowExpression first."
+        },
+        "disallowAll": {
+          "type": "boolean"
+        },
+        "disallowExpression": {
+          "type": "string"
+        },
+        "disallowIsError": {
+          "type": "boolean",
+          "description": "A change that is not allowed is a failure of the service rather than ignored."
+        },
+        "disallowSystem": {
+          "type": "boolean",
+          "description": "No header that starts with a colon."
+        }
+      },
+      "x-order": [
+        "allowAllRouting",
+        "allowEnvoy",
+        "disallowSystem",
+        "disallowAll",
+        "allowExpression",
+        "disallowExpression",
+        "disallowIsError"
+      ]
+    },
     "HeaderOps": {
       "type": "object",
       "properties": {
@@ -3406,6 +3515,13 @@
       "type": "object",
       "description": "LocalReplies change the responses the proxy makes itself: error pages, redirects, return texts and the answers of filters, not an upstream's (Envoy local_reply_config).",
       "properties": {
+        "custom": {
+          "type": "array",
+          "description": "Run over the response mappers and format left, whose headers are response.headers. The first whose expr is true puts a new response in its place, which mappers and format then change once more (Envoy's custom_response filter).",
+          "items": {
+            "$ref": "#/$defs/LocalReplyMapper"
+          }
+        },
         "format": {
           "$ref": "#/$defs/LocalReplyFormat",
           "description": "The body of every such response, unless its mapper has a format. Nil: the body stays.",
@@ -3421,7 +3537,8 @@
       },
       "x-order": [
         "mappers",
-        "format"
+        "format",
+        "custom"
       ]
     },
     "LocalReplyFormat": {
@@ -3435,6 +3552,10 @@
           "type": "boolean",
           "description": "Escape values for JSON."
         },
+        "omitEmpty": {
+          "type": "boolean",
+          "description": "Unset values are empty instead of \"-\". Not with escapeJson."
+        },
         "text": {
           "type": "string",
           "description": "Template of the body. $local_reply_body is the body so far; for an error page of the proxy it is the reason phrase of the status. Unset values are \"-\"."
@@ -3443,6 +3564,7 @@
       "x-order": [
         "text",
         "escapeJson",
+        "omitEmpty",
         "contentType"
       ],
       "required": [
@@ -4445,6 +4567,64 @@
       "x-order": [
         "uri",
         "route"
+      ]
+    },
+    "ProcessingMode": {
+      "type": "object",
+      "description": "ProcessingMode is what an external processing service is sent.",
+      "properties": {
+        "requestBody": {
+          "type": "boolean"
+        },
+        "requestTrailers": {
+          "type": "boolean"
+        },
+        "responseBody": {
+          "type": "boolean"
+        },
+        "responseTrailers": {
+          "type": "boolean"
+        },
+        "skipRequestHeaders": {
+          "type": "boolean"
+        },
+        "skipResponseHeaders": {
+          "type": "boolean"
+        }
+      },
+      "x-order": [
+        "skipRequestHeaders",
+        "skipResponseHeaders",
+        "requestBody",
+        "responseBody",
+        "requestTrailers",
+        "responseTrailers"
+      ]
+    },
+    "ProcessorAttribute": {
+      "type": "object",
+      "description": "ProcessorAttribute is a value for an external processing service.",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "number": {
+          "type": "boolean",
+          "description": "Send a number rather than a string."
+        },
+        "value": {
+          "type": "string",
+          "description": "Template. An empty value is left out."
+        }
+      },
+      "x-order": [
+        "name",
+        "value",
+        "number"
+      ],
+      "required": [
+        "name",
+        "value"
       ]
     },
     "ProxyAction": {

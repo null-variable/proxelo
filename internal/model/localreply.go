@@ -11,6 +11,11 @@ type LocalReplies struct {
 	// The body of every such response, unless its mapper has a format. Nil:
 	// the body stays.
 	Format *LocalReplyFormat `json:"format,omitempty"`
+	// Run over the response mappers and format left, whose headers are
+	// response.headers. The first whose expr is true puts a new response in
+	// its place, which mappers and format then change once more (Envoy's
+	// custom_response filter).
+	Custom []LocalReplyMapper `json:"custom,omitempty"`
 }
 
 type LocalReplyMapper struct {
@@ -33,6 +38,8 @@ type LocalReplyFormat struct {
 	Text string `json:"text"`
 	// Escape values for JSON.
 	EscapeJSON bool `json:"escapeJson,omitempty"`
+	// Unset values are empty instead of "-". Not with escapeJson.
+	OmitEmpty bool `json:"omitEmpty,omitempty"`
 	// Empty: "text/plain", or "application/json" with escapeJson.
 	ContentType string `json:"contentType,omitempty"`
 }
@@ -48,8 +55,14 @@ func (l *LocalReplies) validate(es *FieldErrors, path string) {
 	if l == nil {
 		return
 	}
-	for i, m := range l.Mappers {
-		p := fmt.Sprintf("%s.mappers[%d]", path, i)
+	validateReplyMappers(es, path+".mappers", l.Mappers)
+	validateReplyMappers(es, path+".custom", l.Custom)
+	l.Format.validate(es, path+".format")
+}
+
+func validateReplyMappers(es *FieldErrors, path string, ms []LocalReplyMapper) {
+	for i, m := range ms {
+		p := fmt.Sprintf("%s[%d]", path, i)
 		if err := CheckLogExpr(m.Expr); err != nil {
 			es.add(p+".expr", "%s", err)
 		}
@@ -59,12 +72,14 @@ func (l *LocalReplies) validate(es *FieldErrors, path string) {
 		m.Format.validate(es, p+".format")
 		m.Headers.validate(es, p+".headers")
 	}
-	l.Format.validate(es, path+".format")
 }
 
 func (f *LocalReplyFormat) validate(es *FieldErrors, path string) {
 	if f == nil {
 		return
+	}
+	if f.OmitEmpty && f.EscapeJSON {
+		es.add(path+".omitEmpty", "cannot be used with escapeJson")
 	}
 	for _, c := range f.ContentType {
 		if c < ' ' || c == 0x7f {

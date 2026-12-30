@@ -928,6 +928,30 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		checkDuration(es, "spec.externalProcessor.timeout", e.Timeout)
 		checkLimitStatus(es, "spec.externalProcessor.statusOnError", e.StatusOnError)
 		checkSizeField(es, "spec.externalProcessor.maxBody", e.MaxBody)
+		checkDuration(es, "spec.externalProcessor.maxTimeout", e.MaxTimeout)
+		if len(e.AllowedModes) > 0 && !e.AllowModeOverride {
+			es.add("spec.externalProcessor.allowedModes", "needs allowModeOverride")
+		}
+		for _, f := range []struct {
+			name string
+			l    []string
+		}{{"forwardHeaders", e.ForwardHeaders}, {"withheldHeaders", e.WithheldHeaders}} {
+			for i, re := range f.l {
+				if re == "" {
+					es.add(fmt.Sprintf("spec.externalProcessor.%s[%d]", f.name, i), "must not be empty")
+				}
+			}
+		}
+		for _, f := range []struct {
+			name string
+			l    []ProcessorAttribute
+		}{{"requestAttributes", e.RequestAttributes}, {"responseAttributes", e.ResponseAttributes}} {
+			for i, a := range f.l {
+				if a.Name == "" {
+					es.add(fmt.Sprintf("spec.externalProcessor.%s[%d].name", f.name, i), "is required")
+				}
+			}
+		}
 	case PolicyWasm:
 		w := s.Wasm
 		if !IsModuleHash(w.Module) {

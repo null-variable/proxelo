@@ -533,20 +533,22 @@ func TestEnvoyFilterDecompressor(t *testing.T) {
 		problem string
 	}{
 		{"defaults", []string{filter(gzip, `,"window_bits":15,"chunk_size":4096`, "")},
-			[]model.Decoder{{Encoding: "gzip", Request: true, Response: true, Advertise: true}}, ""},
+			[]model.Decoder{{Encoding: "gzip", Request: true, Response: true, Advertise: true, MaxRatio: 100}}, ""},
 		{"directions", []string{
 			filter("brotli.decompressor.v3.Brotli", "", `,"request_direction_config":{"advertise_accept_encoding":false,"common_config":{"ignore_no_transform_header":true}}`),
 			filter("zstd.decompressor.v3.Zstd", "", `,"response_direction_config":{`+off+`}`),
 			filter(gzip, "", `,"request_direction_config":{`+off+`},"response_direction_config":{"common_config":{"ignore_no_transform_header":true}}`),
 		}, []model.Decoder{
-			{Encoding: "br", Request: true, Response: true, RequestNoTransform: true},
-			{Encoding: "zstd", Request: true},
-			{Encoding: "gzip", Response: true, ResponseNoTransform: true, Advertise: true},
+			{Encoding: "br", Request: true, Response: true, RequestNoTransform: true, MaxRatio: 100},
+			{Encoding: "zstd", Request: true, MaxRatio: 100},
+			{Encoding: "gzip", Response: true, ResponseNoTransform: true, Advertise: true, MaxRatio: 100},
 		}, ""},
 		{"off", []string{filter(gzip, "", `,"request_direction_config":{`+off+`},"response_direction_config":{`+off+`}`)}, nil, ""},
 		{"twice", []string{filter(gzip, "", ""), filter(gzip, "", "")},
-			[]model.Decoder{{Encoding: "gzip", Request: true, Response: true, Advertise: true}}, "configPatches[1]: a second gzip"},
-		{"ratio", []string{filter(gzip, `,"max_inflate_ratio":10`, "")}, nil, "max_inflate_ratio"},
+			[]model.Decoder{{Encoding: "gzip", Request: true, Response: true, Advertise: true, MaxRatio: 100}}, "configPatches[1]: a second gzip"},
+		{"ratio", []string{filter(gzip, `,"max_inflate_ratio":10`, "")},
+			[]model.Decoder{{Encoding: "gzip", Request: true, Response: true, Advertise: true, MaxRatio: 10}}, ""},
+		{"no ratio", []string{filter(gzip, `,"max_inflate_ratio":0`, "")}, nil, "max_inflate_ratio"},
 		{"dictionary", []string{filter("zstd.decompressor.v3.Zstd", `,"dictionaries":[{"inline_string":"a"}]`, "")}, nil, "dictionaries"},
 		{"library", []string{filter("gzip.compressor.v3.Gzip", "", "")}, nil, "decompressor_library"},
 	} {

@@ -1496,11 +1496,16 @@ func localReplies(l *model.LocalReplies) *snapshotv1.LocalReplies {
 	if l == nil {
 		return nil
 	}
-	out := &snapshotv1.LocalReplies{Format: localReplyFormat(l.Format)}
-	for _, m := range l.Mappers {
+	return &snapshotv1.LocalReplies{Mappers: localReplyMappers(l.Mappers), Format: localReplyFormat(l.Format),
+		Custom: localReplyMappers(l.Custom)}
+}
+
+func localReplyMappers(ms []model.LocalReplyMapper) []*snapshotv1.LocalReplyMapper {
+	var out []*snapshotv1.LocalReplyMapper
+	for _, m := range ms {
 		h := newHeaderSet()
 		h.apply(m.Headers)
-		out.Mappers = append(out.Mappers, &snapshotv1.LocalReplyMapper{
+		out = append(out, &snapshotv1.LocalReplyMapper{
 			Expr: m.Expr, Status: m.Status, Body: m.Body, Format: localReplyFormat(m.Format), Headers: h.ops()})
 	}
 	return out
@@ -1510,5 +1515,5 @@ func localReplyFormat(f *model.LocalReplyFormat) *snapshotv1.LocalReplyFormat {
 	if f == nil {
 		return nil
 	}
-	return &snapshotv1.LocalReplyFormat{Text: f.Text, EscapeJson: f.EscapeJSON, ContentType: f.ContentType}
+	return &snapshotv1.LocalReplyFormat{Text: f.Text, EscapeJson: f.EscapeJSON, OmitEmpty: f.OmitEmpty, ContentType: f.ContentType}
 }
