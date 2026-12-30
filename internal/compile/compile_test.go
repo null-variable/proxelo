@@ -894,7 +894,8 @@ func TestCompileWasmAndWAF(t *testing.T) {
 			RequestTrailers: true, MaxTimeout: "2s", DisableImmediateResponse: true, WithheldHeaders: []string{"^x-secret$"},
 			MutationRules:     &model.HeaderMutationRules{AllowEnvoy: true},
 			RequestAttributes: []model.ProcessorAttribute{{Name: "port", Value: "$remote_port", Number: true}},
-			AllowModeOverride: true, AllowedModes: []model.ProcessingMode{{RequestBody: true, StreamRequestBody: true}}}}})
+			AllowModeOverride: true, AllowedModes: []model.ProcessingMode{{RequestBody: true, StreamRequestBody: true}},
+			ForwardMetadata: []string{"a", "b"}, ReceiveMetadata: []string{"c"}}}})
 	cfg.Routes[0].Spec.Policies = []string{"pol_waf", "pol_wasm", "pol_ext"}
 	for _, p := range cfg.Policies {
 		if es := model.Validate(p); es != nil {
@@ -928,7 +929,8 @@ func TestCompileWasmAndWAF(t *testing.T) {
 	if e := ext.GetExternal(); !e.GetRequestTrailers() || e.GetMaxTimeoutMs() != 2000 || !e.GetDisableImmediateResponse() ||
 		!slices.Equal(e.GetWithheldHeaders(), []string{"^x-secret$"}) || !e.GetMutationRules().GetAllowEnvoy() ||
 		len(e.GetRequestAttributes()) != 1 || !e.GetRequestAttributes()[0].GetNumber() || e.GetRequestAttributes()[0].GetValue() != "$remote_port" ||
-		!e.GetAllowModeOverride() || len(e.GetAllowedModes()) != 1 || !e.GetAllowedModes()[0].GetRequestBody() {
+		!e.GetAllowModeOverride() || len(e.GetAllowedModes()) != 1 || !e.GetAllowedModes()[0].GetRequestBody() ||
+		!slices.Equal(e.GetForwardMetadata(), []string{"a", "b"}) || !slices.Equal(e.GetReceiveMetadata(), []string{"c"}) {
 		t.Errorf("external processor = %v", e)
 	}
 	waf, plug := a.GetWasm()[0], a.GetWasm()[1]

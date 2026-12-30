@@ -1516,6 +1516,13 @@
             "type": "string"
           }
         },
+        "forwardMetadata": {
+          "type": "array",
+          "description": "Namespaces of the metadata the request's filters share, such as Lua's dynamicMetadata: those sent to the service with each message, and those its answers may set keys of.",
+          "items": {
+            "type": "string"
+          }
+        },
         "maxBody": {
           "type": "string",
           "description": "\"1m\" by default."
@@ -1528,6 +1535,12 @@
           "$ref": "#/$defs/HeaderMutationRules",
           "description": "What the service may change. By default everything but the host, the method, the scheme and x-envoy headers.",
           "x-nullable": true
+        },
+        "receiveMetadata": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
         },
         "requestAttributes": {
           "type": "array",
@@ -1611,7 +1624,9 @@
         "maxTimeout",
         "disableImmediateResponse",
         "allowModeOverride",
-        "allowedModes"
+        "allowedModes",
+        "forwardMetadata",
+        "receiveMetadata"
       ],
       "required": [
         "upstream"

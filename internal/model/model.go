@@ -2398,6 +2398,11 @@ type ExternalProcessorPolicy struct {
 	// allowedModes or, without any, to anything.
 	AllowModeOverride bool             `json:"allowModeOverride,omitempty"`
 	AllowedModes      []ProcessingMode `json:"allowedModes,omitempty"`
+	// Namespaces of the metadata the request's filters share, such as Lua's
+	// dynamicMetadata: those sent to the service with each message, and those
+	// its answers may set keys of.
+	ForwardMetadata []string `json:"forwardMetadata,omitempty"`
+	ReceiveMetadata []string `json:"receiveMetadata,omitempty"`
 }
 
 // HeaderMutationRules decide which headers an external processing service may
