@@ -2542,6 +2542,9 @@ type ForwardAuthPolicy struct {
 	MaxBody string `json:"maxBody,omitempty"`
 	// Let requests through when the check fails or is late.
 	FailureModeAllow bool `json:"failureModeAllow,omitempty"`
+	// The answer when the check fails or is late, 400 to 599. When set, a
+	// 5xx of the service counts as a failed check too. Default: 500.
+	StatusOnError uint32 `json:"statusOnError,omitempty"`
 	// Check with the client's method and Host rather than GET and the
 	// upstream's host.
 	Original bool `json:"original,omitempty"`

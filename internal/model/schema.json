@@ -1765,6 +1765,11 @@
             "$ref": "#/$defs/RewriteSet"
           }
         },
+        "statusOnError": {
+          "type": "integer",
+          "description": "The answer when the check fails or is late, 400 to 599. When set, a 5xx of the service counts as a failed check too. Default: 500.",
+          "minimum": 0
+        },
         "timeout": {
           "type": "string",
           "description": "Default 60s."
@@ -1789,6 +1794,7 @@
         "requestHeaders",
         "maxBody",
         "failureModeAllow",
+        "statusOnError",
         "original",
         "passDenial",
         "sets"

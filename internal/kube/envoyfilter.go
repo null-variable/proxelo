@@ -3129,7 +3129,7 @@ func exactStrings(patterns []map[string]any, what string) ([]string, error) {
 func (b *builder) envoyExtAuthz(conf map[string]any, clusters map[string]envoyAdded, ns string) (*model.ForwardAuthPolicy, error) {
 	fail := func(err error) (*model.ForwardAuthPolicy, error) { return nil, fmt.Errorf("ext_authz: %w", err) }
 	if err := only(conf, "grpc_service", "http_service", "transport_api_version", "failure_mode_allow", "with_request_body",
-		"allowed_headers", "stat_prefix", "clear_route_cache"); err != nil {
+		"allowed_headers", "stat_prefix", "clear_route_cache", "status_on_error"); err != nil {
 		return fail(err)
 	}
 	for field, names := range map[string][]string{
@@ -3170,6 +3170,7 @@ func (b *builder) envoyExtAuthz(conf map[string]any, clusters map[string]envoyAd
 			} `json:"authorization_response"`
 		} `json:"http_service"`
 		Open    bool           `json:"failure_mode_allow"`
+		Status  envoyStatus    `json:"status_on_error"`
 		Allowed *envoyMatchers `json:"allowed_headers"`
 		Body    *struct {
 			Max uint32 `json:"max_request_bytes"`
@@ -3181,7 +3182,12 @@ func (b *builder) envoyExtAuthz(conf map[string]any, clusters map[string]envoyAd
 	if (c.GRPC == nil) == (c.HTTP == nil) {
 		return fail(fmt.Errorf("one of grpc_service and http_service is needed"))
 	}
-	f := &model.ForwardAuthPolicy{FailureModeAllow: c.Open}
+	status, err := c.Status.code()
+	if err != nil {
+		return fail(err)
+	}
+	// Envoy's default is 403.
+	f := &model.ForwardAuthPolicy{FailureModeAllow: c.Open, StatusOnError: cmp.Or(status, 403)}
 	var cluster, timeout string
 	allowed := c.Allowed
 	if c.GRPC != nil {
@@ -3195,7 +3201,6 @@ func (b *builder) envoyExtAuthz(conf map[string]any, clusters map[string]envoyAd
 		if allowed == nil {
 			allowed = c.HTTP.Request.Allowed
 		}
-		var err error
 		if f.CopyHeaders, err = c.HTTP.Response.Upstream.exact("allowed_upstream_headers"); err != nil {
 			return fail(err)
 		}
@@ -3205,7 +3210,6 @@ func (b *builder) envoyExtAuthz(conf map[string]any, clusters map[string]envoyAd
 			}
 		}
 	}
-	var err error
 	if f.RequestHeaders, err = allowed.exact("allowed_headers"); err != nil {
 		return fail(err)
 	}

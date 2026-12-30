@@ -227,8 +227,9 @@ answer, such as a redirect to a login page, `sets` sets variables from the
 answer as auth_request_set does (`$upstream_http_<name>`,
 `$upstream_status`), `original` checks with the
 client's method and Host, `maxBody` sends the body along (413 past it),
-`limitHeaders` sends only `requestHeaders`, and `failureModeAllow` lets
-requests through when the check fails. With `grpc` the service is an Envoy
+`limitHeaders` sends only `requestHeaders`, `failureModeAllow` lets
+requests through when the check fails, and `statusOnError` is the answer
+when it does (500; when set, a 5xx of the service is a failure too). With `grpc` the service is an Envoy
 ext_authz one (`envoy.service.auth.v3`, such as OPA or Authorino), which can
 also change the request's headers and query and add response headers. A
 client cannot set the headers a service answers with. Then `jwt`, which needs a JSON Web Token signed by keys

@@ -456,10 +456,13 @@ func TestEnvoyFilterExtAuthz(t *testing.T) {
 		deny       bool
 	}{
 		{"grpc", grpc + `,"with_request_body":{"max_request_bytes":1024}`,
-			&model.ForwardAuthPolicy{GRPC: true, Timeout: "500ms", MaxBody: "1024"}, false},
+			&model.ForwardAuthPolicy{GRPC: true, Timeout: "500ms", MaxBody: "1024", StatusOnError: 403}, false},
+		{"status", grpc + `,"status_on_error":{"code":503}`,
+			&model.ForwardAuthPolicy{GRPC: true, Timeout: "500ms", StatusOnError: 503}, false},
+		{"status that is none", grpc + `,"status_on_error":{"code":"x"}`, nil, true},
 		{"http", http + `,"failure_mode_allow":true`,
 			&model.ForwardAuthPolicy{URI: "/check$request_uri", Timeout: "1000ms", LimitHeaders: true, Original: true, PassDenial: true,
-				RequestHeaders: []string{"cookie"}, CopyHeaders: []string{"x-user"}, FailureModeAllow: true}, false},
+				RequestHeaders: []string{"cookie"}, CopyHeaders: []string{"x-user"}, FailureModeAllow: true, StatusOnError: 403}, false},
 		{"unknown field", grpc + `,"deny_at_disable":{}`, nil, true},
 		{"partial body", grpc + `,"with_request_body":{"max_request_bytes":9,"allow_partial_message":true}`, nil, true},
 		{"no cluster", `"grpc_service":{"envoy_grpc":{"cluster_name":"none"}}`, nil, true},
