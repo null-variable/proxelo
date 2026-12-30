@@ -226,6 +226,10 @@ type RequestHead struct {
 	// policies and the headers the proxy sets itself. Always and Replace have
 	// no meaning here.
 	EarlyHeaders []HeaderOps `json:"earlyHeaders,omitempty"`
+	// Takes requests with both "Transfer-Encoding: chunked" and a
+	// Content-Length, without the latter, instead of answering 400. Only safe
+	// when every proxy in front reads such requests the same way.
+	AllowChunkedLength bool `json:"allowChunkedLength,omitempty"`
 	// Takes a dot at the end of the name out of the Host, for upstreams too.
 	StripHostDot bool `json:"stripHostDot,omitempty"`
 	// Takes the port out of the Host, for upstreams too. "any": every port.

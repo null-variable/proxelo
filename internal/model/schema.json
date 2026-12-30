@@ -4841,6 +4841,10 @@
       "type": "object",
       "description": "RequestHead is how a listener reads request heads, before a site is known (nginx client_header_buffer_size, large_client_header_buffers, client_header_timeout, max_headers, underscores_in_headers, ignore_invalid_headers and merge_slashes). Unset fields are nginx's defaults.",
       "properties": {
+        "allowChunkedLength": {
+          "type": "boolean",
+          "description": "Takes requests with both \"Transfer-Encoding: chunked\" and a Content-Length, without the latter, instead of answering 400. Only safe when every proxy in front reads such requests the same way."
+        },
         "bufferSize": {
           "type": "string",
           "description": "First read buffer, a size such as \"1k\". Empty: 1k."
@@ -4944,6 +4948,7 @@
         "forwardedClientCertBy",
         "scheme",
         "earlyHeaders",
+        "allowChunkedLength",
         "stripHostDot",
         "stripHostPort",
         "requestTimeout",
