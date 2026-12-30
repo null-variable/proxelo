@@ -144,7 +144,47 @@ func (t redirectTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
-// freeUDP returns a local address free for TCP and UDP.
+// startDNS starts a DNS server and returns it with its address. The server only
+// logs that it could not listen, so one whose UDP or TCP port something else
+// took in the meantime is found by asking it.
+func startDNS(t *testing.T, quiet *log.Logger) (*challtestsrv.ChallSrv, string) {
+	t.Helper()
+	for range 10 {
+		addr := freeUDP(t)
+		srv, err := challtestsrv.New(challtestsrv.Config{DNSAddrs: []string{addr}, Log: quiet})
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv.AddDNSTXTRecord("up.test.", addr)
+		srv.Run()
+		if answers("udp", addr) && answers("tcp", addr) {
+			t.Cleanup(srv.Shutdown)
+			return srv, addr
+		}
+		srv.Shutdown()
+	}
+	t.Fatal("no DNS server started")
+	return nil, ""
+}
+
+// answers reports whether the server of startDNS is the one at addr.
+func answers(network, addr string) bool {
+	r := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, _, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, addr)
+	}}
+	for range 20 {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		txt, err := r.LookupTXT(ctx, "up.test.")
+		cancel()
+		if err == nil {
+			return len(txt) == 1 && txt[0] == addr
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return false
+}
+
+// freeUDP returns a local address that was free for UDP.
 func freeUDP(t *testing.T) string {
 	t.Helper()
 	c, err := net.ListenPacket("udp", "127.0.0.1:0")
@@ -162,13 +202,7 @@ func TestDNS01Cloudflare(t *testing.T) {
 	t.Setenv("PEBBLE_VA_NOSLEEP", "1")
 	quiet := log.New(io.Discard, "", 0)
 
-	dnsAddr := freeUDP(t)
-	dns, err := challtestsrv.New(challtestsrv.Config{DNSAddrs: []string{dnsAddr}, Log: quiet})
-	if err != nil {
-		t.Fatal(err)
-	}
-	go dns.Run()
-	t.Cleanup(dns.Shutdown)
+	dns, dnsAddr := startDNS(t, quiet)
 
 	mem := db.NewMemoryStore()
 	authority := ca.New(quiet, mem, "", "ecdsa", 0, 1, map[string]ca.Profile{"default": {Description: "default"}})
