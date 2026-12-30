@@ -879,7 +879,11 @@ How Kubernetes objects map to Proxelo:
     `local_reply_config`, which then applies to the new response too; not of
     responses to requests that do not parse; no `redirect_policy`;
     formats take `%RESPONSE_CODE%`, `%LOCAL_REPLY_BODY%`, `%REQ()%`, `%RESP()%`
-    and `%PROTOCOL%`), `cdn_loop`, `ip_tagging` (inline `ip_tags` for `request_type: BOTH`; an
+    and `%PROTOCOL%`), `transform` (JSON objects only; a route's settings
+    replace the filter's; formats take `%REQUEST_BODY()%` and `%REQ()%` for
+    requests, `%RESPONSE_BODY()%`, `%RESP()%` and `%RESPONSE_CODE%` for
+    responses, and `%PROTOCOL%`; no `clear_route_cache` or
+    `clear_cluster_cache`), `cdn_loop`, `ip_tagging` (inline `ip_tags` for `request_type: BOTH`; an
     `x-envoy-ip-tags` of the client's is always dropped),
     `basic_auth` (inline `{SHA}` users; refuses every request when it cannot be
     converted; without `realm` it is the Service's address), `wasm` (modules at a

@@ -64,6 +64,8 @@ end
 type customResponse struct {
 	names   map[string]bool // request headers it reads
 	answers []string
+	// side is "request" or "response" for the formats of a transform filter.
+	side string
 }
 
 // envoyCustomResponse writes a custom_response filter. The route's matcher
@@ -429,6 +431,9 @@ func envoyTokens(s string) ([]envoyToken, error) {
 // value writes what an operator stands for, which may be nil. local is what
 // %LOCAL_REPLY_BODY% is.
 func (c *customResponse) value(t envoyToken, local string) (string, error) {
+	if c.side != "" {
+		return c.transformed(t, false)
+	}
 	switch {
 	case t.op == "RESPONSE_CODE" && t.arg == "":
 		return "code", nil
@@ -537,6 +542,10 @@ func (c *customResponse) json(v any, local string) (string, error) {
 		ts, err := envoyTokens(v)
 		if err != nil {
 			return "", err
+		}
+		if len(ts) == 1 && c.side != "" && strings.HasSuffix(ts[0].op, "_BODY") {
+			e, err := c.transformed(ts[0], true)
+			return "(" + e + ` or "null")`, err
 		}
 		if len(ts) == 1 && ts[0].op != "" {
 			e, err := c.value(ts[0], local)
