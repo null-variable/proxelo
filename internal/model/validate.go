@@ -2302,6 +2302,9 @@ func (h *RequestHead) validate(es *FieldErrors, path string) {
 	default:
 		es.add(path+".escapedSlashes", "must be \"decode\", \"redirect\" or \"reject\"")
 	}
+	if strings.ContainsFunc(h.ForwardedClientCertBy, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune(`;,="`, r) }) {
+		es.add(path+".forwardedClientCertBy", "must be a URI without spaces, quotes, \";\", \",\" and \"=\"")
+	}
 	switch h.StripHostPort {
 	case "", "any", "matching":
 	default:

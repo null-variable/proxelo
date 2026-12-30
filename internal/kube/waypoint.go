@@ -86,15 +86,20 @@ func (b *builder) waypointListener(g *gateway, ls gatewayListener) (*model.Liste
 	}
 	l.Spec.Address = netJoin(host, ls.Port)
 	l.Spec.ProxyProtocol = true
-	l.Spec.RequestHead = b.meshHead()
+	l.Spec.RequestHead = b.meshHead(g)
 	return l, problem{}
 }
 
-// meshHead is how a waypoint reads request heads: as Envoy, not nginx, with
+// meshHead is how waypoint g reads request heads: as Envoy, not nginx, with
 // any name HTTP allows and up to 60 KiB, in one header too. Paths are
-// normalized as the mesh's configuration says.
-func (b *builder) meshHead() *model.RequestHead {
-	h := &model.RequestHead{Underscores: true, TokenNames: true, MaxSize: "60k", LineSize: "60k"}
+// normalized as the mesh's configuration says. What a client says of its
+// certificate is dropped, as in Istio's waypoints, or replaced when g asks
+// for the client's identity there.
+func (b *builder) meshHead(g *gateway) *model.RequestHead {
+	h := &model.RequestHead{Underscores: true, TokenNames: true, MaxSize: "60k", LineSize: "60k", DropForwardedClientCert: true}
+	if clientIdentity(g) {
+		h.ForwardedClientCertBy = fmt.Sprintf("spiffe://%s/ns/%s/sa/%s", cmp.Or(b.w.mesh.TrustDomain, "cluster.local"), g.Metadata.Namespace, infraName(g))
+	}
 	mode := b.w.mesh.PathNormalization.Normalization
 	h.NormalizePath = mode != "NONE"
 	h.GenerateRequestID = !b.w.mesh.DefaultConfig.ProxyHeaders.RequestID.Disabled
@@ -103,6 +108,23 @@ func (b *builder) meshHead() *model.RequestHead {
 	}
 	mergeSlashes(h, h.EscapedSlashes != "" || mode == "MERGE_SLASHES")
 	return h
+}
+
+// clientIdentityAnnotation asks a waypoint to tell the identity of clients in
+// X-Forwarded-Client-Cert.
+const clientIdentityAnnotation = "ambient.istio.io/xfcc-include-client-identity"
+
+// clientIdentity reports whether g has it: among the annotations of its
+// infrastructure, or its own without any there, as istiod gives them to pods.
+func clientIdentity(g *gateway) bool {
+	if g == nil {
+		return false
+	}
+	a := g.Metadata.Annotations
+	if inf := g.Spec.Infrastructure; inf != nil && inf.Annotations != nil {
+		a = inf.Annotations
+	}
+	return strings.EqualFold(a[clientIdentityAnnotation], "true")
 }
 
 // mergeSlashes has h merge slashes both to match paths and to send them on,
@@ -227,7 +249,7 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	idle := cmp.Or(ef.streamIdle, longestTimeout.String())
 	ef.http.BodyTimeout, ef.http.SendTimeout = idle, idle
 	if ef.streamMax != "" {
-		ef.head = cmp.Or(ef.head, b.meshHead())
+		ef.head = cmp.Or(ef.head, b.meshHead(b.gateway))
 	}
 	s.Spec.HTTP, s.Spec.RequestHead, s.Spec.LocalReplies = &ef.http, ef.head, ef.replies
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,

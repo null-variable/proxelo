@@ -213,6 +213,12 @@ type RequestHead struct {
 	// Gives a request without an X-Request-Id header one with a random UUID,
 	// for logs, policies and upstreams alike.
 	GenerateRequestID bool `json:"generateRequestId,omitempty"`
+	// Drops the X-Forwarded-Client-Cert headers of requests, which clients can
+	// make up, before logs, policies and upstreams see them.
+	DropForwardedClientCert bool `json:"dropForwardedClientCert,omitempty"`
+	// Replaces them with "By=<this>;URI=<the identity ztunnel tells of the
+	// client>", such as spiffe://cluster.local/ns/shop/sa/waypoint.
+	ForwardedClientCertBy string `json:"forwardedClientCertBy,omitempty"`
 	// Takes a dot at the end of the name out of the Host, for upstreams too.
 	StripHostDot bool `json:"stripHostDot,omitempty"`
 	// Takes the port out of the Host, for upstreams too. "any": every port.

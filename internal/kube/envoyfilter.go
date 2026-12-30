@@ -1065,7 +1065,8 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response",
 			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port",
 			"use_remote_address", "xff_num_trusted_hops", "skip_xff_append", "original_ip_detection_extensions",
-			"common_http_protocol_options", "stat_prefix", "local_reply_config"),
+			"common_http_protocol_options", "stat_prefix", "local_reply_config",
+			"forward_client_cert_details"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1081,6 +1082,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		Merge          *bool   `json:"merge_slashes"`
 		Escaped        string  `json:"path_with_escaped_slashes_action"`
 		RequestID      *bool   `json:"generate_request_id"`
+		ClientCert     string  `json:"forward_client_cert_details"`
 		AnswerID       *bool   `json:"always_set_request_id_in_response"`
 		StripMatching  *bool   `json:"strip_matching_host_port"`
 		StripAny       *bool   `json:"strip_any_host_port"`
@@ -1121,6 +1123,11 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		"UNESCAPE_AND_FORWARD": "decode", "UNESCAPE_AND_REDIRECT": "redirect", "REJECT_REQUEST": "reject"}[c.Escaped]
 	if !ok {
 		return fmt.Errorf("http_connection_manager: path_with_escaped_slashes_action %s is not supported", c.Escaped)
+	}
+	switch d := c.ClientCert; d {
+	case "", "SANITIZE", "FORWARD_ONLY", "APPEND_FORWARD", "SANITIZE_SET", "ALWAYS_FORWARD_ONLY":
+	default:
+		return fmt.Errorf("http_connection_manager: forward_client_cert_details %s is not supported", d)
 	}
 	switch t := c.Transformation; t {
 	case "", "OVERWRITE", "APPEND_IF_ABSENT", "PASS_THROUGH":
@@ -1219,8 +1226,9 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	}
 	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" ||
 		c.Normalize != nil || c.Merge != nil || c.Escaped != "" || c.RequestID != nil ||
-		c.StripMatching != nil || c.StripAny != nil || c.StripDot != nil || whole != "" {
-		out.head = cmp.Or(out.head, b.meshHead())
+		c.StripMatching != nil || c.StripAny != nil || c.StripDot != nil || whole != "" ||
+		c.ClientCert != "" && c.ClientCert != "SANITIZE" {
+		out.head = cmp.Or(out.head, b.meshHead(b.gateway))
 	}
 	if out.head != nil {
 		out.head.StripHostPort = port
@@ -1236,6 +1244,12 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	// proxy, so it always keeps the ID a request has.
 	if g := c.RequestID; g != nil {
 		out.head.GenerateRequestID = *g
+	}
+	// Merging SANITIZE, the zero value, changes nothing. The others but
+	// ALWAYS_FORWARD_ONLY keep the header of mTLS connections only, which
+	// those a waypoint reads requests from are not.
+	if d := c.ClientCert; d != "" && d != "SANITIZE" {
+		out.head.DropForwardedClientCert = d != "ALWAYS_FORWARD_ONLY"
 	}
 	if m := c.Merge; m != nil {
 		mergeSlashes(out.head, *m)
