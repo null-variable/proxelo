@@ -1567,6 +1567,13 @@
           "description": "500 by default.",
           "minimum": 0
         },
+        "streamRequestBody": {
+          "type": "boolean",
+          "description": "Send the bodies in pieces as they arrive instead, of any length."
+        },
+        "streamResponseBody": {
+          "type": "boolean"
+        },
         "timeout": {
           "type": "string",
           "description": "For each answer, \"200ms\" by default."
@@ -1591,6 +1598,8 @@
         "skipResponseHeaders",
         "requestBody",
         "responseBody",
+        "streamRequestBody",
+        "streamResponseBody",
         "requestTrailers",
         "responseTrailers",
         "maxBody",
@@ -4596,6 +4605,12 @@
         },
         "skipResponseHeaders": {
           "type": "boolean"
+        },
+        "streamRequestBody": {
+          "type": "boolean"
+        },
+        "streamResponseBody": {
+          "type": "boolean"
         }
       },
       "x-order": [
@@ -4603,6 +4618,8 @@
         "skipResponseHeaders",
         "requestBody",
         "responseBody",
+        "streamRequestBody",
+        "streamResponseBody",
         "requestTrailers",
         "responseTrailers"
       ]

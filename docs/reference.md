@@ -248,7 +248,8 @@ refuses the request in `deny` and does not hold in `allow`;
 `has(auth.claims.x)` tests for a claim. Every authorization policy of the
 site and the route must let the request pass, also with `satisfyAny`. `externalProcessor` hands
 requests and responses to an Envoy external processing service (`ext_proc`,
-gRPC), which may change headers and whole bodies or answer itself; it runs
+gRPC), which may change headers and bodies, whole or in pieces as they arrive
+(`streamRequestBody`, `streamResponseBody`), or answer itself; it runs
 among the `wasm` policies, waits `timeout` (200ms) for each answer, and when
 the service fails answers `statusOnError` (500), or 504 when it is late, unless
 `failOpen`. `mutationRules` say which headers it may change (by default not the

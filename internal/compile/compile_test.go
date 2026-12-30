@@ -890,11 +890,11 @@ func TestCompileWasmAndWAF(t *testing.T) {
 	up := cfg.Upstreams[0].ID
 	cfg.Policies = append(cfg.Policies, &model.Policy{Meta: meta("pol_ext", "ext"), Spec: model.PolicySpec{
 		Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{
-			Upstream: up, FailOpen: true, StatusOnError: 503, SkipRequestHeaders: true, ResponseBody: true, ResponseTrailers: true, MaxBody: "2m",
+			Upstream: up, FailOpen: true, StatusOnError: 503, SkipRequestHeaders: true, ResponseBody: true, StreamResponseBody: true, ResponseTrailers: true, MaxBody: "2m",
 			RequestTrailers: true, MaxTimeout: "2s", DisableImmediateResponse: true, WithheldHeaders: []string{"^x-secret$"},
 			MutationRules:     &model.HeaderMutationRules{AllowEnvoy: true},
 			RequestAttributes: []model.ProcessorAttribute{{Name: "port", Value: "$remote_port", Number: true}},
-			AllowModeOverride: true, AllowedModes: []model.ProcessingMode{{RequestBody: true}}}}})
+			AllowModeOverride: true, AllowedModes: []model.ProcessingMode{{RequestBody: true, StreamRequestBody: true}}}}})
 	cfg.Routes[0].Spec.Policies = []string{"pol_waf", "pol_wasm", "pol_ext"}
 	for _, p := range cfg.Policies {
 		if es := model.Validate(p); es != nil {
@@ -920,7 +920,9 @@ func TestCompileWasmAndWAF(t *testing.T) {
 	ext := a.GetWasm()[2]
 	if e := ext.GetExternal(); e == nil || snap.GetUpstreams()[e.GetUpstream()].GetId() != up || !e.GetSkipRequestHeaders() || e.GetSkipResponseHeaders() ||
 		!e.GetResponseTrailers() || e.GetStatusOnError() != 503 || ext.GetTimeoutMs() != 200 || !ext.GetFailOpen() || ext.GetRequestBody() ||
-		!ext.GetResponseBody() || ext.GetMaxBody() != 2<<20 {
+		!ext.GetResponseBody() || ext.GetMaxBody() != 2<<20 ||
+		e.GetResponseBodyMode() != snapshotv1.ExternalProcessor_BODY_MODE_STREAMED || e.GetRequestBodyMode() != 0 ||
+		e.GetAllowedModes()[0].GetRequestBodyMode() != snapshotv1.ExternalProcessor_BODY_MODE_STREAMED {
 		t.Errorf("external processor = %v", ext)
 	}
 	if e := ext.GetExternal(); !e.GetRequestTrailers() || e.GetMaxTimeoutMs() != 2000 || !e.GetDisableImmediateResponse() ||
@@ -952,6 +954,7 @@ func TestValidateWasmAndWAF(t *testing.T) {
 	bad := []model.PolicySpec{
 		{Type: model.PolicyWasm, Wasm: &model.WasmPolicy{Module: "nope"}},
 		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{}},
+		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", StreamRequestBody: true}},
 		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", StatusOnError: 200}},
 		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", MaxBody: "lots"}},
 		{Type: model.PolicyExternalProcessor, ExternalProcessor: &model.ExternalProcessorPolicy{Upstream: "up_a", AllowedModes: []model.ProcessingMode{{}}}},

@@ -933,6 +933,17 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		if len(e.AllowedModes) > 0 && !e.AllowModeOverride {
 			es.add("spec.externalProcessor.allowedModes", "needs allowModeOverride")
 		}
+		if e.StreamRequestBody && !e.RequestBody {
+			es.add("spec.externalProcessor.streamRequestBody", "needs requestBody")
+		}
+		if e.StreamResponseBody && !e.ResponseBody {
+			es.add("spec.externalProcessor.streamResponseBody", "needs responseBody")
+		}
+		for i, m := range e.AllowedModes {
+			if m.StreamRequestBody && !m.RequestBody || m.StreamResponseBody && !m.ResponseBody {
+				es.add(fmt.Sprintf("spec.externalProcessor.allowedModes[%d]", i), "streams a body it does not send")
+			}
+		}
 		for _, f := range []struct {
 			name string
 			l    []string
