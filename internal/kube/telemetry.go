@@ -484,16 +484,22 @@ func (b *builder) logVariable(op, arg string) string {
 		return b.millis("request_time")
 	case "UPSTREAM_HOST":
 		return "${upstream_addr}"
+	// A waypoint's own socket is the one ambient hands it connections on: where
+	// they went and came from is in their PROXY header.
 	case "DOWNSTREAM_LOCAL_ADDRESS":
-		return "${server_addr}:${server_port}"
+		return "${proxy_protocol_server_addr}:${proxy_protocol_server_port}"
 	case "DOWNSTREAM_LOCAL_ADDRESS_WITHOUT_PORT":
-		return "${server_addr}"
+		return "${proxy_protocol_server_addr}"
 	case "DOWNSTREAM_LOCAL_PORT":
-		return "${server_port}"
-	case "DOWNSTREAM_REMOTE_ADDRESS", "DOWNSTREAM_DIRECT_REMOTE_ADDRESS":
+		return "${proxy_protocol_server_port}"
+	case "DOWNSTREAM_REMOTE_ADDRESS":
 		return "${remote_addr}:${remote_port}"
-	case "DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT", "DOWNSTREAM_DIRECT_REMOTE_ADDRESS_WITHOUT_PORT":
+	case "DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT":
 		return "${remote_addr}"
+	case "DOWNSTREAM_DIRECT_REMOTE_ADDRESS":
+		return "${proxy_protocol_addr}:${proxy_protocol_port}"
+	case "DOWNSTREAM_DIRECT_REMOTE_ADDRESS_WITHOUT_PORT":
+		return "${proxy_protocol_addr}"
 	case "REQUESTED_SERVER_NAME":
 		return "${ssl_server_name}"
 	case "HOSTNAME":
