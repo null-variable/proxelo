@@ -2305,6 +2305,11 @@ func (h *RequestHead) validate(es *FieldErrors, path string) {
 	if strings.ContainsFunc(h.ForwardedClientCertBy, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune(`;,="`, r) }) {
 		es.add(path+".forwardedClientCertBy", "must be a URI without spaces, quotes, \";\", \",\" and \"=\"")
 	}
+	switch h.Scheme {
+	case "", "http", "https":
+	default:
+		es.add(path+".scheme", "must be \"http\" or \"https\"")
+	}
 	switch h.StripHostPort {
 	case "", "any", "matching":
 	default:

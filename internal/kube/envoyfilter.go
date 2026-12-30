@@ -1066,7 +1066,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port",
 			"use_remote_address", "xff_num_trusted_hops", "skip_xff_append", "original_ip_detection_extensions",
 			"common_http_protocol_options", "stat_prefix", "local_reply_config",
-			"forward_client_cert_details"),
+			"forward_client_cert_details", "scheme_header_transformation"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
 	); err != nil {
@@ -1083,6 +1083,9 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		Escaped        string  `json:"path_with_escaped_slashes_action"`
 		RequestID      *bool   `json:"generate_request_id"`
 		ClientCert     string  `json:"forward_client_cert_details"`
+		Scheme         struct {
+			To string `json:"scheme_to_overwrite"`
+		} `json:"scheme_header_transformation"`
 		AnswerID       *bool   `json:"always_set_request_id_in_response"`
 		StripMatching  *bool   `json:"strip_matching_host_port"`
 		StripAny       *bool   `json:"strip_any_host_port"`
@@ -1123,6 +1126,17 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 		"UNESCAPE_AND_FORWARD": "decode", "UNESCAPE_AND_REDIRECT": "redirect", "REJECT_REQUEST": "reject"}[c.Escaped]
 	if !ok {
 		return fmt.Errorf("http_connection_manager: path_with_escaped_slashes_action %s is not supported", c.Escaped)
+	}
+	scheme, _ := conf["scheme_header_transformation"].(map[string]any)
+	// match_upstream changes nothing: gRPC upstreams get the scheme of their
+	// connection anyway, and HTTP/1.1 has none.
+	if err := only(scheme, "scheme_to_overwrite", "match_upstream"); err != nil {
+		return fmt.Errorf("http_connection_manager: scheme_header_transformation: %w", err)
+	}
+	switch s := c.Scheme.To; s {
+	case "", "http", "https":
+	default:
+		return fmt.Errorf("http_connection_manager: scheme_to_overwrite %q is not supported", s)
 	}
 	switch d := c.ClientCert; d {
 	case "", "SANITIZE", "FORWARD_ONLY", "APPEND_FORWARD", "SANITIZE_SET", "ALWAYS_FORWARD_ONLY":
@@ -1227,12 +1241,13 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 	if c.HeadersKB != nil || headers != "" || c.Common.Headers != nil || c.Common.Underscores != "" ||
 		c.Normalize != nil || c.Merge != nil || c.Escaped != "" || c.RequestID != nil ||
 		c.StripMatching != nil || c.StripAny != nil || c.StripDot != nil || whole != "" ||
-		c.ClientCert != "" && c.ClientCert != "SANITIZE" {
+		c.ClientCert != "" && c.ClientCert != "SANITIZE" || c.Scheme.To != "" {
 		out.head = cmp.Or(out.head, b.meshHead(b.gateway))
 	}
 	if out.head != nil {
 		out.head.StripHostPort = port
 		out.head.RequestTimeout = cmp.Or(whole, out.head.RequestTimeout)
+		out.head.Scheme = cmp.Or(c.Scheme.To, out.head.Scheme)
 	}
 	if d := c.StripDot; d != nil {
 		out.head.StripHostDot = *d

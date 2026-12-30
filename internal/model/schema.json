@@ -4865,6 +4865,10 @@
           "type": "string",
           "description": "From the end of the head to the end of the body at most; past it the client gets 408. Empty: any time."
         },
+        "scheme": {
+          "type": "string",
+          "description": "The scheme requests are taken to have, \"http\" or \"https\", also in X-Forwarded-Proto. Empty: \"https\" on TLS connections, else \"http\"."
+        },
         "stripHostDot": {
           "type": "boolean",
           "description": "Takes a dot at the end of the name out of the Host, for upstreams too."
@@ -4900,6 +4904,7 @@
         "generateRequestId",
         "dropForwardedClientCert",
         "forwardedClientCertBy",
+        "scheme",
         "stripHostDot",
         "stripHostPort",
         "requestTimeout",

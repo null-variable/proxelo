@@ -1015,6 +1015,10 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		}),
 		`"forward_client_cert_details":"APPEND_FORWARD"`: head(func(*model.RequestHead) {}),
 		`"forward_client_cert_details":"SANITIZE"`:       nil,
+		`"scheme_header_transformation":{"scheme_to_overwrite":"https"}`: head(func(h *model.RequestHead) {
+			h.Scheme = "https"
+		}),
+		`"scheme_header_transformation":{"match_upstream":true}`: nil,
 		`"request_headers_timeout":"5s"`: head(func(h *model.RequestHead) {
 			h.Timeout = "5s"
 		}),
