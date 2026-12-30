@@ -1125,6 +1125,9 @@ func TestGatewayBackendFeatures(t *testing.T) {
 	if to := byID[mr.Routes[1].Route]; mr.Routes[1].Percent != "50.00%" || to.Spec.Action.Type != model.ActionGrpc {
 		t.Errorf("mirror 1 = %+v", mr.Routes[1])
 	}
+	if bf := listed["/slow"].Spec.Action.Proxy.Buffering; bf == nil || bf.Response == nil || *bf.Response || bf.Request != nil {
+		t.Errorf("buffering = %+v", bf)
+	}
 	if tm := listed["/slow"].Spec.Action.Proxy.Timeouts; tm.Request != "500ms" || tm.Response != "250ms" {
 		t.Errorf("timeouts = %+v", tm)
 	}
