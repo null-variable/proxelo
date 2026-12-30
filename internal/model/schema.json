@@ -4539,6 +4539,37 @@
         "forceRanges"
       ]
     },
+    "ProxyStatus": {
+      "type": "object",
+      "description": "ProxyStatus is what the Proxy-Status header says of a failed request (Envoy proxy_status_config).",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Name of the proxy at the start of the header."
+        },
+        "noDetails": {
+          "type": "boolean",
+          "description": "Leave out the details parameter."
+        },
+        "noFlags": {
+          "type": "boolean",
+          "description": "Leave out Envoy's response flags, such as UF, at the end of the details."
+        },
+        "recommendedStatus": {
+          "type": "boolean",
+          "description": "Answer with the status RFC 9209 recommends for the error."
+        }
+      },
+      "x-order": [
+        "name",
+        "noDetails",
+        "noFlags",
+        "recommendedStatus"
+      ],
+      "required": [
+        "name"
+      ]
+    },
     "ProxyTimeouts": {
       "type": "object",
       "description": "ProxyTimeouts are Go durations such as \"5s\". Empty: 60s, the nginx defaults.",
@@ -5396,6 +5427,11 @@
             "type": "string"
           }
         },
+        "proxyStatus": {
+          "$ref": "#/$defs/ProxyStatus",
+          "description": "Adds a Proxy-Status header (RFC 9209) to the responses the proxy makes because a request failed. Nil: none.",
+          "x-nullable": true
+        },
         "redirectHttpToHttps": {
           "type": "boolean",
           "description": "On plain listeners, answer every request with a 301 to https."
@@ -5442,6 +5478,7 @@
         "connectionPolicies",
         "requestHead",
         "localReplies",
+        "proxyStatus",
         "routes",
         "rewrite",
         "return",

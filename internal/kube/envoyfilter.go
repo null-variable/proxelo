@@ -140,6 +140,8 @@ type envoyResult struct {
 	head *model.RequestHead
 	// Changes to the responses the proxy makes.
 	replies *model.LocalReplies
+	// The Proxy-Status header of failed requests.
+	proxyStatus *model.ProxyStatus
 	// How long a request may stand still. Empty: any time.
 	streamIdle string
 	// How long a request of a route of its own may take. Empty: any time.
@@ -715,6 +717,14 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			b.warnEnvoy(identFrom, "http_connection_manager: "+err.Error())
 		}
 	}
+	if s := out.proxyStatus; s != nil && s.Name == "" {
+		// The server_name, which Istio sets when nobody else does.
+		s.Name = cmp.Or(ident.server, "istio-envoy")
+		if err := s.Check(); err != nil {
+			b.warnEnvoy(identFrom, "http_connection_manager: proxy_status_config: "+err.Error())
+			out.proxyStatus = nil
+		}
+	}
 	// Envoy sets them last, whatever the filters did.
 	if h, err := b.envoyIdentity(ident); err != nil {
 		b.warnEnvoy(identFrom, "http_connection_manager: "+err.Error())
@@ -1065,7 +1075,7 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			"generate_request_id", "preserve_external_request_id", "always_set_request_id_in_response",
 			"strip_matching_host_port", "strip_any_host_port", "strip_trailing_host_dot", "request_timeout", "append_x_forwarded_port",
 			"use_remote_address", "xff_num_trusted_hops", "skip_xff_append", "original_ip_detection_extensions",
-			"common_http_protocol_options", "stat_prefix", "local_reply_config",
+			"common_http_protocol_options", "stat_prefix", "local_reply_config", "proxy_status_config",
 			"forward_client_cert_details", "scheme_header_transformation"),
 		only(common, "idle_timeout", "max_connection_duration", "max_requests_per_connection", "max_stream_duration",
 			"max_headers_count", "headers_with_underscores_action"),
@@ -1229,6 +1239,13 @@ func (b *builder) envoyConnections(value map[string]any, out *envoyResult, id *e
 			return fmt.Errorf("http_connection_manager: local_reply_config: %w", err)
 		}
 		out.replies = replies
+	}
+	if s, ok := conf["proxy_status_config"].(map[string]any); ok {
+		status, err := envoyProxyStatus(s, out.proxyStatus)
+		if err != nil {
+			return fmt.Errorf("http_connection_manager: proxy_status_config: %w", err)
+		}
+		out.proxyStatus = status
 	}
 	out.streamIdle = cmp.Or(streamIdle, out.streamIdle)
 	out.streamMax = cmp.Or(streamMax, out.streamMax)

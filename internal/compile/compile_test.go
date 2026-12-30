@@ -3549,6 +3549,27 @@ func TestDecompressors(t *testing.T) {
 	}
 }
 
+func TestProxyStatus(t *testing.T) {
+	cfg := validConfig()
+	cfg.Sites[0].Spec.ProxyStatus = &model.ProxyStatus{Name: "wp", NoDetails: true, NoFlags: true, RecommendedStatus: true}
+	if es := model.Validate(cfg.Sites[0]); es != nil {
+		t.Fatal(es)
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := snap.Sites[0].GetProxyStatus(); p.GetName() != "wp" || !p.GetNoDetails() || !p.GetNoFlags() || !p.GetRecommendedStatus() {
+		t.Errorf("proxy status = %v", p)
+	}
+	for _, name := range []string{"", "a\r\nb"} {
+		cfg.Sites[0].Spec.ProxyStatus.Name = name
+		if es := model.Validate(cfg.Sites[0]); es == nil || !strings.Contains(es.Error(), "proxyStatus.name") {
+			t.Errorf("%q: errors %v", name, es)
+		}
+	}
+}
+
 func TestLocalReplies(t *testing.T) {
 	empty := ""
 	cfg := validConfig()
