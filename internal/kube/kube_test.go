@@ -1256,6 +1256,9 @@ func TestGatewayProxies(t *testing.T) {
 	if spec["replicas"].(float64) != 2 || c["image"] != "proxy:test" || !strings.Contains(args, "--node-id "+pool+"/$(POD_NAME)") || !strings.Contains(args, "--control node.svc:9444") || !strings.HasSuffix(args, "--drain 20]") {
 		t.Errorf("deployment spec: replicas %v image %v args %s", spec["replicas"], c["image"], args)
 	}
+	if stop, grace := fmt.Sprint(c["lifecycle"]), pod["spec"].(map[string]any)["terminationGracePeriodSeconds"]; stop != "map[preStop:map[sleep:map[seconds:5]]]" || grace != 30.0 {
+		t.Errorf("stops with %s in %v seconds", stop, grace)
+	}
 	if env := fmt.Sprint(c["env"]); !strings.Contains(env, "PROXELO_ZONE") || !strings.Contains(env, "topology.kubernetes.io/zone") {
 		t.Errorf("proxy env %s", env)
 	}

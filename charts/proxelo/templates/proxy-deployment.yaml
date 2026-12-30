@@ -20,7 +20,8 @@ spec:
       {{- end }}
     spec:
       automountServiceAccountToken: false
-      terminationGracePeriodSeconds: 25
+      # The preStop sleep, --drain 20 and some time to spare.
+      terminationGracePeriodSeconds: 30
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -65,6 +66,11 @@ spec:
             - {name: {{ .name }}, containerPort: {{ .port }}, protocol: {{ .protocol }}}
             {{- end }}
             - {name: metrics, containerPort: 9145}
+          # New connections still come until every node knows that the pod
+          # stops.
+          lifecycle:
+            preStop:
+              sleep: {seconds: 5}
           readinessProbe:
             httpGet: {path: /ready, port: metrics}
             periodSeconds: 5
