@@ -764,6 +764,9 @@ How Kubernetes objects map to Proxelo:
       - {name: mesh, port: 15088, protocol: istio.io/PROXY}
   ```
 
+  - The annotation, on the Gateway or its GatewayClass, has to name the
+    listener's port: ztunnel finds the listener by it. Otherwise the Gateway
+    is not `Programmed`.
   - Services use it through Istio's labels `istio.io/use-waypoint` and
     `istio.io/use-waypoint-namespace`, their own or their namespace's. The
     listener's `allowedRoutes.namespaces` says from which namespaces.
