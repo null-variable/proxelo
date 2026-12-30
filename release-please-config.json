@@ -13,6 +13,14 @@
           "type": "yaml",
           "path": "charts/proxelo/Chart.yaml",
           "jsonpath": "$[version,appVersion]"
+        },
+        {
+          "type": "generic",
+          "path": "compose.yaml"
+        },
+        {
+          "type": "generic",
+          "path": "README.md"
         }
       ]
     }
