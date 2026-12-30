@@ -931,7 +931,11 @@ How Kubernetes objects map to Proxelo:
     with rules on headers. Whatever the order of the filters, the rate comes
     first and `rbac` last. On ports that are not HTTP also `tcp_bandwidth_limit`
     (one rate each way per proxy for the port; not 0) and `direct_response`
-    (inline text, sent after the limits and authorizations). `ratelimit`
+    (inline text, sent after the limits and authorizations). A `LISTENER` patch
+    may merge `per_connection_buffer_limit_bytes` and other settings of Envoy's
+    own workings, which change nothing here: buffers have the proxy's sizes, and
+    `buffer` limits bodies. Its `access_log`, and what Envoy refuses on a
+    waypoint's listener, such as `socket_options`, give an Event. `ratelimit`
     asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
     or one a `CLUSTER` patch adds, with endpoints of priority 0 and 1
     and `ROUND_ROBIN`, `LEAST_REQUEST` or `RANDOM` between several (`RING_HASH`

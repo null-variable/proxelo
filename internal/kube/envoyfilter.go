@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
@@ -270,7 +271,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	for _, f := range fs {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
-			if p.inserts() {
+			if p.inserts() || p.ApplyTo == "LISTENER" {
 				// envoyConnPolicies reads it.
 				continue
 			}
@@ -794,14 +795,18 @@ func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bo
 	for _, f := range b.envoyFiltersOf(g, svc) {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
-			if !p.inserts() {
+			if !p.inserts() && p.ApplyTo != "LISTENER" {
 				continue
 			}
 			on, err := p.matches(svc, port, http)
 			var c envoyNetwork
 			if err == nil && on {
 				value, _ := snakeKeys(p.Patch.Value).(map[string]any)
-				c, err = envoyNetworkFilter(value, http)
+				if p.ApplyTo == "LISTENER" {
+					err = envoyListener(value)
+				} else {
+					c, err = envoyNetworkFilter(value, http)
+				}
 			}
 			if err != nil {
 				b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: %v", i, err))
@@ -831,6 +836,27 @@ func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bo
 		}
 	}
 	return out
+}
+
+// envoyListener checks what a patch merges into a waypoint's listener. None
+// of the fields it lets pass has anything to change here.
+func envoyListener(value map[string]any) error {
+	// The listener is an internal one, without a socket of its own.
+	for _, field := range []string{"address", "additional_addresses", "socket_options", "enable_reuse_port",
+		"tcp_backlog_size", "tcp_fast_open_queue_length"} {
+		if _, ok := value[field]; ok {
+			return fmt.Errorf("listener: Envoy refuses %s on a waypoint's listener too", field)
+		}
+	}
+	if err := only(value, "name", "stat_prefix", "stats_matcher", "metadata", "traffic_direction",
+		"per_connection_buffer_limit_bytes", "max_connections_to_accept_per_socket_event",
+		"ignore_global_conn_limit", "bypass_overload_manager"); err != nil {
+		return fmt.Errorf("listener: %w", err)
+	}
+	if name, ok := value["name"]; ok && name != waypointListener {
+		return fmt.Errorf("listener: another name is not supported")
+	}
+	return nil
 }
 
 // envoyNetwork is a converted network filter; without any of it, one that
@@ -1020,6 +1046,9 @@ func envoyConnLimit(conf map[string]any) (*model.ConnLimitPolicy, error) {
 	return out, nil
 }
 
+// errListenerPort is of a match that istiod finds no listener for either.
+var errListenerPort = errors.New("a match by portNumber does nothing on a waypoint, as in Istio: its listener has no port")
+
 // matches reports whether p applies to a waypoint's traffic to port, which is
 // HTTP or relayed as it is. An error says what of p has no equivalent.
 func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
@@ -1048,6 +1077,20 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 	}
 	op := p.Patch.Operation
 	switch p.ApplyTo {
+	case "LISTENER":
+		// As in istiod, the rest of the match does not count.
+		if l := m.Listener; l != nil {
+			if l.Name != "" && l.Name != waypointListener {
+				return false, nil
+			}
+			if l.PortNumber != 0 {
+				return false, errListenerPort
+			}
+		}
+		if op != "MERGE" && op != "MERGE_AND_REPLACE_LIST" {
+			return false, fmt.Errorf("operation %s of LISTENER is not supported", op)
+		}
+		return true, nil
 	case "HTTP_FILTER", "NETWORK_FILTER":
 		if p.ApplyTo == "NETWORK_FILTER" && !p.inserts() && op != "MERGE" && op != "MERGE_AND_REPLACE_LIST" {
 			return false, fmt.Errorf("operation %s of NETWORK_FILTER is not supported", op)
@@ -1057,7 +1100,7 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 				return false, nil
 			}
 			if l.PortNumber != 0 {
-				return false, fmt.Errorf("a listener match by port is not supported")
+				return false, errListenerPort
 			}
 			if c := l.FilterChain; c != nil {
 				if c.SNI != "" || c.TransportProtocol != "" || c.ApplicationProtocols != "" || c.DestinationPort != 0 {
