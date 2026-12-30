@@ -39,6 +39,8 @@ type logKey struct {
 	json, none               bool
 	buffer, flushMs          uint32
 	gzip                     uint32
+	onRequest, onUpgrade     bool
+	intervalMs               uint32
 }
 
 // resolvePolicies returns the enabled policies listed at path, in order.
@@ -305,7 +307,16 @@ func (st *site) tracer(t *model.TracingPolicy) uint32 {
 	if t.Sampling != "" {
 		sample, _ = model.ParsePercent(t.Sampling)
 	}
-	want := &snapshotv1.Tracer{Endpoint: t.Endpoint, ServiceName: t.ServiceName, SampleBasisPoints: sample}
+	want := &snapshotv1.Tracer{
+		Endpoint: t.Endpoint, ServiceName: t.ServiceName, SampleBasisPoints: sample,
+		NoPropagation: t.NoPropagation, MaxPath: t.MaxPathLength,
+	}
+	if v, ok := model.ParsePercent(t.OverallSampling); ok && t.OverallSampling != "" {
+		want.OverallBasisPoints = proto.Uint32(v)
+	}
+	if v, ok := model.ParsePercent(t.ClientSampling); ok && t.ClientSampling != "" {
+		want.ClientBasisPoints = proto.Uint32(v)
+	}
 	for _, h := range t.Headers {
 		want.Headers = append(want.Headers, &snapshotv1.HeaderValue{Name: h.Name, Value: h.Value})
 	}
@@ -520,7 +531,8 @@ func (st *site) accessLog(l *model.AccessLogPolicy) uint32 {
 	if l.Buffer != "" {
 		buffer, _ = model.ParseSize(l.Buffer)
 	}
-	k := logKey{l.Path, format, l.If, l.Expr, l.EscapeJSON || l.Format == "json", l.EscapeNone, uint32(buffer), millis(l.Flush), l.Gzip}
+	k := logKey{l.Path, format, l.If, l.Expr, l.EscapeJSON || l.Format == "json", l.EscapeNone, uint32(buffer), millis(l.Flush), l.Gzip,
+		l.OnRequest, l.OnUpgrade, millis(l.Interval)}
 	if i, ok := st.logs[k]; ok {
 		return i
 	}
@@ -528,6 +540,7 @@ func (st *site) accessLog(l *model.AccessLogPolicy) uint32 {
 	st.snap.AccessLogs = append(st.snap.AccessLogs, &snapshotv1.AccessLog{
 		Path: k.path, Format: k.format, EscapeJson: k.json, EscapeNone: k.none, Condition: k.cond, Expr: k.expr,
 		BufferSize: k.buffer, FlushMs: k.flushMs, GzipLevel: k.gzip,
+		OnRequest: k.onRequest, OnUpgrade: k.onUpgrade, IntervalMs: k.intervalMs,
 	})
 	st.logs[k] = i
 	return i

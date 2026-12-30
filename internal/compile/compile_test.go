@@ -3068,6 +3068,36 @@ func TestCompileResilience(t *testing.T) {
 	}
 }
 
+func TestMoreAccessLogs(t *testing.T) {
+	off := false
+	logs := func(id string, l model.AccessLogPolicy) *model.Policy {
+		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyAccessLog, AccessLog: &l}}
+	}
+	cfg := validConfig()
+	cfg.Policies = []*model.Policy{
+		logs("pol_a", model.AccessLogPolicy{Path: "stdout"}),
+		logs("pol_b", model.AccessLogPolicy{Path: "stderr", OnRequest: true, OnUpgrade: true, Interval: "10s"}),
+		logs("pol_c", model.AccessLogPolicy{Path: "stderr", Enabled: &off}),
+		{Meta: meta("pol_h", "pol-h"), Spec: model.PolicySpec{Type: model.PolicyHeaders, Headers: &model.HeadersPolicy{}}},
+	}
+	cfg.Sites[0].Spec.Policies = []string{"pol_a"}
+	cfg.Sites[0].Spec.MoreAccessLogs = []string{"pol_b", "pol_c"}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := snap.Sites[0]
+	if len(s.MoreAccessLogs) != 1 || s.MoreAccessLogs[0] == s.GetAccessLog() {
+		t.Fatalf("moreAccessLogs = %v, accessLog %d", s.MoreAccessLogs, s.GetAccessLog())
+	}
+	if l := snap.AccessLogs[s.MoreAccessLogs[0]]; l.Path != "stderr" || !l.OnRequest || !l.OnUpgrade || l.IntervalMs != 10_000 {
+		t.Errorf("log = %v", l)
+	}
+	cfg.Sites[0].Spec.MoreAccessLogs = []string{"pol_b", "pol_h"}
+	_, err = Compile(cfg, 1)
+	wantPaths(t, err, "sites["+cfg.Sites[0].ID+"].spec.moreAccessLogs[1]")
+}
+
 func TestTracing(t *testing.T) {
 	tracing := func(id string, p model.TracingPolicy) *model.Policy {
 		return &model.Policy{Meta: meta(id, strings.ReplaceAll(id, "_", "-")), Spec: model.PolicySpec{Type: model.PolicyTracing, Tracing: &p}}

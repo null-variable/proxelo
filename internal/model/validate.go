@@ -739,6 +739,9 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 				es.add("spec.accessLog.expr", "%v", err)
 			}
 		}
+		if l.Interval != "" {
+			checkDuration(es, "spec.accessLog.interval", l.Interval)
+		}
 		if l.Gzip > 9 {
 			es.add("spec.accessLog.gzip", "must be 1 to 9")
 		}
@@ -1073,9 +1076,11 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		if u, err := url.Parse(t.Endpoint); err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 			es.add("spec.tracing.endpoint", "must be an http or https URL")
 		}
-		if t.Sampling != "" {
-			if bp, ok := ParsePercent(t.Sampling); !ok || bp > 10_000 {
-				es.add("spec.tracing.sampling", "must be a percentage such as %q", "10%")
+		for _, f := range []struct{ field, v string }{
+			{"sampling", t.Sampling}, {"overallSampling", t.OverallSampling}, {"clientSampling", t.ClientSampling},
+		} {
+			if bp, ok := ParsePercent(f.v); f.v != "" && (!ok || bp > 10_000) {
+				es.add("spec.tracing."+f.field, "must be a percentage such as %q", "10%")
 			}
 		}
 		checkOneLine(es, "spec.tracing.serviceName", t.ServiceName)
@@ -2141,6 +2146,7 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	s.LocalReplies.validate(es, "spec.localReplies")
 	s.ProxyStatus.validate(es, "spec.proxyStatus")
 	checkIDs(es, "spec.routes", s.Routes)
+	checkIDs(es, "spec.moreAccessLogs", s.MoreAccessLogs)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)
 	checkNoIfRoutes(es, "spec.rewrite", s.Rewrite)
 	if s.Return != nil {
@@ -2174,6 +2180,7 @@ func (h *HTTPSettings) validate(es *FieldErrors, path string) {
 	}
 	checkDuration(es, path+".bodyTimeout", h.BodyTimeout)
 	checkDuration(es, path+".sendTimeout", h.SendTimeout)
+	checkDuration(es, path+".flushTimeout", h.FlushTimeout)
 	checkDuration(es, path+".authDelay", h.AuthDelay)
 	if err := CheckExpires(h.Expires); err != "" {
 		es.add(path+".expires", "%s", err)
@@ -2312,6 +2319,11 @@ func (h *RequestHead) validate(es *FieldErrors, path string) {
 	}
 	if strings.ContainsFunc(h.ForwardedClientCertBy, func(r rune) bool { return r <= ' ' || r >= 0x7f || strings.ContainsRune(`;,="`, r) }) {
 		es.add(path+".forwardedClientCertBy", "must be a URI without spaces, quotes, \";\", \",\" and \"=\"")
+	}
+	if h.KeepClientCertExpr != "" {
+		if err := CheckAuthExpr(h.KeepClientCertExpr); err != nil {
+			es.add(path+".keepClientCertExpr", "%v", err)
+		}
 	}
 	switch h.Scheme {
 	case "", "http", "https":

@@ -258,6 +258,16 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		eff := st.effective(st.sitePolicies)
 		out.ResponseHeaders, out.ResponseTrailers = eff.response, eff.trailers
 		out.AccessLog, out.Tracer = eff.log, eff.tracer
+		for i, p := range st.resolvePolicies(base+".moreAccessLogs", s.Spec.MoreAccessLogs) {
+			l := p.Spec.AccessLog
+			if p.Spec.Type != model.PolicyAccessLog || l == nil {
+				c.add(fmt.Sprintf("%s.moreAccessLogs[%d]", base, i), "%s policy %q is not an accessLog", p.Spec.Type, p.ID)
+				continue
+			}
+			if l.Enabled == nil || *l.Enabled {
+				out.MoreAccessLogs = append(out.MoreAccessLogs, st.accessLog(l))
+			}
+		}
 		out.RealIp = realIP(st.sitePolicies)
 		out.Compression = compression(st.sitePolicies)
 		out.Filters = filters(st.sitePolicies)
@@ -599,6 +609,19 @@ func earlyHeaders(all []model.HeaderOps) []*snapshotv1.HeaderOps {
 	return out
 }
 
+func http2Settings(h *model.HTTP2Settings) *snapshotv1.Http2Settings {
+	if h == nil {
+		return nil
+	}
+	return &snapshotv1.Http2Settings{
+		MaxConcurrentStreams: h.MaxConcurrentStreams,
+		StreamWindow:         h.StreamWindow,
+		ConnectionWindow:     h.ConnectionWindow,
+		PingIntervalMs:       millis(h.PingInterval),
+		PingTimeoutMs:        millis(h.PingTimeout),
+	}
+}
+
 func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 	if h == nil {
 		return nil
@@ -618,10 +641,17 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 		RejectEscapedSlashes:     h.EscapedSlashes == "reject",
 		GenerateRequestId:        h.GenerateRequestID,
 		DropForwardedClientCert:  h.DropForwardedClientCert,
+		KeepClientCertExpr:       h.KeepClientCertExpr,
 		ForwardedClientCertBy:    h.ForwardedClientCertBy,
 		Scheme:                   h.Scheme,
 		EarlyHeaders:             earlyHeaders(h.EarlyHeaders),
 		AllowChunkedLength:       h.AllowChunkedLength,
+		RefusedUpgrades:          h.RefusedUpgrades,
+		ForwardExpect:            h.ForwardExpect,
+		HttpsPorts:               h.HTTPSPorts,
+		HttpPorts:                h.HTTPPorts,
+		KeepInvalid:              h.KeepInvalid,
+		Http2:                    http2Settings(h.HTTP2),
 		StripHostDot:             h.StripHostDot,
 		StripHostPort:            h.StripHostPort == "any",
 		StripMatchingHostPort:    h.StripHostPort == "matching",
@@ -671,6 +701,7 @@ func httpSettings(h model.HTTPSettings) *snapshotv1.Http {
 	out := &snapshotv1.Http{
 		BodyTimeoutMs:        millis(h.BodyTimeout),
 		SendTimeoutMs:        millis(h.SendTimeout),
+		FlushTimeoutMs:       millis(h.FlushTimeout),
 		KeepaliveRequests:    h.KeepaliveRequests,
 		KeepaliveTimeMs:      millis(h.KeepaliveTime),
 		ServerTokens:         serverTokens[h.ServerTokens],

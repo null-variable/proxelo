@@ -282,19 +282,9 @@ func rbacHeader(o map[string]any) (string, error) {
 	if name == "" {
 		return "", fmt.Errorf("a header needs a name")
 	}
-	name = strings.ToLower(name)
-	subject, has := "request.headers["+strconv.Quote(name)+"]", strconv.Quote(name)+" in request.headers"
-	switch name {
-	case ":method":
-		subject, has = "request.method", "true"
-	case ":path":
-		subject, has = "request.uri", "true"
-	case ":authority", "host":
-		subject, has = `request.headers["host"]`, `"host" in request.headers`
-	default:
-		if strings.HasPrefix(name, ":") {
-			return "", fmt.Errorf("header %s is not supported", name)
-		}
+	subject, has, err := headerSubject(name)
+	if err != nil {
+		return "", err
 	}
 	invert, _ := o["invert_match"].(bool)
 	match := map[string]any{}
@@ -308,7 +298,6 @@ func rbacHeader(o map[string]any) (string, error) {
 	}
 	present := true
 	var e string
-	var err error
 	for k, v := range match {
 		switch k {
 		case "present_match":
@@ -336,6 +325,23 @@ func rbacHeader(o map[string]any) (string, error) {
 		e = "!(" + e + ")"
 	}
 	return "(" + has + " && " + e + ")", nil
+}
+
+// headerSubject writes the value of a request header and whether there is one.
+func headerSubject(name string) (subject, has string, err error) {
+	switch name = strings.ToLower(name); name {
+	case ":method":
+		return "request.method", "true", nil
+	case ":path":
+		return "request.uri", "true", nil
+	case ":authority":
+		name = "host"
+	}
+	if strings.HasPrefix(name, ":") {
+		return "", "", fmt.Errorf("header %s is not supported", name)
+	}
+	q := strconv.Quote(name)
+	return "request.headers[" + q + "]", q + " in request.headers", nil
 }
 
 // envoyString writes a StringMatcher of subject.
