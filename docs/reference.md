@@ -853,11 +853,12 @@ How Kubernetes objects map to Proxelo:
     `adaptive_concurrency` (one; a limit for each backend a route goes to,
     with the lowest latency of `interval` as minRTT, so requests are never
     held back to measure it),
-    `ext_proc` (`envoy_grpc` only; bodies `NONE` or `BUFFERED`, also in mode
-    overrides, attributes of the request, the connection's addresses and the
-    response's code and headers, and no metadata, `observability_mode` or
-    settings of a route; refuses every request when it cannot be converted,
-    unless `failure_mode_allow`),
+    `ext_proc` (`envoy_grpc` only; bodies `NONE`, `STREAMED` or `BUFFERED`,
+    also in mode overrides, attributes of the request, the connection's
+    addresses and the response's code and headers, and no metadata or
+    `observability_mode`; of a route's own settings `disabled`,
+    `processing_mode`, `grpc_service` and `failure_mode_allow`; refuses every
+    request when it cannot be converted, unless `failure_mode_allow`),
     `grpc_json_transcoder` (for gRPC ports; `proto_descriptor_bin` only, and
     `reject_unknown_method` and `reject_unknown_query_parameters` only
     together unless unknown parameters are ignored),
