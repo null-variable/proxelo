@@ -237,6 +237,10 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 				if z := p.Spec.Authorization; z != nil {
 					out.ConnAuthorizations = append(out.ConnAuthorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})
 				}
+			case model.PolicyAccessLog:
+				if li, ok := st.connectionLog(at, p); ok {
+					out.ConnAccessLogs = append(out.ConnAccessLogs, li)
+				}
 			default:
 				c.add(at, "%s policy %q does not apply to connections", p.Spec.Type, id)
 			}

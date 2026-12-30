@@ -104,6 +104,10 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 					if z := p.Spec.Authorization; z != nil {
 						sr.Authorizations = append(sr.Authorizations, &snapshotv1.Authorization{Deny: z.Deny, Allow: z.Allow})
 					}
+				case model.PolicyAccessLog:
+					if li, ok := st.connectionLog(at, p); ok {
+						sr.AccessLogs = append(sr.AccessLogs, li)
+					}
 				default:
 					st.c.add(at, "%s policy %q does not apply to stream routes", p.Spec.Type, id)
 				}
@@ -154,6 +158,24 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 		}
 		st.snap.Streams = append(st.snap.Streams, out)
 	}
+}
+
+// connectionLog is the index of the access log of policy p, which has a line
+// for each connection; false when it is off or cannot be one.
+func (st *site) connectionLog(at string, p *model.Policy) (uint32, bool) {
+	log := p.Spec.AccessLog
+	if log == nil || log.Enabled != nil && !*log.Enabled {
+		return 0, false
+	}
+	if log.Expr != "" {
+		st.c.add(at, "accessLog policy %q: expr does not apply to connections", p.ID)
+		return 0, false
+	}
+	l := *log
+	if l.Format == "" || l.Format == "combined" {
+		l.Format = streamLogFormat
+	}
+	return st.accessLog(&l), true
 }
 
 // accessRules converts nginx allow and deny rules.
