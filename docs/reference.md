@@ -791,7 +791,8 @@ How Kubernetes objects map to Proxelo:
     timeouts, outlier detection, `retryBudget` and TLS, whose Secrets are read
     from the waypoint's namespace, with Istio's keys (`cacert`, or `ca.crt`,
     also in `<credentialName>-cacert`). Settings of a port replace the others
-    whole. What is not supported, such as `maxConnections`, `tcpKeepalive`,
+    whole. Without a `connectTimeout`, connecting takes at most the mesh's, 10s
+    by default. What is not supported, such as `maxConnections`, `tcpKeepalive`,
     `warmup`, locality failover and `proxyProtocol`, becomes a `NotConverted`
     Event on the DestinationRule. A Service whose TLS settings cannot be used
     is not served, rather than reached without them.

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"go.yaml.in/yaml/v3"
 
@@ -84,9 +85,10 @@ type telemetryTag struct {
 	} `json:"formatter,omitempty"`
 }
 
-// meshConfig is what of istiod's configuration paths, logs and traces need.
+// meshConfig is what of istiod's configuration waypoints need.
 type meshConfig struct {
 	TrustDomain       string `json:"trustDomain"`
+	ConnectTimeout    string `json:"connectTimeout"`
 	PathNormalization struct {
 		Normalization string `json:"normalization"`
 	} `json:"pathNormalization"`
@@ -152,6 +154,16 @@ func parseMeshConfig(src string) (meshConfig, error) {
 		return out, err
 	}
 	return out, json.Unmarshal(b, &out)
+}
+
+// connectTimeout is how long connecting to an endpoint may take, 10s by
+// default as in istiod.
+func (m *meshConfig) connectTimeout() string {
+	d, err := time.ParseDuration(m.ConnectTimeout)
+	if err != nil || d < time.Millisecond || d > longestTimeout {
+		d = 10 * time.Second
+	}
+	return d.String()
 }
 
 func (m *meshConfig) provider(name string) *extensionProvider {

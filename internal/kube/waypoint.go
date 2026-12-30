@@ -277,7 +277,7 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	s.Spec.LocalReplies, s.Spec.ProxyStatus = ef.replies, ef.proxyStatus
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,
 		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, http1Bridge: ef.http1Bridge, sticky: ef.sticky, stickyFrom: ef.stickyFrom,
-		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom, idle: idle, longest: ef.streamMax}
+		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom, idle: idle, connect: b.w.mesh.connectTimeout(), longest: ef.streamMax}
 	b.sites[key] = sb
 	return sb
 }
@@ -362,7 +362,7 @@ func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, s
 	st := b.streams[key]
 	if st == nil {
 		st = &streamBuild{names: map[string]int{}, st: &model.Stream{Meta: meta(model.StreamKind, "mesh-"+w.l.Name, "stream/"+key), Spec: model.StreamSpec{
-			Protocol: model.StreamTCP, Nodes: w.l.Spec.Nodes,
+			Protocol: model.StreamTCP, Nodes: w.l.Spec.Nodes, ConnectTimeout: b.w.mesh.connectTimeout(),
 		}}}
 		b.streams[key] = st
 		w.l.Spec.DestinationStream = st.st.ID

@@ -105,7 +105,7 @@ func TestWaypoint(t *testing.T) {
 			}
 			// Requests may stand still, as in Istio's waypoints.
 			for _, pa := range []*model.ProxyAction{act.Proxy, grpcProxy(&act)} {
-				if want := longestTimeout.String(); pa != nil && (pa.Timeouts.Read != want || pa.Timeouts.Send != want || pa.NextUpstreamTimeout != want) {
+				if want := longestTimeout.String(); pa != nil && (pa.Timeouts.Connect != "10s" || pa.Timeouts.Read != want || pa.Timeouts.Send != want || pa.NextUpstreamTimeout != want) {
 					t.Errorf("site %s has timeouts %+v", s.Name, pa.Timeouts)
 				}
 			}
@@ -164,6 +164,31 @@ func TestWaypointShared(t *testing.T) {
 	lr, a := b.addListener(g, nil, gatewayListener{Name: "mesh", Port: 15088, Protocol: proxyListener}, &claims{})
 	if lr.accepted.reason != "UnsupportedProtocol" || a != nil || len(b.listeners) != 0 {
 		t.Errorf("%+v, %+v", lr, a)
+	}
+}
+
+// TestMeshConnectTimeout: the mesh's, unless a DestinationRule has its own.
+func TestMeshConnectTimeout(t *testing.T) {
+	for conf, want := range map[string]string{
+		"{}": "10s", "connectTimeout: 3s": "3s", "connectTimeout: 0s": "10s", "connectTimeout: soon": "10s",
+	} {
+		m, err := parseMeshConfig(conf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := m.connectTimeout(); got != want {
+			t.Errorf("%s: %s, want %s", conf, got, want)
+		}
+	}
+	s := &siteBuild{idle: "1h", connect: "10s"}
+	for own, want := range map[string]string{"": "10s", "2s": "2s"} {
+		p := model.ProxyAction{Timeouts: model.ProxyTimeouts{Connect: own}}
+		a, g := model.Action{Proxy: &p}, model.Action{Grpc: &model.GrpcAction{ProxyAction: p}}
+		s.idleTimeouts(&a)
+		s.idleTimeouts(&g)
+		if a.Proxy.Timeouts.Connect != want || g.Grpc.Timeouts.Connect != want || p.Timeouts.Connect != own {
+			t.Errorf("%q: %+v, %+v", own, a.Proxy.Timeouts, g.Grpc.Timeouts)
+		}
 	}
 }
 

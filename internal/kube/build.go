@@ -160,6 +160,9 @@ type siteBuild struct {
 	// idle is how long a request may wait for its upstream to read or send
 	// more. Empty: the proxy's default.
 	idle string
+	// connect is how long connecting to an endpoint may take where no
+	// DestinationRule says. Empty: the proxy's default.
+	connect string
 	// longest is how long a request may take in all. Empty: any time.
 	longest string
 }
@@ -175,7 +178,8 @@ func (s *siteBuild) transcode(a *model.Action) {
 }
 
 // idleTimeouts gives a proxying action the site's idle timeout. It is the
-// request's, not a try's: one that ran into it is not sent again.
+// request's, not a try's: one that ran into it is not sent again. The time to
+// connect is the site's too, unless the action has its own.
 func (s *siteBuild) idleTimeouts(a *model.Action) {
 	if s.idle == "" {
 		return
@@ -184,11 +188,13 @@ func (s *siteBuild) idleTimeouts(a *model.Action) {
 	if a.Proxy != nil {
 		p := *a.Proxy
 		p.Timeouts.Send, p.Timeouts.Read, p.NextUpstreamTimeout = s.idle, s.idle, s.idle
+		p.Timeouts.Connect = cmp.Or(p.Timeouts.Connect, s.connect)
 		a.Proxy = &p
 	}
 	if a.Grpc != nil {
 		g := *a.Grpc
 		g.Timeouts.Send, g.Timeouts.Read, g.NextUpstreamTimeout = s.idle, s.idle, s.idle
+		g.Timeouts.Connect = cmp.Or(g.Timeouts.Connect, s.connect)
 		a.Grpc = &g
 	}
 }
