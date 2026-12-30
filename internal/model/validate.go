@@ -1749,7 +1749,7 @@ func ParseJSONPath(path string) ([]JSONStep, error) {
 func unescapeJSON(s string) (string, bool) {
 	var b strings.Builder
 	hex := func(h string) (rune, bool) {
-		n, err := strconv.ParseUint(h, 16, 32)
+		n, err := strconv.ParseUint(h, 16, 16)
 		return rune(n), err == nil
 	}
 	for i := 0; i < len(s); i++ {

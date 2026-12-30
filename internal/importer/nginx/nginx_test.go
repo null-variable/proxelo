@@ -3801,3 +3801,16 @@ func TestDefaultTypeIsNginxs(t *testing.T) {
 		}
 	}
 }
+
+// 4294967496 is 200 in 32 bits: a status out of range must not wrap.
+func TestReturnStatusOutOfRange(t *testing.T) {
+	if r, ok := returnAction([]string{"4294967496", "a"}); ok {
+		t.Errorf("status and text = %+v", r)
+	}
+	if r, _ := returnAction([]string{"4294967496"}); r == nil || r.Status != 302 {
+		t.Errorf("status only = %+v", r)
+	}
+	if r, ok := returnAction([]string{"404", "a"}); !ok || r.Status != 404 || r.Text != "a" {
+		t.Errorf("404 = %+v", r)
+	}
+}

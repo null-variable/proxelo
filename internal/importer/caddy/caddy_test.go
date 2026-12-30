@@ -1245,3 +1245,15 @@ func TestRetriesAndUnhealthy(t *testing.T) {
 		}
 	}
 }
+
+// 4294967496 is 200 in 32 bits: a status out of range must not wrap.
+func TestRespondStatusOutOfRange(t *testing.T) {
+	for _, status := range []string{"4294967496", "-1"} {
+		if r, ok := respond([]string{"a", status}); ok {
+			t.Errorf("%s = %+v", status, r)
+		}
+	}
+	if r, ok := respond([]string{"a", "404"}); !ok || r.Status != 404 || r.Text != "a" {
+		t.Errorf("404 = %+v", r)
+	}
+}

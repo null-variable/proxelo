@@ -262,7 +262,7 @@ func (a *api) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		a.auditAs(ctx, "anonymous", "auth.sso.failed", "", detail)
 		http.Redirect(w, r, "/?sso_error="+url.QueryEscape(why), http.StatusFound)
 	}
-	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: "/api/v1/auth/oidc/", MaxAge: -1, HttpOnly: true, SameSite: http.SameSiteLaxMode})
+	http.SetCookie(w, &http.Cookie{Name: oidcCookie, Path: "/api/v1/auth/oidc/", MaxAge: -1, HttpOnly: true, Secure: r.TLS != nil || a.secureCookies, SameSite: http.SameSiteLaxMode})
 	c, err := r.Cookie(oidcCookie)
 	if err != nil {
 		fail("sign-in expired; try again", nil)

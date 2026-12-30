@@ -1449,8 +1449,8 @@ func statuses(args []string) []uint32 {
 		if x, ok := strings.CutSuffix(a, "xx"); ok {
 			lo, hi = x+"00", x+"99"
 		}
-		n, err := strconv.Atoi(lo)
-		m, err2 := strconv.Atoi(hi)
+		n, err := strconv.ParseUint(lo, 10, 32)
+		m, err2 := strconv.ParseUint(hi, 10, 32)
 		if err != nil || err2 != nil || n < 300 || m > 599 {
 			return nil
 		}
@@ -2301,13 +2301,13 @@ func respond(a []string) (*model.ReturnAction, bool) {
 	switch len(a) {
 	case 0:
 	case 1:
-		if n, err := strconv.Atoi(a[0]); err == nil && len(a[0]) == 3 {
+		if n, err := strconv.ParseUint(a[0], 10, 32); err == nil && len(a[0]) == 3 {
 			ret.Status = uint32(n)
 		} else {
 			ret.Text = placeholders(a[0])
 		}
 	case 2:
-		n, err := strconv.Atoi(a[1])
+		n, err := strconv.ParseUint(a[1], 10, 32)
 		if err != nil {
 			return nil, false
 		}
@@ -2627,7 +2627,7 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 		case "fail_duration":
 			u.PassiveHealth.FailTimeout = first(e.Args)
 		case "max_fails":
-			if v, err := strconv.Atoi(first(e.Args)); err == nil {
+			if v, err := strconv.ParseUint(first(e.Args), 10, 32); err == nil {
 				f := uint32(v)
 				u.PassiveHealth.MaxFails = &f
 			} else {
@@ -2649,17 +2649,17 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 		case "health_body":
 			c.health(&u).Body = first(e.Args)
 		case "health_port":
-			if v, err := strconv.Atoi(first(e.Args)); err == nil {
+			if v, err := strconv.ParseUint(first(e.Args), 10, 32); err == nil {
 				c.health(&u).Port = uint32(v)
 			} else {
 				ok = false
 			}
 		case "health_fails":
-			if v, err := strconv.Atoi(first(e.Args)); err == nil {
+			if v, err := strconv.ParseUint(first(e.Args), 10, 32); err == nil {
 				c.health(&u).Fails = uint32(v)
 			}
 		case "health_passes":
-			if v, err := strconv.Atoi(first(e.Args)); err == nil {
+			if v, err := strconv.ParseUint(first(e.Args), 10, 32); err == nil {
 				c.health(&u).Passes = uint32(v)
 			}
 		case "health_headers":
@@ -2724,7 +2724,7 @@ func (c *converter) reverseProxy(s *siteState, d *Directive, args []string, r *m
 				unhealthy.statuses = e.Args
 			}
 		case "unhealthy_request_count":
-			if v, err := strconv.Atoi(first(e.Args)); err == nil && v > 0 {
+			if v, err := strconv.ParseUint(first(e.Args), 10, 32); err == nil && v > 0 {
 				u.CircuitBreaker = &model.CircuitBreaker{MaxRequests: uint32(v)}
 				n = "requests over the count get 503 rather than another target"
 			} else {
@@ -2930,7 +2930,7 @@ func (c *converter) transport(e *Directive, tls **model.UpstreamTLS, pa *model.P
 				*kaTimeout = first(t.Args)
 			}
 		case "keepalive_idle_conns", "keepalive_idle_conns_per_host":
-			if v, err := strconv.Atoi(first(t.Args)); err == nil && v >= 0 {
+			if v, err := strconv.ParseUint(first(t.Args), 10, 32); err == nil {
 				*idle = uint32(v)
 			} else {
 				ok = false
