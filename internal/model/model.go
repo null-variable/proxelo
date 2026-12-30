@@ -2369,10 +2369,13 @@ type ExternalProcessorPolicy struct {
 	SkipResponseHeaders bool `json:"skipResponseHeaders,omitempty"`
 	// Send bodies, whole. A larger one than maxBody gets 413, or 500 for a
 	// response.
-	RequestBody      bool `json:"requestBody,omitempty"`
-	ResponseBody     bool `json:"responseBody,omitempty"`
-	RequestTrailers  bool `json:"requestTrailers,omitempty"`
-	ResponseTrailers bool `json:"responseTrailers,omitempty"`
+	RequestBody  bool `json:"requestBody,omitempty"`
+	ResponseBody bool `json:"responseBody,omitempty"`
+	// Send the bodies in pieces as they arrive instead, of any length.
+	StreamRequestBody  bool `json:"streamRequestBody,omitempty"`
+	StreamResponseBody bool `json:"streamResponseBody,omitempty"`
+	RequestTrailers    bool `json:"requestTrailers,omitempty"`
+	ResponseTrailers   bool `json:"responseTrailers,omitempty"`
 	// "1m" by default.
 	MaxBody string `json:"maxBody,omitempty"`
 	// What the service may change. By default everything but the host, the
@@ -2431,6 +2434,8 @@ type ProcessingMode struct {
 	SkipResponseHeaders bool `json:"skipResponseHeaders,omitempty"`
 	RequestBody         bool `json:"requestBody,omitempty"`
 	ResponseBody        bool `json:"responseBody,omitempty"`
+	StreamRequestBody   bool `json:"streamRequestBody,omitempty"`
+	StreamResponseBody  bool `json:"streamResponseBody,omitempty"`
 	RequestTrailers     bool `json:"requestTrailers,omitempty"`
 	ResponseTrailers    bool `json:"responseTrailers,omitempty"`
 }

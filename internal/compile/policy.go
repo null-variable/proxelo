@@ -676,11 +676,18 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 				AllowExpression: r.AllowExpression, DisallowExpression: r.DisallowExpression, DisallowIsError: r.DisallowIsError,
 			}
 		}
+		bodyMode := func(stream bool) snapshotv1.ExternalProcessor_BodyMode {
+			if stream {
+				return snapshotv1.ExternalProcessor_BODY_MODE_STREAMED
+			}
+			return snapshotv1.ExternalProcessor_BODY_MODE_UNSPECIFIED
+		}
 		var modes []*snapshotv1.ExternalProcessor_Mode
 		for _, m := range e.AllowedModes {
 			modes = append(modes, &snapshotv1.ExternalProcessor_Mode{
 				SkipRequestHeaders: m.SkipRequestHeaders, SkipResponseHeaders: m.SkipResponseHeaders,
 				RequestBody: m.RequestBody, ResponseBody: m.ResponseBody,
+				RequestBodyMode: bodyMode(m.StreamRequestBody), ResponseBodyMode: bodyMode(m.StreamResponseBody),
 				RequestTrailers: m.RequestTrailers, ResponseTrailers: m.ResponseTrailers,
 			})
 		}
@@ -689,6 +696,7 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 			RequestBody: e.RequestBody, ResponseBody: e.ResponseBody, MaxBody: size(e.MaxBody),
 			External: &snapshotv1.ExternalProcessor{
 				Upstream: ui, SkipRequestHeaders: e.SkipRequestHeaders, SkipResponseHeaders: e.SkipResponseHeaders,
+				RequestBodyMode: bodyMode(e.StreamRequestBody), ResponseBodyMode: bodyMode(e.StreamResponseBody),
 				RequestTrailers: e.RequestTrailers, ResponseTrailers: e.ResponseTrailers, StatusOnError: e.StatusOnError,
 				MutationRules: rules, ForwardHeaders: e.ForwardHeaders, WithheldHeaders: e.WithheldHeaders,
 				RequestAttributes: attributes(e.RequestAttributes), ResponseAttributes: attributes(e.ResponseAttributes),

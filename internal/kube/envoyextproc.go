@@ -56,6 +56,7 @@ func (b *builder) envoyExtProc(conf map[string]any, clusters map[string]envoyAdd
 	}
 	p.SkipRequestHeaders, p.SkipResponseHeaders = mode.SkipRequestHeaders, mode.SkipResponseHeaders
 	p.RequestBody, p.ResponseBody = mode.RequestBody, mode.ResponseBody
+	p.StreamRequestBody, p.StreamResponseBody = mode.StreamRequestBody, mode.StreamResponseBody
 	p.RequestTrailers, p.ResponseTrailers = mode.RequestTrailers, mode.ResponseTrailers
 	if p.SkipRequestHeaders && p.SkipResponseHeaders && !p.RequestBody && !p.ResponseBody && !p.RequestTrailers && !p.ResponseTrailers {
 		return nil, nil
@@ -126,6 +127,17 @@ type extProcMode struct {
 
 func (c extProcMode) mode() (model.ProcessingMode, error) {
 	var out model.ProcessingMode
+	for _, m := range []struct {
+		value        *string
+		stream, body *bool
+	}{
+		{&c.RequestBody, &out.StreamRequestBody, &out.RequestBody},
+		{&c.ResponseBody, &out.StreamResponseBody, &out.ResponseBody},
+	} {
+		if *m.value == "STREAMED" {
+			*m.stream, *m.value = true, "BUFFERED"
+		}
+	}
 	for _, m := range []struct {
 		name, value, on, off string
 		out                  *bool
