@@ -3,6 +3,7 @@ package kube
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"regexp"
 	"time"
 
@@ -113,6 +114,26 @@ func (b *builder) envoyExtProc(conf map[string]any, clusters map[string]envoyAdd
 		return fail(err)
 	}
 	return p, nil
+}
+
+// extProcOnRoute is the filter's configuration with what the route's
+// ExtProcPerRoute overrides, nil when that disables the filter. With an error
+// it is the filter's own.
+func extProcOnRoute(conf, route map[string]any) (map[string]any, error) {
+	fail := func(err error) (map[string]any, error) { return conf, fmt.Errorf("ExtProcPerRoute: %w", err) }
+	if err := only(route, "disabled", "overrides"); err != nil {
+		return fail(err)
+	}
+	if route["disabled"] == true {
+		return nil, nil
+	}
+	overrides, _ := route["overrides"].(map[string]any)
+	if err := only(overrides, "processing_mode", "grpc_service", "failure_mode_allow"); err != nil {
+		return fail(fmt.Errorf("overrides: %w", err))
+	}
+	out := maps.Clone(conf)
+	maps.Copy(out, overrides)
+	return out, nil
 }
 
 // extProcMode is a ProcessingMode.

@@ -59,6 +59,7 @@ const (
 	transcoderType   = "envoy.extensions.filters.http.grpc_json_transcoder.v3.GrpcJsonTranscoder"
 	basicAuthType    = "envoy.extensions.filters.http.basic_auth.v3.BasicAuth"
 	extProcType      = "envoy.extensions.filters.http.ext_proc.v3.ExternalProcessor"
+	extProcRouteType = "envoy.extensions.filters.http.ext_proc.v3.ExtProcPerRoute"
 	wasmFilterType   = "envoy.extensions.filters.http.wasm.v3.Wasm"
 	jwtFilterType    = "envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication"
 	rbacFilterType   = "envoy.extensions.filters.http.rbac.v3.RBAC"
@@ -225,7 +226,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 		guard bool
 	}
 	var scripts []script
-	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeSession, routeBandwidth, routeCustom map[string]any
+	var routeKeys, routeToMetadata, routeSetMetadata, routeJSONMetadata, routeSession, routeBandwidth, routeCustom, routeExtProc map[string]any
 	tagged := false
 	type bandwidth struct {
 		from *envoyFilter
@@ -338,6 +339,8 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 							routeBandwidth = conf
 						case customResponseType:
 							routeCustom = conf
+						case extProcRouteType:
+							routeExtProc = conf
 						case corsPolicyType:
 							c, err := envoyCORS(conf)
 							warn(err)
@@ -458,9 +461,13 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 			}
 		case extProcType:
 			var p *model.ExternalProcessorPolicy
-			if p, err = b.envoyExtProc(e.conf, clusters, g.Metadata.Namespace); p != nil {
+			var conf map[string]any
+			if conf, err = extProcOnRoute(e.conf, routeExtProc); err == nil && conf != nil {
+				p, err = b.envoyExtProc(conf, clusters, g.Metadata.Namespace)
+			}
+			if p != nil {
 				scripts = append(scripts, script{from: e.from, process: p})
-			} else if err != nil && e.conf["failure_mode_allow"] != true {
+			} else if err != nil && conf["failure_mode_allow"] != true {
 				authDeny = true
 			}
 		case faultFilterType:

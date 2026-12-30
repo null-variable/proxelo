@@ -81,3 +81,50 @@ func TestEnvoyExtProc(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvoyExtProcOnRoute(t *testing.T) {
+	const cluster = `"grpc_service":{"envoy_grpc":{"cluster_name":"outbound|80||api.shop.svc.cluster.local"}}`
+	for _, c := range []struct {
+		filter, route string
+		want          *model.ExternalProcessorPolicy
+		problem       string
+		deny          bool
+	}{
+		{cluster, `"disabled":true`, nil, "", false},
+		{cluster + `,"message_timeout":"1s","processing_mode":{"request_body_mode":"BUFFERED"}`,
+			`"overrides":{"failure_mode_allow":true,"processing_mode":{"response_body_mode":"STREAMED"}}`,
+			&model.ExternalProcessorPolicy{Timeout: "1000ms", FailOpen: true, ResponseBody: true, StreamResponseBody: true}, "", false},
+		// The filter's own service may be missing.
+		{`"message_timeout":"1s"`, `"overrides":{` + cluster + `}`, &model.ExternalProcessorPolicy{Timeout: "1000ms"}, "", false},
+		{cluster, `"overrides":{"metadata_options":{}}`, nil, "ExtProcPerRoute: overrides: ", true},
+		{cluster + `,"failure_mode_allow":true`, `"overrides":{"metadata_options":{}}`, nil, "metadata_options", false},
+		{cluster + `,"failure_mode_allow":true`, `"overrides":{"failure_mode_allow":false,"processing_mode":{"request_body_mode":"X"}}`,
+			nil, "request_body_mode X", true},
+	} {
+		b, g, svc := envoyBuilder(t, envoyHTTPFilter(extProcType, ","+c.filter)+
+			`,{"applyTo":"HTTP_ROUTE","patch":{"operation":"MERGE","value":{"typed_per_filter_config":{"envoy.filters.http.ext_proc":{"@type":"type.googleapis.com/`+
+			extProcRouteType+`",`+c.route+`}}}}}`)
+		var got *model.ExternalProcessorPolicy
+		deny := false
+		for _, id := range b.envoyFilters(g, svc, 80).policies {
+			switch p := b.policies[id].Spec; p.Type {
+			case model.PolicyExternalProcessor:
+				got = p.ExternalProcessor
+			case model.PolicyAuthorization:
+				deny = true
+			}
+		}
+		if got != nil {
+			if b.upstreams[got.Upstream] == nil {
+				t.Errorf("%s: no upstream %q", c.route, got.Upstream)
+			}
+			got.Upstream = ""
+		}
+		if !reflect.DeepEqual(got, c.want) || deny != c.deny {
+			t.Errorf("%s: %+v, deny %v", c.route, got, deny)
+		}
+		if p := b.efProblems["shop/f"]; (p == "") != (c.problem == "") || !strings.Contains(p, c.problem) {
+			t.Errorf("%s: problem %q", c.route, p)
+		}
+	}
+}
