@@ -199,6 +199,10 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		out.SourceNamespace = s.Spec.SourceNamespace
 		out.Head = requestHead(s.Spec.RequestHead)
 		out.LocalReplies = localReplies(s.Spec.LocalReplies)
+		if p := s.Spec.ProxyStatus; p != nil {
+			out.ProxyStatus = &snapshotv1.ProxyStatus{Name: p.Name, NoDetails: p.NoDetails, NoFlags: p.NoFlags,
+				RecommendedStatus: p.RecommendedStatus}
+		}
 		if len(s.Spec.Destinations) > 0 {
 			for i, id := range s.Spec.Listeners {
 				if li, ok := listeners.pos[id]; ok && !listeners.items[li].Spec.ProxyProtocol {

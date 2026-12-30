@@ -406,6 +406,9 @@ type SiteSpec struct {
 	RequestHead *RequestHead `json:"requestHead,omitempty"`
 	// Changes to the responses the proxy makes itself.
 	LocalReplies *LocalReplies `json:"localReplies,omitempty"`
+	// Adds a Proxy-Status header (RFC 9209) to the responses the proxy makes
+	// because a request failed. Nil: none.
+	ProxyStatus *ProxyStatus `json:"proxyStatus,omitempty"`
 	// Route IDs in display order. Matching priority does not depend on it.
 	Routes []string `json:"routes,omitempty"`
 	// Server-level rewrites, run before a route is chosen.

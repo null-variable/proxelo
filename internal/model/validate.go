@@ -2132,6 +2132,7 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	}
 	s.RequestHead.validate(es, "spec.requestHead")
 	s.LocalReplies.validate(es, "spec.localReplies")
+	s.ProxyStatus.validate(es, "spec.proxyStatus")
 	checkIDs(es, "spec.routes", s.Routes)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)
 	checkNoIfRoutes(es, "spec.rewrite", s.Rewrite)
