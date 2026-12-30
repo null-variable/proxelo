@@ -702,6 +702,7 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 				RequestAttributes: attributes(e.RequestAttributes), ResponseAttributes: attributes(e.ResponseAttributes),
 				MaxTimeoutMs: millis(e.MaxTimeout), DisableImmediateResponse: e.DisableImmediateResponse,
 				AllowModeOverride: e.AllowModeOverride, AllowedModes: modes,
+				ForwardMetadata: e.ForwardMetadata, ReceiveMetadata: e.ReceiveMetadata,
 			},
 		}
 	}

@@ -19,7 +19,7 @@ func (b *builder) envoyExtProc(conf map[string]any, clusters map[string]envoyAdd
 	if err := only(conf, "grpc_service", "failure_mode_allow", "processing_mode", "message_timeout", "stat_prefix",
 		"status_on_error", "disable_clear_route_cache", "route_cache_action", "deferred_close_timeout", "mutation_rules",
 		"forward_rules", "request_attributes", "response_attributes", "max_message_timeout", "disable_immediate_response",
-		"allow_mode_override", "allowed_override_modes"); err != nil {
+		"allow_mode_override", "allowed_override_modes", "metadata_options"); err != nil {
 		return fail(err)
 	}
 	service, _ := conf["grpc_service"].(map[string]any)
@@ -107,6 +107,10 @@ func (b *builder) envoyExtProc(conf map[string]any, clusters map[string]envoyAdd
 	if p.ResponseAttributes, err = extProcAttributes(c.Response, true); err != nil {
 		return fail(fmt.Errorf("response_attributes: %w", err))
 	}
+	options, _ := conf["metadata_options"].(map[string]any)
+	if p.ForwardMetadata, p.ReceiveMetadata, err = extProcMetadata(options); err != nil {
+		return fail(fmt.Errorf("metadata_options: %w", err))
+	}
 	if c.GRPC.Envoy.Cluster == "" {
 		return fail(fmt.Errorf("grpc_service needs envoy_grpc with a cluster_name"))
 	}
@@ -128,12 +132,45 @@ func extProcOnRoute(conf, route map[string]any) (map[string]any, error) {
 		return nil, nil
 	}
 	overrides, _ := route["overrides"].(map[string]any)
-	if err := only(overrides, "processing_mode", "grpc_service", "failure_mode_allow"); err != nil {
+	if err := only(overrides, "processing_mode", "grpc_service", "failure_mode_allow", "metadata_options"); err != nil {
 		return fail(fmt.Errorf("overrides: %w", err))
 	}
 	out := maps.Clone(conf)
 	maps.Copy(out, overrides)
+	// Each list of namespaces is overridden by itself.
+	if own, ok := conf["metadata_options"].(map[string]any); ok {
+		options := maps.Clone(own)
+		if o, ok := overrides["metadata_options"].(map[string]any); ok {
+			maps.Copy(options, o)
+		}
+		out["metadata_options"] = options
+	}
 	return out, nil
+}
+
+// extProcMetadata reads MetadataOptions. Filters here have no typed metadata
+// and clusters none at all.
+func extProcMetadata(options map[string]any) (forward, receive []string, err error) {
+	if err := only(options, "forwarding_namespaces", "receiving_namespaces"); err != nil {
+		return nil, nil, err
+	}
+	for _, f := range []struct {
+		name string
+		out  *[]string
+	}{{"forwarding_namespaces", &forward}, {"receiving_namespaces", &receive}} {
+		l, _ := options[f.name].(map[string]any)
+		if err := only(l, "untyped"); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", f.name, err)
+		}
+		var c struct {
+			Untyped []string `json:"untyped"`
+		}
+		if err := decode(l, &c); err != nil {
+			return nil, nil, fmt.Errorf("%s: %w", f.name, err)
+		}
+		*f.out = c.Untyped
+	}
+	return forward, receive, nil
 }
 
 // extProcMode is a ProcessingMode.

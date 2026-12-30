@@ -53,6 +53,9 @@ func TestEnvoyExtProc(t *testing.T) {
 				AllowAllRouting: true, DisallowIsError: true, DisallowExpression: "^(?:x-no-.*)$"}}, "", false},
 		{service + `,"mutation_rules":{"allow_expression":{"regex":"("}}`, nil, "mutation_rules: allow_expression", true},
 		{service + `,"observability_mode":true`, nil, "observability_mode", true},
+		{service + `,"metadata_options":{"forwarding_namespaces":{"untyped":["envoy.lb"]}}`,
+			&model.ExternalProcessorPolicy{Timeout: "200ms", ForwardMetadata: []string{"envoy.lb"}}, "", false},
+		{service + `,"metadata_options":{"cluster_metadata_forwarding_namespaces":{}}`, nil, "metadata_options: ", true},
 		{service + `,"status_on_error":{"code":200}`, nil, "statusOnError", true},
 		{"", nil, "cluster_name", true},
 	} {
@@ -96,8 +99,12 @@ func TestEnvoyExtProcOnRoute(t *testing.T) {
 			&model.ExternalProcessorPolicy{Timeout: "1000ms", FailOpen: true, ResponseBody: true, StreamResponseBody: true}, "", false},
 		// The filter's own service may be missing.
 		{`"message_timeout":"1s"`, `"overrides":{` + cluster + `}`, &model.ExternalProcessorPolicy{Timeout: "1000ms"}, "", false},
-		{cluster, `"overrides":{"metadata_options":{}}`, nil, "ExtProcPerRoute: overrides: ", true},
-		{cluster + `,"failure_mode_allow":true`, `"overrides":{"metadata_options":{}}`, nil, "metadata_options", false},
+		{cluster + `,"metadata_options":{"forwarding_namespaces":{"untyped":["a"]},"receiving_namespaces":{"untyped":["b"]}}`,
+			`"overrides":{"metadata_options":{"receiving_namespaces":{"untyped":["c","d"]}}}`,
+			&model.ExternalProcessorPolicy{Timeout: "200ms", ForwardMetadata: []string{"a"}, ReceiveMetadata: []string{"c", "d"}}, "", false},
+		{cluster, `"overrides":{"metadata_options":{"forwarding_namespaces":{"typed":["a"]}}}`, nil, "metadata_options: forwarding_namespaces: ", true},
+		{cluster, `"overrides":{"emit_client_span":true}`, nil, "ExtProcPerRoute: overrides: ", true},
+		{cluster + `,"failure_mode_allow":true`, `"overrides":{"emit_client_span":true}`, nil, "emit_client_span", false},
 		{cluster + `,"failure_mode_allow":true`, `"overrides":{"failure_mode_allow":false,"processing_mode":{"request_body_mode":"X"}}`,
 			nil, "request_body_mode X", true},
 	} {

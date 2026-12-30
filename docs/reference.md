@@ -855,10 +855,13 @@ How Kubernetes objects map to Proxelo:
     held back to measure it),
     `ext_proc` (`envoy_grpc` only; bodies `NONE`, `STREAMED` or `BUFFERED`,
     also in mode overrides, attributes of the request, the connection's
-    addresses and the response's code and headers, and no metadata or
+    addresses and the response's code and headers, untyped metadata of the
+    filters but not of clusters, where metadata in an answer about a piece of a
+    `STREAMED` body may not reach the other filters, and no
     `observability_mode`; of a route's own settings `disabled`,
-    `processing_mode`, `grpc_service` and `failure_mode_allow`; refuses every
-    request when it cannot be converted, unless `failure_mode_allow`),
+    `processing_mode`, `grpc_service`, `failure_mode_allow` and
+    `metadata_options`; refuses every request when it cannot be converted,
+    unless `failure_mode_allow`),
     `grpc_json_transcoder` (for gRPC ports; `proto_descriptor_bin` only, and
     `reject_unknown_method` and `reject_unknown_query_parameters` only
     together unless unknown parameters are ignored),

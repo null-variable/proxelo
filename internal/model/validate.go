@@ -947,9 +947,10 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 		for _, f := range []struct {
 			name string
 			l    []string
-		}{{"forwardHeaders", e.ForwardHeaders}, {"withheldHeaders", e.WithheldHeaders}} {
-			for i, re := range f.l {
-				if re == "" {
+		}{{"forwardHeaders", e.ForwardHeaders}, {"withheldHeaders", e.WithheldHeaders},
+			{"forwardMetadata", e.ForwardMetadata}, {"receiveMetadata", e.ReceiveMetadata}} {
+			for i, v := range f.l {
+				if v == "" {
 					es.add(fmt.Sprintf("spec.externalProcessor.%s[%d]", f.name, i), "must not be empty")
 				}
 			}
