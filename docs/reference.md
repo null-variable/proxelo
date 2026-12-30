@@ -945,7 +945,10 @@ How Kubernetes objects map to Proxelo:
     `buffer` limits bodies. Its `access_log` has a line for each connection to
     the Service when it ends (no `filter`; no byte counts on HTTP ports). What
     Envoy refuses on a waypoint's listener, such as `socket_options`, gives an
-    Event. `ratelimit`
+    Event. A `LISTENER_FILTER` patch may add `local_ratelimit`, one bucket per
+    proxy for the connections to all its Services. A `FILTER_CHAIN` patch may
+    merge `metadata` and `transport_socket_connect_timeout`, which change
+    nothing here. `ratelimit`
     asks a cluster of istiod's (`outbound|8081||ratelimit.default.svc.cluster.local`)
     or one a `CLUSTER` patch adds, with endpoints of priority 0 and 1
     and `ROUND_ROBIN`, `LEAST_REQUEST` or `RANDOM` between several (`RING_HASH`

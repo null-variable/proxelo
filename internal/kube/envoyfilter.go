@@ -36,6 +36,7 @@ const (
 	connRateType       = "envoy.extensions.filters.network.local_ratelimit.v3.LocalRateLimit"
 	connRBACType       = "envoy.extensions.filters.network.rbac.v3.RBAC"
 	connBandwidthType  = "envoy.extensions.filters.network.tcp_bandwidth_limit.v3.TcpBandwidthLimit"
+	listenerRateType   = "envoy.extensions.filters.listener.local_ratelimit.v3.LocalRateLimit"
 	directResponseType = "envoy.extensions.filters.network.direct_response.v3.Config"
 	routerFilter       = "envoy.filters.http.router"
 	hcmType            = "envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager"
@@ -80,9 +81,11 @@ type envoyPatch struct {
 		Context  string          `json:"context,omitempty"`
 		Proxy    json.RawMessage `json:"proxy,omitempty"`
 		Listener *struct {
-			Name        string `json:"name,omitempty"`
-			PortNumber  uint32 `json:"portNumber,omitempty"`
-			FilterChain *struct {
+			Name       string `json:"name,omitempty"`
+			PortNumber uint32 `json:"portNumber,omitempty"`
+			// The name of a listener filter.
+			ListenerFilter string `json:"listenerFilter,omitempty"`
+			FilterChain    *struct {
 				Name                 string `json:"name,omitempty"`
 				SNI                  string `json:"sni,omitempty"`
 				TransportProtocol    string `json:"transportProtocol,omitempty"`
@@ -271,7 +274,7 @@ func (b *builder) envoyFilters(g *gateway, svc service, port int32) envoyResult 
 	for _, f := range fs {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
-			if p.inserts() || p.ApplyTo == "LISTENER" {
+			if p.connections() {
 				// envoyConnPolicies reads it.
 				continue
 			}
@@ -780,6 +783,11 @@ func (p *envoyPatch) inserts() bool {
 	return p.ApplyTo == "NETWORK_FILTER" && (op == "INSERT_FIRST" || op == "INSERT_BEFORE")
 }
 
+// connections reports whether p is about connections, not requests.
+func (p *envoyPatch) connections() bool {
+	return p.inserts() || p.ApplyTo == "LISTENER" || p.ApplyTo == "LISTENER_FILTER" || p.ApplyTo == "FILTER_CHAIN"
+}
+
 // envoyConn is what network filters make of the connections to a port.
 type envoyConn struct {
 	policies []string
@@ -795,14 +803,15 @@ func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bo
 	for _, f := range b.envoyFiltersOf(g, svc) {
 		for i := range f.Spec.ConfigPatches {
 			p := &f.Spec.ConfigPatches[i]
-			if !p.inserts() && p.ApplyTo != "LISTENER" {
+			if !p.connections() {
 				continue
 			}
 			on, err := p.matches(svc, port, http)
 			var c envoyNetwork
 			if err == nil && on {
 				value, _ := snakeKeys(p.Patch.Value).(map[string]any)
-				if p.ApplyTo == "LISTENER" {
+				switch p.ApplyTo {
+				case "LISTENER":
 					c, err = b.envoyListener(value, func(msg string) {
 						b.warnEnvoy(f, fmt.Sprintf("configPatches[%d]: listener: access_log: %s", i, msg))
 					})
@@ -811,7 +820,13 @@ func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bo
 							return b.policies[id].Spec.Type == model.PolicyAccessLog
 						})
 					}
-				} else {
+				case "LISTENER_FILTER":
+					c, err = envoyListenerFilter(value)
+					// One bucket for the connections to every port.
+					c.share = fmt.Sprintf("\x00listener/%s/%s/%d", f.Metadata.Namespace, f.Metadata.Name, i)
+				case "FILTER_CHAIN":
+					err = envoyFilterChain(value)
+				default:
 					c, err = envoyNetworkFilter(value, http)
 				}
 			}
@@ -881,6 +896,38 @@ func (b *builder) envoyListener(value map[string]any, warn func(string)) (envoyN
 	}
 	out.specs = logs
 	return out, nil
+}
+
+// envoyListenerFilter converts a filter added to a waypoint's listener.
+func envoyListenerFilter(value map[string]any) (envoyNetwork, error) {
+	var out envoyNetwork
+	if err := only(value, "name", "typed_config"); err != nil {
+		return out, fmt.Errorf("listener filter: %w", err)
+	}
+	typ, conf := typedConfig(value["typed_config"])
+	if typ != listenerRateType {
+		return out, fmt.Errorf("listener filter %q is not supported", typ)
+	}
+	if err := only(conf, "stat_prefix", "token_bucket", "runtime_enabled"); err != nil {
+		return out, fmt.Errorf("listener filter local_ratelimit: %w", err)
+	}
+	r, _, err := envoyConnRate(conf)
+	if err != nil {
+		return out, fmt.Errorf("listener filter local_ratelimit: %w", err)
+	}
+	if r != nil {
+		out.specs = []model.PolicySpec{{Type: model.PolicyRateLimit, RateLimit: r}}
+	}
+	return out, nil
+}
+
+// envoyFilterChain checks what a patch merges into the filter chain of a port.
+// Neither of the fields it lets pass has anything to change here.
+func envoyFilterChain(value map[string]any) error {
+	if err := only(value, "metadata", "transport_socket_connect_timeout"); err != nil {
+		return fmt.Errorf("filter chain: %w", err)
+	}
+	return nil
 }
 
 // envoyNetwork is a converted network filter; without any of it, one that
@@ -1115,9 +1162,34 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 			return false, fmt.Errorf("operation %s of LISTENER is not supported", op)
 		}
 		return true, nil
-	case "HTTP_FILTER", "NETWORK_FILTER":
-		if p.ApplyTo == "NETWORK_FILTER" && !p.inserts() && op != "MERGE" && op != "MERGE_AND_REPLACE_LIST" {
-			return false, fmt.Errorf("operation %s of NETWORK_FILTER is not supported", op)
+	case "LISTENER_FILTER":
+		at := ""
+		if l := m.Listener; l != nil {
+			if l.Name != "" && l.Name != waypointListener {
+				return false, nil
+			}
+			if l.PortNumber != 0 {
+				return false, errListenerPort
+			}
+			at = l.ListenerFilter
+		}
+		switch op {
+		case "ADD", "INSERT_FIRST":
+			return true, nil
+		case "INSERT_BEFORE", "INSERT_AFTER":
+			// Next to one that is not there istiod inserts nothing.
+			switch at {
+			case "", "envoy.filters.listener.original_dst", "envoy.filters.listener.http_inspector":
+				return true, nil
+			case "envoy.filters.listener.tls_inspector":
+				return false, fmt.Errorf("a listenerFilter match of the TLS inspector is not supported")
+			}
+			return false, nil
+		}
+		return false, fmt.Errorf("operation %s of LISTENER_FILTER is not supported", op)
+	case "HTTP_FILTER", "NETWORK_FILTER", "FILTER_CHAIN":
+		if p.ApplyTo != "HTTP_FILTER" && !p.inserts() && op != "MERGE" && op != "MERGE_AND_REPLACE_LIST" {
+			return false, fmt.Errorf("operation %s of %s is not supported", op, p.ApplyTo)
 		}
 		if l := m.Listener; l != nil {
 			if l.Name != "" && l.Name != waypointListener {
@@ -1133,7 +1205,8 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 				if c.Name != "" && c.Name != fmt.Sprintf("inbound-vip|%d|%s|%s.%s.svc.cluster.local", port, protocol, svc.Metadata.Name, svc.Metadata.Namespace) {
 					return false, nil
 				}
-				if c.Filter != nil && c.Filter.Name != "" && c.Filter.Name != last {
+				// istiod does not look at the filter for a patch of the chain.
+				if p.ApplyTo != "FILTER_CHAIN" && c.Filter != nil && c.Filter.Name != "" && c.Filter.Name != last {
 					return false, nil
 				}
 			}
