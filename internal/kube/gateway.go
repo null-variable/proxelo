@@ -281,7 +281,9 @@ func (b *builder) gatewayListener(g *gateway, set *listenerSet, ls gatewayListen
 		if lr.conflict = taken.claim(ls); !lr.conflict.ok() {
 			return lr, a, false
 		}
-		a.l, lr.accepted = b.waypointListener(g, ls)
+		if a.l, lr.accepted = b.waypointListener(g, ls); lr.accepted.ok() {
+			lr.programmed = b.waypointBinding(g, ls.Port)
+		}
 		return lr, a, lr.accepted.ok()
 	}
 	supported, known := protocolKinds[ls.Protocol]

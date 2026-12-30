@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -679,6 +680,12 @@ func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, t
 		}
 		if static, _ := staticAddresses(&g); prog.ok() && len(static) > 0 {
 			prog = unbound(static, st.Addresses)
+		}
+		if prog.ok() && isWaypoint(&g) {
+			// kubectl get shows this condition, not the listener's.
+			for _, l := range r.listeners {
+				prog = cmp.Or(prog, l.programmed)
+			}
 		}
 		programmed[g.Metadata.key()] = prog
 		st.Conditions = []condition{

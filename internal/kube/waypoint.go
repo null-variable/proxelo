@@ -90,6 +90,28 @@ func (b *builder) waypointListener(g *gateway, ls gatewayListener) (*model.Liste
 	return l, problem{}
 }
 
+// inboundBindingAnnotation tells istiod, and so ztunnel, where in the pod a
+// waypoint takes its connections.
+const inboundBindingAnnotation = "ambient.istio.io/waypoint-inbound-binding"
+
+// waypointBinding is the problem of a waypoint whose listener on port ztunnel
+// does not find. As in istiod the Gateway's annotation goes before that of its
+// class. Without a port in it ztunnel connects to the Service's.
+func (b *builder) waypointBinding(g *gateway, port int32) problem {
+	got, ok := g.Metadata.Annotations[inboundBindingAnnotation]
+	if !ok {
+		for _, c := range b.w.gatewayClasses {
+			if c.Metadata.Name == g.Spec.GatewayClassName {
+				got = c.Metadata.Annotations[inboundBindingAnnotation]
+			}
+		}
+	}
+	if want := fmt.Sprintf("PROXY/%d", port); got != want {
+		return problem{"Invalid", fmt.Sprintf("ztunnel does not connect to this listener: the Gateway needs the annotation %s: %s, not %q", inboundBindingAnnotation, want, got)}
+	}
+	return problem{}
+}
+
 // meshHead is how waypoint g reads request heads: as Envoy, not nginx, with
 // any name HTTP allows and up to 60 KiB, in one header too. Paths are
 // normalized as the mesh's configuration says. What a client says of its

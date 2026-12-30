@@ -167,6 +167,37 @@ func TestWaypointShared(t *testing.T) {
 	}
 }
 
+// TestWaypointBinding: a listener that ztunnel does not find is no working one.
+func TestWaypointBinding(t *testing.T) {
+	ptr := func(s string) *string { return &s }
+	for _, c := range []struct {
+		gateway, class *string
+		ok             bool
+	}{
+		{ptr("PROXY/15088"), nil, true},
+		{nil, ptr("PROXY/15088"), true},
+		{ptr("PROXY/15088"), ptr("NONE"), true},
+		{nil, nil, false},
+		{ptr("PROXY"), ptr("PROXY/15088"), false},
+		{ptr("PROXY/15008"), nil, false},
+		{ptr("NONE/15088"), nil, false},
+	} {
+		notes := func(v *string) map[string]string {
+			if v == nil {
+				return nil
+			}
+			return map[string]string{inboundBindingAnnotation: *v}
+		}
+		g, gc := &gateway{}, gatewayClass{}
+		g.Spec.GatewayClassName, gc.Metadata.Name = "proxelo", "proxelo"
+		g.Metadata.Annotations, gc.Metadata.Annotations = notes(c.gateway), notes(c.class)
+		b := &builder{w: &world{gatewayClasses: []gatewayClass{gc}}}
+		if p := b.waypointBinding(g, 15088); p.ok() != c.ok {
+			t.Errorf("%v, %v: %+v", g.Metadata.Annotations, gc.Metadata.Annotations, p)
+		}
+	}
+}
+
 // TestMeshConnectTimeout: the mesh's, unless a DestinationRule has its own.
 func TestMeshConnectTimeout(t *testing.T) {
 	for conf, want := range map[string]string{
