@@ -1282,7 +1282,15 @@ func (b *builder) proxyTo(bs []backend, grpc bool, o proxyOpts, source string) (
 	if h2 {
 		return model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: *pa, Web: grpc}}, problem{}
 	}
+	pa.Buffering = unbuffered()
 	return model.Action{Type: model.ActionProxy, Proxy: pa}, problem{}
+}
+
+// unbuffered has responses go on as they arrive, as other gateways do: one
+// that takes its time, such as server-sent events, would wait here otherwise.
+func unbuffered() *model.ProxyBuffering {
+	off := false
+	return &model.ProxyBuffering{Response: &off}
 }
 
 // proxyOpts are a rule's settings of the requests to its backends.
