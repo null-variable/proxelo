@@ -86,6 +86,7 @@ type telemetryTag struct {
 
 // meshConfig is what of istiod's configuration paths, logs and traces need.
 type meshConfig struct {
+	TrustDomain       string `json:"trustDomain"`
 	PathNormalization struct {
 		Normalization string `json:"normalization"`
 	} `json:"pathNormalization"`

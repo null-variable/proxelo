@@ -880,6 +880,10 @@ How Kubernetes objects map to Proxelo:
     `pathNormalization` by default), `generate_request_id` (on unless istiod's
     `proxyHeaders` turn it off), `always_set_request_id_in_response`,
     `strip_matching_host_port`, `strip_any_host_port`, `strip_trailing_host_dot`,
+    `forward_client_cert_details` (`X-Forwarded-Client-Cert` is dropped but for
+    `ALWAYS_FORWARD_ONLY`; the Gateway's annotation
+    `ambient.istio.io/xfcc-include-client-identity: "true"` puts the client's
+    identity there instead, as in Istio),
     `append_x_forwarded_port`, `use_remote_address`, `xff_num_trusted_hops`,
     `skip_xff_append`, `original_ip_detection_extensions` (one `xff`; without
     any of these the last address of `X-Forwarded-For` is the client that

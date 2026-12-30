@@ -4814,9 +4814,17 @@
           "type": "string",
           "description": "First read buffer, a size such as \"1k\". Empty: 1k."
         },
+        "dropForwardedClientCert": {
+          "type": "boolean",
+          "description": "Drops the X-Forwarded-Client-Cert headers of requests, which clients can make up, before logs, policies and upstreams see them."
+        },
         "escapedSlashes": {
           "type": "string",
           "description": "What becomes of %2F and %5C in the request's path, before the other two. Empty: they stay. \"decode\": they are decoded. \"redirect\": the client gets 307 to the path with them decoded, or 400 for gRPC. \"reject\": 400."
+        },
+        "forwardedClientCertBy": {
+          "type": "string",
+          "description": "Replaces them with \"By=<this>;URI=<the identity ztunnel tells of the client>\", such as spiffe://cluster.local/ns/shop/sa/waypoint."
         },
         "generateRequestId": {
           "type": "boolean",
@@ -4890,6 +4898,8 @@
         "mergeTargetSlashes",
         "escapedSlashes",
         "generateRequestId",
+        "dropForwardedClientCert",
+        "forwardedClientCertBy",
         "stripHostDot",
         "stripHostPort",
         "requestTimeout",

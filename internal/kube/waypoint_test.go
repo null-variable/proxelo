@@ -2,6 +2,7 @@ package kube
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"reflect"
 	"slices"
@@ -176,8 +177,34 @@ func TestMeshRequestID(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := (&builder{w: &world{mesh: m}}).meshHead().GenerateRequestID; got != want {
+		if got := (&builder{w: &world{mesh: m}}).meshHead(nil).GenerateRequestID; got != want {
 			t.Errorf("%s: %v", conf, got)
+		}
+	}
+}
+
+// TestMeshClientCert: clients cannot say what their certificate is; the
+// waypoint tells their identity when its Gateway asks for it.
+func TestMeshClientCert(t *testing.T) {
+	for _, c := range []struct{ gateway, mesh, by string }{
+		{`{}`, `{}`, ""},
+		{`{"metadata":{"annotations":{"` + clientIdentityAnnotation + `":"True"}}}`, `{}`, "spiffe://cluster.local/ns/shop/sa/proxelo-wp"},
+		{`{"spec":{"infrastructure":{"annotations":{"` + clientIdentityAnnotation + `":"true"}}}}`, `trustDomain: corp`, "spiffe://corp/ns/shop/sa/proxelo-wp"},
+		{`{"metadata":{"annotations":{"` + clientIdentityAnnotation + `":"true"}},"spec":{"infrastructure":{"annotations":{"a":"b"}}}}`, `{}`, ""},
+		{`{"metadata":{"annotations":{"` + clientIdentityAnnotation + `":"false"}}}`, `{}`, ""},
+	} {
+		m, err := parseMeshConfig(c.mesh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := &gateway{}
+		if err := json.Unmarshal([]byte(c.gateway), g); err != nil {
+			t.Fatal(err)
+		}
+		g.Metadata.Namespace, g.Metadata.Name = "shop", "wp"
+		h := (&builder{w: &world{mesh: m}}).meshHead(g)
+		if h.ForwardedClientCertBy != c.by || !h.DropForwardedClientCert {
+			t.Errorf("%s: %+v", c.gateway, h)
 		}
 	}
 }
@@ -224,7 +251,7 @@ func TestMeshPaths(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		h := (&builder{w: &world{mesh: m}}).meshHead()
+		h := (&builder{w: &world{mesh: m}}).meshHead(nil)
 		if got := [3]bool{h.NormalizePath, h.MergeTargetSlashes, h.EscapedSlashes == "decode"}; got != want || *h.MergeSlashes != want[1] {
 			t.Errorf("%s: %+v", conf, h)
 		}

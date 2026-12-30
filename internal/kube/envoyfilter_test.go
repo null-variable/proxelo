@@ -979,7 +979,7 @@ func TestEnvoyConnectionManager(t *testing.T) {
 
 	// How heads are read, on top of what every Service has.
 	head := func(change func(h *model.RequestHead)) *model.RequestHead {
-		h := (&builder{w: &world{}}).meshHead()
+		h := (&builder{w: &world{}}).meshHead(nil)
 		change(h)
 		return h
 	}
@@ -1010,6 +1010,11 @@ func TestEnvoyConnectionManager(t *testing.T) {
 		`"generate_request_id":false`: head(func(h *model.RequestHead) {
 			h.GenerateRequestID = false
 		}),
+		`"forward_client_cert_details":"ALWAYS_FORWARD_ONLY"`: head(func(h *model.RequestHead) {
+			h.DropForwardedClientCert = false
+		}),
+		`"forward_client_cert_details":"APPEND_FORWARD"`: head(func(*model.RequestHead) {}),
+		`"forward_client_cert_details":"SANITIZE"`:       nil,
 		`"request_headers_timeout":"5s"`: head(func(h *model.RequestHead) {
 			h.Timeout = "5s"
 		}),
