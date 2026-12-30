@@ -588,6 +588,17 @@ func leastTimeIn(c *compiler, path string, u *model.Upstream, stream bool) {
 
 // requestHead is the snapshot form of a listener's head settings; nil
 // for nginx's defaults.
+// earlyHeaders keeps the order of the changes.
+func earlyHeaders(all []model.HeaderOps) []*snapshotv1.HeaderOps {
+	var out []*snapshotv1.HeaderOps
+	for _, o := range all {
+		h := newHeaderSet()
+		h.apply(o)
+		out = append(out, h.ops())
+	}
+	return out
+}
+
 func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 	if h == nil {
 		return nil
@@ -609,6 +620,7 @@ func requestHead(h *model.RequestHead) *snapshotv1.RequestHead {
 		DropForwardedClientCert:  h.DropForwardedClientCert,
 		ForwardedClientCertBy:    h.ForwardedClientCertBy,
 		Scheme:                   h.Scheme,
+		EarlyHeaders:             earlyHeaders(h.EarlyHeaders),
 		StripHostDot:             h.StripHostDot,
 		StripHostPort:            h.StripHostPort == "any",
 		StripMatchingHostPort:    h.StripHostPort == "matching",

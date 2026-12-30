@@ -3570,6 +3570,37 @@ func TestProxyStatus(t *testing.T) {
 	}
 }
 
+func TestEarlyHeaders(t *testing.T) {
+	cfg := validConfig()
+	cfg.Sites[0].Spec.Destinations = []string{"10.0.0.1:80"}
+	cfg.Listeners[0].Spec.ProxyProtocol = true
+	cfg.Sites[0].Spec.RequestHead = &model.RequestHead{EarlyHeaders: []model.HeaderOps{
+		{Set: map[string]string{"X-A": "$host"}, Remove: []string{"X-B"}},
+		{Remove: []string{"X-A"}, Add: []model.HeaderValue{{Name: "X-C", Value: "c", When: model.HeaderAbsent}}},
+	}}
+	if es := model.Validate(cfg.Sites[0]); es != nil {
+		t.Fatal(es)
+	}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	early := snap.Sites[0].GetHead().GetEarlyHeaders()
+	if len(early) != 2 {
+		t.Fatalf("early headers = %v", early)
+	}
+	if o := early[0]; len(o.Set) != 1 || o.Set[0].Name != "X-A" || o.Set[0].Value != "$host" || !slices.Equal(o.Remove, []string{"x-b"}) {
+		t.Errorf("first = %v", o)
+	}
+	if o := early[1]; len(o.Set) != 0 || !slices.Equal(o.Remove, []string{"x-a"}) || len(o.Add) != 1 || o.Add[0].When != snapshotv1.HeaderValue_WHEN_ABSENT {
+		t.Errorf("second = %v", o)
+	}
+	cfg.Sites[0].Spec.RequestHead.EarlyHeaders[1].Remove = []string{"connection"}
+	if es := model.Validate(cfg.Sites[0]); es == nil || !strings.Contains(es.Error(), "earlyHeaders[1].remove") {
+		t.Errorf("errors %v", es)
+	}
+}
+
 func TestLocalReplies(t *testing.T) {
 	empty := ""
 	cfg := validConfig()
