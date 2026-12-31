@@ -18,6 +18,10 @@ rules:
   - apiGroups: [""]
     resources: [services, namespaces, secrets, configmaps]
     verbs: [get, list, watch]
+  # Their regions order the targets of DestinationRules.
+  - apiGroups: [""]
+    resources: [nodes]
+    verbs: [list]
   - apiGroups: [networking.k8s.io]
     resources: [ingressclasses, ingresses]
     verbs: [get, list, watch]

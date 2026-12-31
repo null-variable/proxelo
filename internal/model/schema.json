@@ -960,6 +960,11 @@
           "description": "A limit on requests in progress found from their latency (Envoy adaptive concurrency). Nil: none.",
           "x-nullable": true
         },
+        "maxConnections": {
+          "type": "integer",
+          "description": "Connections open at most, idle ones included. An HTTP request over it waits for one; a target without any gets one still, as in Envoy. Streams and tunnels are refused over it, and gRPC is not limited. Zero: no limit.",
+          "minimum": 0
+        },
         "maxRequests": {
           "type": "integer",
           "description": "Requests in progress at most; one more gets 503 at once, without queueing. Zero: no limit.",
@@ -980,7 +985,8 @@
         "maxRequests",
         "maxRetries",
         "retryBudget",
-        "adaptive"
+        "adaptive",
+        "maxConnections"
       ]
     },
     "ClientAuth": {
@@ -3740,6 +3746,33 @@
       ],
       "required": [
         "expr"
+      ]
+    },
+    "LocalityFailover": {
+      "type": "object",
+      "description": "LocalityFailover has targets in the proxy's region go before those in the region it fails over to, and these before the rest.",
+      "properties": {
+        "failover": {
+          "type": "object",
+          "description": "The region to go to from each region.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "regions": {
+          "type": "object",
+          "description": "The region of each zone, those of the proxies included.",
+          "additionalProperties": {
+            "type": "string"
+          }
+        }
+      },
+      "x-order": [
+        "regions",
+        "failover"
+      ],
+      "required": [
+        "regions"
       ]
     },
     "LookupSpec": {
@@ -6597,6 +6630,30 @@
         "replacement"
       ]
     },
+    "TCPKeepalive": {
+      "type": "object",
+      "description": "TCPKeepalive is SO_KEEPALIVE with its settings; one left out is the system's.",
+      "properties": {
+        "interval": {
+          "type": "string",
+          "description": "Time between probes, in whole seconds."
+        },
+        "probes": {
+          "type": "integer",
+          "description": "Probes without an answer that close the connection.",
+          "minimum": 0
+        },
+        "time": {
+          "type": "string",
+          "description": "Idle time before the first probe, in whole seconds, such as \"60s\"."
+        }
+      },
+      "x-order": [
+        "time",
+        "interval",
+        "probes"
+      ]
+    },
     "Target": {
       "type": "object",
       "properties": {
@@ -6830,6 +6887,11 @@
         "keepalive": {
           "$ref": "#/$defs/Keepalive"
         },
+        "localityFailover": {
+          "$ref": "#/$defs/LocalityFailover",
+          "description": "With preferZone: which of the other zones go first. Nil: all alike.",
+          "x-nullable": true
+        },
         "outlierDetection": {
           "$ref": "#/$defs/OutlierDetection",
           "description": "Takes a target out after errors in a row (Envoy outlier detection). Nil: none.",
@@ -6841,6 +6903,11 @@
         "preferZone": {
           "type": "boolean",
           "description": "Each proxy sends to targets in its own zone (proxy --zone or PROXELO_ZONE) while one of them is available, and to the others otherwise (Kubernetes PreferClose). Round robin and the least methods only. Zones come from a target's zone or Kubernetes discovery."
+        },
+        "proxyProtocol": {
+          "type": "integer",
+          "description": "Version of the PROXY protocol header, 1 or 2, that names the client first on every connection to a target, before TLS. Clients then do not share connections. Zero: none.",
+          "minimum": 0
         },
         "queue": {
           "$ref": "#/$defs/Queue",
@@ -6866,9 +6933,19 @@
             "$ref": "#/$defs/Target"
           }
         },
+        "tcpKeepalive": {
+          "$ref": "#/$defs/TCPKeepalive",
+          "description": "TCP keepalive probes on connections to targets, whatever the action's socketKeepalive says. Nil: that applies.",
+          "x-nullable": true
+        },
         "tls": {
           "$ref": "#/$defs/UpstreamTLS",
           "description": "TLS to the targets (nginx proxy_pass https:// and proxy_ssl_*). Nil: plain TCP.",
+          "x-nullable": true
+        },
+        "warmup": {
+          "$ref": "#/$defs/Warmup",
+          "description": "New targets get their share of requests step by step (Envoy slow start), instead of their slowStart. Round robin and least_conn only. Nil: none.",
           "x-nullable": true
         }
       },
@@ -6882,7 +6959,11 @@
         "circuitBreaker",
         "outlierDetection",
         "preferZone",
+        "localityFailover",
+        "warmup",
         "keepalive",
+        "tcpKeepalive",
+        "proxyProtocol",
         "host",
         "tls",
         "discovery",
@@ -7245,6 +7326,32 @@
       ],
       "required": [
         "module"
+      ]
+    },
+    "Warmup": {
+      "type": "object",
+      "description": "Warmup multiplies a target's weight by max((time since it came / duration)^(1 / aggression), minPercent / 100) until duration has passed.",
+      "properties": {
+        "aggression": {
+          "type": "number",
+          "description": "Above 1 the share grows faster at first, below 1 slower. Zero: 1, linear."
+        },
+        "duration": {
+          "type": "string"
+        },
+        "minPercent": {
+          "type": "number",
+          "description": "0 to 100. Nil: 10.",
+          "x-nullable": true
+        }
+      },
+      "x-order": [
+        "duration",
+        "aggression",
+        "minPercent"
+      ],
+      "required": [
+        "duration"
       ]
     },
     "WasmPolicy": {

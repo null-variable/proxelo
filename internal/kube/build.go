@@ -59,6 +59,8 @@ type world struct {
 	envoyFilters     []envoyFilter
 	// mesh is istiod's configuration, empty without it.
 	mesh meshConfig
+	// regions is the region of each zone the nodes are in.
+	regions map[string]string
 	// cluster is the cluster's name in the mesh.
 	cluster string
 	// headless are the endpoints of headless Services.
@@ -700,6 +702,10 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		// answer.
 		u.Spec.Keepalive.Idle = 32
 		u.Spec.PassiveHealth.MaxFails = new(uint32)
+		u.Spec.TCPKeepalive = keepaliveOf(b.w.mesh.TCPKeepalive, func(_ string, v *string) string {
+			d, _ := gatewayDuration(v) // istiod checks its configuration
+			return d
+		})
 	}
 	if p := bs[0].policy; p != "" {
 		tls := *b.policyUses[p].tls

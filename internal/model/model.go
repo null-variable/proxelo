@@ -1554,8 +1554,21 @@ type UpstreamSpec struct {
 	// PROXELO_ZONE) while one of them is available, and to the others
 	// otherwise (Kubernetes PreferClose). Round robin and the least methods
 	// only. Zones come from a target's zone or Kubernetes discovery.
-	PreferZone bool      `json:"preferZone,omitempty"`
-	Keepalive  Keepalive `json:"keepalive"`
+	PreferZone bool `json:"preferZone,omitempty"`
+	// With preferZone: which of the other zones go first. Nil: all alike.
+	LocalityFailover *LocalityFailover `json:"localityFailover,omitempty"`
+	// New targets get their share of requests step by step (Envoy slow
+	// start), instead of their slowStart. Round robin and least_conn only.
+	// Nil: none.
+	Warmup    *Warmup   `json:"warmup,omitempty"`
+	Keepalive Keepalive `json:"keepalive"`
+	// TCP keepalive probes on connections to targets, whatever the action's
+	// socketKeepalive says. Nil: that applies.
+	TCPKeepalive *TCPKeepalive `json:"tcpKeepalive,omitempty"`
+	// Version of the PROXY protocol header, 1 or 2, that names the client
+	// first on every connection to a target, before TLS. Clients then do not
+	// share connections. Zero: none.
+	ProxyProtocol uint32 `json:"proxyProtocol,omitempty"`
 	// Name sent as the Host header and replaced by proxy_redirect default,
 	// as nginx does with an upstream block's name. Empty: the upstream's
 	// name.
@@ -1578,6 +1591,38 @@ type UpstreamSpec struct {
 	// With dynamic and without a Resolver: names are looked up with the
 	// system resolver.
 	SystemResolver bool `json:"systemResolver,omitempty"`
+}
+
+// LocalityFailover has targets in the proxy's region go before those in the
+// region it fails over to, and these before the rest.
+type LocalityFailover struct {
+	// The region of each zone, those of the proxies included.
+	Regions map[string]string `json:"regions"`
+	// The region to go to from each region.
+	Failover map[string]string `json:"failover,omitempty"`
+}
+
+// Warmup multiplies a target's weight by
+// max((time since it came / duration)^(1 / aggression), minPercent / 100)
+// until duration has passed.
+type Warmup struct {
+	Duration string `json:"duration"`
+	// Above 1 the share grows faster at first, below 1 slower. Zero: 1,
+	// linear.
+	Aggression float64 `json:"aggression,omitempty"`
+	// 0 to 100. Nil: 10.
+	MinPercent *float64 `json:"minPercent,omitempty"`
+}
+
+// TCPKeepalive is SO_KEEPALIVE with its settings; one left out is the
+// system's.
+type TCPKeepalive struct {
+	// Idle time before the first probe, in whole seconds, such as "60s".
+	Time string `json:"time,omitempty"`
+	// Time between probes, in whole seconds.
+	Interval string `json:"interval,omitempty"`
+	// Probes without an answer that close the connection.
+	Probes uint32 `json:"probes,omitempty"`
 }
 
 // Resolver is nginx resolver: the name servers that look up resolve
@@ -1843,6 +1888,11 @@ type CircuitBreaker struct {
 	// A limit on requests in progress found from their latency (Envoy
 	// adaptive concurrency). Nil: none.
 	Adaptive *AdaptiveConcurrency `json:"adaptive,omitempty"`
+	// Connections open at most, idle ones included. An HTTP request over it
+	// waits for one; a target without any gets one still, as in Envoy.
+	// Streams and tunnels are refused over it, and gRPC is not limited.
+	// Zero: no limit.
+	MaxConnections uint32 `json:"maxConnections,omitempty"`
 }
 
 // AdaptiveConcurrency moves the limit on requests in progress with the

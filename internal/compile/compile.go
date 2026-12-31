@@ -408,7 +408,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			out.MaxFails = *m
 		}
 		if c := sp.CircuitBreaker; c != nil {
-			out.CircuitBreaker = &snapshotv1.CircuitBreaker{MaxRequests: c.MaxRequests, MaxRetries: c.MaxRetries}
+			out.CircuitBreaker = &snapshotv1.CircuitBreaker{MaxRequests: c.MaxRequests, MaxRetries: c.MaxRetries, MaxConnections: c.MaxConnections}
 			if b := c.RetryBudget; b != nil {
 				out.CircuitBreaker.RetryBudgetPercent = b.Percent
 				out.CircuitBreaker.MinRetryConcurrency = b.MinConcurrency
@@ -458,6 +458,16 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			out.DiscoveredService = d.Selector[0]
 		}
 		out.PreferZone = sp.PreferZone
+		if l := sp.LocalityFailover; l != nil {
+			out.LocalityFailover = &snapshotv1.LocalityFailover{Regions: l.Regions, Failover: l.Failover}
+		}
+		if w := sp.Warmup; w != nil {
+			out.Warmup = &snapshotv1.Warmup{DurationMs: millis(w.Duration), Aggression: w.Aggression, MinPercent: w.MinPercent}
+		}
+		if k := sp.TCPKeepalive; k != nil {
+			out.TcpKeepalive = &snapshotv1.UpstreamKeepalive{TimeS: seconds(k.Time), IntervalS: seconds(k.Interval), Probes: k.Probes}
+		}
+		out.ProxyProtocol = sp.ProxyProtocol
 		out.Dynamic, out.SystemResolver = sp.Dynamic, sp.SystemResolver
 		out.Resolver = resolverIR(sp.Resolver)
 		snap.Upstreams = append(snap.Upstreams, out)
