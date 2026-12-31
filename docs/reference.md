@@ -782,6 +782,15 @@ How Kubernetes objects map to Proxelo:
     otherwise, or it says nothing and has the number of a protocol whose
     server speaks first, such as 3306 or 5432. Connections to the other
     ports are relayed as they are.
+  - TLSRoutes and TCPRoutes with a Service as `parentRef` apply to its ports
+    that are not HTTP, TLSRoutes first and by SNI name, the most specific
+    first; connections none of them takes go on as without a route. They have to
+    be in the Service's namespace. Istio's own waypoint ignores a TLSRoute with
+    hostnames.
+  - A waypoint named by `istio.io/use-waypoint-canary` (and
+    `istio.io/use-waypoint-canary-namespace`) serves the Service as well.
+    ztunnel sends it the share of the connections that the annotation
+    `istio.io/use-waypoint-canary-weight` says.
   - Connections to a headless Service go to the pod the client chose. istiod
     sends them through the waypoint only when the Gateway has the label
     `istio.io/waypoint-for: workload` or `all`.

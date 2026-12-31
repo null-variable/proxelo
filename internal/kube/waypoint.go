@@ -20,6 +20,10 @@ const (
 	// waypointNamespaceLabel is the namespace of the waypoint waypointLabel
 	// names, when not the Service's own.
 	waypointNamespaceLabel = "istio.io/use-waypoint-namespace"
+	// canaryLabel names a second waypoint, for the share of connections an
+	// annotation gives it.
+	canaryLabel          = "istio.io/use-waypoint-canary"
+	canaryNamespaceLabel = "istio.io/use-waypoint-canary-namespace"
 	// dataplaneLabel set to "ambient" on a pod has ztunnel take its traffic.
 	dataplaneLabel = "istio.io/dataplane-mode"
 	// dnsCaptureAnnotation set to "false" on a pod keeps ztunnel from
@@ -173,19 +177,36 @@ func (b *builder) waypointOf(svc service) string {
 	return cmp.Or(labels[waypointNamespaceLabel], svc.Metadata.Namespace) + "/" + w
 }
 
-// waypoint finds the listener of the waypoint of ours that svc uses. As in
-// istiod, the listener's allowedRoutes say from which namespaces Services may.
-func (b *builder) waypoint(svc service, listeners []acceptedListener) (acceptedListener, bool) {
-	w := b.waypointOf(svc)
+// canaryOf is the "namespace/name" of the waypoint ztunnel sends a share of
+// the connections to svc to; "" for none. The namespace's counts only for a
+// Service without a waypoint label of its own.
+func (b *builder) canaryOf(svc service) string {
+	labels := svc.Metadata.Labels
+	if _, ok := labels[waypointLabel]; !ok && labels[canaryLabel] == "" {
+		labels = b.w.namespaces[svc.Metadata.Namespace].Metadata.Labels
+	}
+	w := labels[canaryLabel]
+	if w == "" || w == "none" || b.waypointOf(svc) == "" {
+		return ""
+	}
+	return cmp.Or(labels[canaryNamespaceLabel], svc.Metadata.Namespace) + "/" + w
+}
+
+// waypoints finds the listeners of the waypoints of ours that svc uses: its
+// own and its canary, whatever share that has. As in istiod, a listener's
+// allowedRoutes say from which namespaces Services may.
+func (b *builder) waypoints(svc service, listeners []acceptedListener) []acceptedListener {
+	var out []acceptedListener
+	w, canary := b.waypointOf(svc), b.canaryOf(svc)
 	if w == "" {
-		return acceptedListener{}, false
+		return nil
 	}
 	for _, a := range listeners {
-		if a.spec.Protocol == proxyListener && a.gw.Metadata.key() == w && b.allows(a, svc.Metadata.Namespace) && (len(svc.addresses()) > 0 || svc.Spec.ClusterIP == "None" && forWorkloads(a.gw)) {
-			return a, true
+		if key := a.gw.Metadata.key(); a.spec.Protocol == proxyListener && (key == w || key == canary) && b.allows(a, svc.Metadata.Namespace) && (len(svc.addresses()) > 0 || svc.Spec.ClusterIP == "None" && forWorkloads(a.gw)) {
+			out = append(out, a)
 		}
 	}
-	return acceptedListener{}, false
+	return out
 }
 
 // serviceParent attaches a route to the Service, or the hosts of the
@@ -193,7 +214,7 @@ func (b *builder) waypoint(svc service, listeners []acceptedListener) (acceptedL
 // waypoint of ours serves it; false leaves the parentRef to other
 // controllers. A route from another namespace than the Service's is for the
 // clients of its own namespace only.
-func (b *builder) serviceParent(m objectMeta, pr parentRef, listeners []acceptedListener, add func(a acceptedListener, hosts []string) problem) (routeResult, bool) {
+func (b *builder) serviceParent(kind string, m objectMeta, pr parentRef, listeners []acceptedListener, add func(a acceptedListener, hosts []string) problem) (routeResult, bool) {
 	ns := m.Namespace
 	if pr.Namespace != nil {
 		ns = *pr.Namespace
@@ -214,16 +235,29 @@ func (b *builder) serviceParent(m objectMeta, pr parentRef, listeners []accepted
 		from = m.Namespace
 	}
 	rr := routeResult{parent: pr}
+	l4 := kind == "TLSRoute" || kind == "TCPRoute"
 	served, attached := false, false
+	type use struct {
+		svc service
+		w   acceptedListener
+	}
+	var uses []use
 	for _, svc := range svcs {
-		w, ok := b.waypoint(svc, listeners)
-		if !ok {
-			continue
+		for _, w := range b.waypoints(svc, listeners) {
+			uses = append(uses, use{svc, w})
 		}
+	}
+	for _, u := range uses {
+		svc, w := u.svc, u.w
 		served = true
+		if l4 && from != "" {
+			// A connection does not say its client's namespace here.
+			rr.accepted = problem{"UnsupportedValue", "a " + kind + " must be in the namespace of its Service"}
+			return rr, true
+		}
 		b.gateway = w.gw
 		for _, p := range svc.Spec.Ports {
-			if !meshHTTP(p.Name, p.AppProtocol, p.Port) || !tcpPort(p.Protocol) || (pr.Port != nil && *pr.Port != p.Port) || (pr.SectionName != nil && *pr.SectionName != p.Name) {
+			if meshHTTP(p.Name, p.AppProtocol, p.Port) == l4 || !tcpPort(p.Protocol) || (pr.Port != nil && *pr.Port != p.Port) || (pr.SectionName != nil && *pr.SectionName != p.Name) {
 				continue
 			}
 			attached = true
@@ -241,6 +275,9 @@ func (b *builder) serviceParent(m objectMeta, pr parentRef, listeners []accepted
 	}
 	if !attached {
 		rr.accepted = problem{"NoMatchingParent", "no HTTP port of the Service matches the parentRef"}
+		if l4 {
+			rr.accepted.message = "no TCP port of the Service without HTTP matches the parentRef"
+		}
 	}
 	return rr, true
 }
@@ -353,51 +390,54 @@ func (b *builder) meshPolicies() []string {
 // Service to the pod the client chose.
 func (b *builder) meshServices(listeners []acceptedListener) {
 	for _, svc := range sortedValues(b.w.services) {
-		w, ok := b.waypoint(svc, listeners)
-		if !ok {
+		for _, w := range b.waypoints(svc, listeners) {
+			b.meshService(w, svc)
+		}
+	}
+}
+
+// meshService does so for one of the waypoints of svc.
+func (b *builder) meshService(w acceptedListener, svc service) {
+	b.gateway = w.gw
+	source := "Service/" + svc.Metadata.key()
+	if e := svc.entry; e != nil {
+		key := svc.Metadata.Namespace + "/" + e.name
+		source = "ServiceEntry/" + key
+		if e.problems != "" && !strings.Contains(b.seProblems[key], e.problems) {
+			b.seProblems[key] = strings.Trim(b.seProblems[key]+"; "+e.problems, "; ")
+		}
+	}
+	for _, p := range svc.Spec.Ports {
+		if !tcpPort(p.Protocol) {
 			continue
 		}
-		b.gateway = w.gw
-		source := "Service/" + svc.Metadata.key()
-		if e := svc.entry; e != nil {
-			key := svc.Metadata.Namespace + "/" + e.name
-			source = "ServiceEntry/" + key
-			if e.problems != "" && !strings.Contains(b.seProblems[key], e.problems) {
-				b.seProblems[key] = strings.Trim(b.seProblems[key]+"; "+e.problems, "; ")
-			}
+		http := meshHTTP(p.Name, p.AppProtocol, p.Port)
+		if _, routed := b.sites[meshSiteKey(w.l, meshPort{svc: svc, port: p.Port})]; http && routed {
+			continue
 		}
-		for _, p := range svc.Spec.Ports {
-			if !tcpPort(p.Protocol) {
+		if http && b.virtualRoutes(w, svc, p.Port) {
+			continue
+		}
+		pods := []string{""}
+		if svc.Spec.ClusterIP == "None" {
+			pods = b.destinations(svc, p.Port)
+		}
+		for _, pod := range pods {
+			if !http {
+				b.meshStream(w, svc, p.Port, pod, source)
 				continue
 			}
-			http := meshHTTP(p.Name, p.AppProtocol, p.Port)
-			if _, routed := b.sites[meshSiteKey(w.l, meshPort{svc: svc, port: p.Port})]; http && routed {
-				continue
-			}
-			if http && b.virtualRoutes(w, svc, p.Port) {
-				continue
-			}
-			pods := []string{""}
-			if svc.Spec.ClusterIP == "None" {
-				pods = b.destinations(svc, p.Port)
-			}
-			for _, pod := range pods {
-				if !http {
-					b.meshStream(w, svc, p.Port, pod, source)
-					continue
+			s := b.meshSite(w.l, meshPort{svc: svc, port: p.Port, pod: pod})
+			// istiod's default route turns max_stream_duration off.
+			s.longest = ""
+			bs := []backend{{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: p.Port, weight: 1, h2c: meshH2C(p.Name, p.AppProtocol), pod: pod}}
+			spec := b.unavailable(model.RouteSpec{})
+			if b.secure(bs).ok() {
+				if act, prob := b.proxyTo(bs, false, proxyOpts{}, source); prob.ok() {
+					spec.Action = act
 				}
-				s := b.meshSite(w.l, meshPort{svc: svc, port: p.Port, pod: pod})
-				// istiod's default route turns max_stream_duration off.
-				s.longest = ""
-				bs := []backend{{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: p.Port, weight: 1, h2c: meshH2C(p.Name, p.AppProtocol), pod: pod}}
-				spec := b.unavailable(model.RouteSpec{})
-				if b.secure(bs).ok() {
-					if act, prob := b.proxyTo(bs, false, proxyOpts{}, source); prob.ok() {
-						spec.Action = act
-					}
-				}
-				b.route(s, model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, spec, 0, source+pod, source)
 			}
+			b.route(s, model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, spec, 0, source+pod, source)
 		}
 	}
 }
@@ -405,11 +445,60 @@ func (b *builder) meshServices(listeners []acceptedListener) {
 // meshStream relays the connections to a port of svc that is not HTTP to
 // its endpoints, as they are.
 func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, source string) {
-	to := []backend{{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: port, weight: 1, pod: pod}}
-	if v, from, ok := b.virtualStream(w.gw, svc, port); ok {
-		to, source = v, from
+	routes := b.meshL4[meshSiteKey(w.l, meshPort{svc: svc, port: port})]
+	if n := len(routes); n == 0 || routes[n-1].name != "" {
+		rest := meshRoute{bs: []backend{{ns: svc.Metadata.Namespace, name: svc.Metadata.Name, port: port, weight: 1, pod: pod}}, source: source}
+		if v, from, ok := b.virtualStream(w.gw, svc, port); ok {
+			rest.bs, rest.source = v, from
+		}
+		if svc.entry.dynamicDNS() {
+			rest.name = svc.Metadata.Name
+		}
+		routes = append(slices.Clone(routes), rest)
 	}
-	r, ok := b.streamTo(to, source)
+	for _, r := range routes {
+		b.meshStreamRoute(w, svc, port, pod, r)
+	}
+}
+
+// meshRoute is what a TLSRoute or TCPRoute does with the connections to a
+// port of a Service: those that ask for name, or all for "".
+type meshRoute struct {
+	name   string
+	bs     []backend
+	source string
+}
+
+// meshRoute adds a route for the Service's port a is for, by name; false when
+// others have all its names. The most specific name goes first.
+func (b *builder) meshRoute(a acceptedListener, names []string, bs []backend, source string) bool {
+	key := meshSiteKey(a.l, *a.mesh)
+	bs = slices.DeleteFunc(bs, func(be backend) bool { return be.weight == 0 })
+	if len(names) == 0 {
+		names = []string{""}
+	}
+	added := false
+	for _, n := range names {
+		if !slices.ContainsFunc(b.meshL4[key], func(r meshRoute) bool { return r.name == n }) {
+			b.meshL4[key] = append(b.meshL4[key], meshRoute{n, bs, source})
+			added = true
+		}
+	}
+	slices.SortStableFunc(b.meshL4[key], func(x, y meshRoute) int {
+		wild := func(n string) int {
+			if n == "" || strings.HasPrefix(n, "*.") {
+				return 1
+			}
+			return 0
+		}
+		return cmp.Or(wild(x.name)-wild(y.name), len(y.name)-len(x.name))
+	})
+	return added
+}
+
+func (b *builder) meshStreamRoute(w acceptedListener, svc service, port int32, pod string, mr meshRoute) {
+	source := mr.source
+	r, ok := b.streamTo(mr.bs, source)
 	if !ok {
 		return
 	}
@@ -425,9 +514,12 @@ func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, s
 	if r.Destinations = []string{pod}; pod == "" {
 		r.Destinations = b.destinations(svc, port)
 	}
-	if svc.entry.dynamicDNS() {
-		r.ServerNames = []model.HostMatch{{Type: model.HostWildcard, Value: svc.Metadata.Name}}
+	if n := mr.name; strings.HasPrefix(n, "*.") {
+		r.ServerNames = []model.HostMatch{{Type: model.HostWildcard, Value: n}}
+	} else if n != "" {
+		r.ServerNames = []model.HostMatch{{Type: model.HostExact, Value: n}}
 	}
+
 	if z := b.authorization(w.gw, svc, true); z != nil {
 		r.Authorizations = []model.AuthorizationPolicy{*z}
 	}
