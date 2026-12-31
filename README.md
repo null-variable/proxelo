@@ -67,7 +67,7 @@ container registry:
 
 <!-- x-release-please-start-version -->
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/null-variable/proxelo/v0.1.20/compose.yaml
+curl -fsSLO https://raw.githubusercontent.com/null-variable/proxelo/v0.1.21/compose.yaml
 docker compose up -d
 docker compose logs control        # prints the one-time setup token
 ```
