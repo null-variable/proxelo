@@ -2494,6 +2494,51 @@ func TestListenerQuic(t *testing.T) {
 	}
 }
 
+func TestUpstreamConnections(t *testing.T) {
+	cfg := validConfig()
+	u := cfg.Upstreams[0]
+	low := 5.0
+	u.Spec.CircuitBreaker = &model.CircuitBreaker{MaxConnections: 8}
+	u.Spec.TCPKeepalive = &model.TCPKeepalive{Time: "1m", Interval: "5s", Probes: 3}
+	u.Spec.ProxyProtocol = 2
+	u.Spec.Warmup = &model.Warmup{Duration: "30s", Aggression: 1.5, MinPercent: &low}
+	u.Spec.PreferZone = true
+	u.Spec.LocalityFailover = &model.LocalityFailover{Regions: map[string]string{"a": "kr"}, Failover: map[string]string{"kr": "jp"}}
+	snap, err := Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := snap.Upstreams[0]
+	if k := got.TcpKeepalive; k.GetTimeS() != 60 || k.GetIntervalS() != 5 || k.GetProbes() != 3 {
+		t.Errorf("keepalive %v", k)
+	}
+	if w := got.Warmup; w.GetDurationMs() != 30_000 || w.GetAggression() != 1.5 || w.GetMinPercent() != 5 {
+		t.Errorf("warmup %v", w)
+	}
+	if l := got.LocalityFailover; l.GetRegions()["a"] != "kr" || l.GetFailover()["kr"] != "jp" {
+		t.Errorf("locality failover %v", l)
+	}
+	if got.CircuitBreaker.GetMaxConnections() != 8 || got.ProxyProtocol != 2 {
+		t.Errorf("upstream %v", got)
+	}
+
+	for field, change := range map[string]func(*model.UpstreamSpec){
+		"spec.proxyProtocol":            func(s *model.UpstreamSpec) { s.ProxyProtocol = 3 },
+		"spec.tcpKeepalive.time":        func(s *model.UpstreamSpec) { s.TCPKeepalive = &model.TCPKeepalive{Time: "500ms"} },
+		"spec.tcpKeepalive.probes":      func(s *model.UpstreamSpec) { s.TCPKeepalive = &model.TCPKeepalive{Probes: 128} },
+		"spec.warmup.duration":          func(s *model.UpstreamSpec) { s.Warmup = &model.Warmup{} },
+		"spec.warmup":                   func(s *model.UpstreamSpec) { s.Balancing.Algorithm = model.Random },
+		"spec.localityFailover":         func(s *model.UpstreamSpec) { s.PreferZone = false },
+		"spec.localityFailover.regions": func(s *model.UpstreamSpec) { s.LocalityFailover = &model.LocalityFailover{} },
+	} {
+		c := *u
+		change(&c.Spec)
+		if es := model.Validate(&c); !slices.ContainsFunc(es, func(e model.FieldError) bool { return e.Path == field }) {
+			t.Errorf("%s: errors %v", field, es)
+		}
+	}
+}
+
 func TestDynamicUpstreams(t *testing.T) {
 	cfg := validConfig()
 	u := cfg.Upstreams[0]

@@ -292,6 +292,20 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if w.envoyFilters, err = list[envoyFilter](ctx, k.c, envoyFiltersPath); err != nil {
 		return nil, err
 	}
+	if len(w.destinationRules) > 0 {
+		// Only the order of targets needs these, so a chart from before that
+		// lets nodes be read must not stop the rest.
+		nodes, err := list[node](ctx, k.c, "/api/v1/nodes")
+		if err != nil {
+			k.log.Warn("nodes cannot be read; DestinationRules do not order other zones by region", "err", err)
+		}
+		w.regions = map[string]string{}
+		for _, n := range nodes {
+			if zone, region := n.Metadata.Labels["topology.kubernetes.io/zone"], n.Metadata.Labels["topology.kubernetes.io/region"]; zone != "" && region != "" {
+				w.regions[zone] = region
+			}
+		}
+	}
 	var istio configMap
 	if err := k.c.get(ctx, istioConfigPath, &istio); err != nil && !errors.Is(err, errNotFound) {
 		return nil, err

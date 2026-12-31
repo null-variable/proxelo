@@ -198,16 +198,23 @@ func entryTargets(u *model.UpstreamSpec, svc service, be backend) string {
 		if _, err := netip.ParseAddr(p.Address); err != nil {
 			t.Resolve = true
 		}
-		// region/zone/subzone
-		if l := strings.Split(p.Locality, "/"); len(l) > 1 {
-			t.Zone = l[1]
-		}
+		_, t.Zone = entryLocality(p.Locality)
 		u.Targets = append(u.Targets, t)
 	}
 	if len(u.Targets) == 0 {
 		return fmt.Sprintf("ServiceEntry %s/%s has no endpoints", be.ns, e.name)
 	}
 	return ""
+}
+
+// entryLocality splits a "region/zone/subzone". A region alone is a zone of
+// its own name, which no node is in.
+func entryLocality(locality string) (region, zone string) {
+	l := strings.Split(locality, "/")
+	if len(l) > 1 && l[1] != "" {
+		return l[0], l[1]
+	}
+	return l[0], l[0]
 }
 
 // hasLabels reports whether labels have every one of want ("key=value").

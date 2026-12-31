@@ -600,6 +600,16 @@ func checkSizeField(es *FieldErrors, path, v string) {
 	}
 }
 
+// checkProbeTime checks a TCP keepalive time: Linux takes 1 to 32767 seconds.
+func checkProbeTime(es *FieldErrors, path, v string) {
+	if v == "" {
+		return
+	}
+	if d, err := time.ParseDuration(v); err != nil || d%time.Second != 0 || d < time.Second || d > 32767*time.Second {
+		es.add(path, "must be 1 to 32767 whole seconds, such as \"60s\"")
+	}
+}
+
 func checkDuration(es *FieldErrors, path, v string) {
 	if v == "" {
 		return
@@ -3224,9 +3234,44 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 	if s.Queue.Size > 0 && !slices.ContainsFunc(s.Targets, func(t Target) bool { return t.MaxConns > 0 }) {
 		es.add("spec.queue.size", "requires a target with maxConns")
 	}
+	if s.ProxyProtocol > 2 {
+		es.add("spec.proxyProtocol", "must be 1 or 2")
+	}
+	if k := s.TCPKeepalive; k != nil {
+		checkProbeTime(es, "spec.tcpKeepalive.time", k.Time)
+		checkProbeTime(es, "spec.tcpKeepalive.interval", k.Interval)
+		if k.Probes > 127 {
+			es.add("spec.tcpKeepalive.probes", "must be at most 127")
+		}
+	}
+	if w := s.Warmup; w != nil {
+		if w.Duration == "" {
+			es.add("spec.warmup.duration", "is required")
+		}
+		checkDuration(es, "spec.warmup.duration", w.Duration)
+		if w.Aggression < 0 {
+			es.add("spec.warmup.aggression", "must not be negative")
+		}
+		if p := w.MinPercent; p != nil && !(*p >= 0 && *p <= 100) {
+			es.add("spec.warmup.minPercent", "must be 0 to 100")
+		}
+		switch s.Balancing.Algorithm {
+		case "", RoundRobin, LeastConn:
+		default:
+			es.add("spec.warmup", "requires round_robin or least_conn balancing")
+		}
+	}
+	if l := s.LocalityFailover; l != nil {
+		if !s.PreferZone {
+			es.add("spec.localityFailover", "requires preferZone")
+		}
+		if len(l.Regions) == 0 {
+			es.add("spec.localityFailover.regions", "is required")
+		}
+	}
 	if c := s.CircuitBreaker; c != nil {
-		if c.MaxRequests == 0 && c.MaxRetries == 0 && c.RetryBudget == nil && c.Adaptive == nil {
-			es.add("spec.circuitBreaker", "needs maxRequests, maxRetries, retryBudget or adaptive")
+		if c.MaxRequests == 0 && c.MaxRetries == 0 && c.RetryBudget == nil && c.Adaptive == nil && c.MaxConnections == 0 {
+			es.add("spec.circuitBreaker", "needs maxRequests, maxRetries, retryBudget, adaptive or maxConnections")
 		}
 		if a := c.Adaptive; a != nil {
 			checkDuration(es, "spec.circuitBreaker.adaptive.interval", a.Interval)

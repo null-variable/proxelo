@@ -18,6 +18,10 @@ type objectMeta struct {
 	Annotations       map[string]string `json:"annotations,omitempty"`
 }
 
+type node struct {
+	Metadata objectMeta `json:"metadata"`
+}
+
 // key is "namespace/name".
 func (m objectMeta) key() string { return m.Namespace + "/" + m.Name }
 

@@ -873,10 +873,20 @@ How Kubernetes objects map to Proxelo:
     from the waypoint's namespace, with Istio's keys (`cacert`, or `ca.crt`,
     also in `<credentialName>-cacert`). Settings of a port replace the others
     whole. Without a `connectTimeout`, connecting takes at most the mesh's, 10s
-    by default. What is not supported, such as `maxConnections`, `tcpKeepalive`,
-    `warmup`, locality failover and `proxyProtocol`, becomes a `NotConverted`
-    Event on the DestinationRule. A Service whose TLS settings cannot be used
-    is not served, rather than reached without them.
+    by default. What is not supported, such as `http1MaxPendingRequests`,
+    `useClientProtocol` and the locality settings `distribute` and
+    `failoverPriority`, becomes a `NotConverted` Event on the DestinationRule.
+    A Service whose TLS settings cannot be used is not served, rather than
+    reached without them.
+    - `maxConnections` holds per proxy pod. An HTTP request over it waits for a
+      connection, a TCP connection over it is closed, and gRPC is not limited.
+    - `proxyProtocol` names the client, so clients do not share connections.
+    - `warmup` applies to `ROUND_ROBIN` and `LEAST_REQUEST`.
+    - `tcpKeepalive` takes what it leaves out from the mesh's.
+    - With `outlierDetection`, endpoints in the waypoint's zone go first, then
+      those in its region, in the region `failover` names, and the rest. The
+      regions are those of the nodes' `topology.kubernetes.io/region` labels and
+      of a ServiceEntry's `locality`.
   - RequestAuthentications with a `targetRef` are enforced the same way: which
     tokens are taken, `presence`, where tokens are looked for, and the headers
     set from claims. A rule without `jwks` and `jwksUri` finds the keys

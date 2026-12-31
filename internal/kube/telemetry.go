@@ -107,7 +107,10 @@ type meshConfig struct {
 	// TrustDomainAliases are other names of TrustDomain in policies.
 	TrustDomainAliases []string `json:"trustDomainAliases"`
 	ConnectTimeout     string   `json:"connectTimeout"`
-	PathNormalization  struct {
+	// Of connections to targets, where no DestinationRule says otherwise.
+	TCPKeepalive      *tcpKeepalive    `json:"tcpKeepalive"`
+	LocalityLBSetting *localitySetting `json:"localityLbSetting"`
+	PathNormalization struct {
 		Normalization string `json:"normalization"`
 	} `json:"pathNormalization"`
 	AccessLogFile      string               `json:"accessLogFile"`

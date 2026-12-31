@@ -99,12 +99,64 @@ func TestTrafficPolicyTLS(t *testing.T) {
 func TestTrafficPolicyStreamAndProblems(t *testing.T) {
 	b, u, err := reached(t, `{"host":"api","trafficPolicy":{"proxyProtocol":{"version":"V2"},"connectionPool":{"tcp":{"maxConnections":3},"http":{"http2MaxRequests":5}},
 		"loadBalancer":{"consistentHash":{"useSourceIp":true}}}}`, "", true)
-	if err != "" || u.CircuitBreaker != nil || u.Balancing.Key != "$remote_addr" {
-		t.Errorf("%s: %+v", err, u)
+	if err != "" || u.Balancing.Key != "$remote_addr" || u.ProxyProtocol != 2 || len(b.drProblems) != 0 {
+		t.Errorf("%s: %+v, problems %v", err, u, b.drProblems)
 	}
-	for _, w := range []string{"proxyProtocol", "maxConnections"} {
+	if c := u.CircuitBreaker; c == nil || c.MaxConnections != 3 || c.MaxRequests != 0 {
+		t.Errorf("circuit breaker %+v", c)
+	}
+	b, u, _ = reached(t, `{"host":"api","trafficPolicy":{"loadBalancer":{"simple":"RANDOM","warmup":{"duration":"10s"},"localityLbSetting":{"failover":[{"from":"a","to":"b"}],"failoverPriority":["x"]}}}}`, "", false)
+	if u.Warmup != nil || u.PreferZone {
+		t.Errorf("%+v", u)
+	}
+	for _, w := range []string{"warmup", "failoverPriority", "needs outlierDetection"} {
 		if !strings.Contains(b.drProblems["shop/dr"], w) {
 			t.Errorf("no problem about %s: %v", w, b.drProblems)
+		}
+	}
+}
+
+func TestTrafficPolicyConnections(t *testing.T) {
+	b, _ := virtual(t)
+	var dr destinationRule
+	if err := json.Unmarshal([]byte(`{"metadata":{"namespace":"shop","name":"dr"},"spec":{"host":"api","trafficPolicy":{
+		"connectionPool":{"tcp":{"tcpKeepalive":{"probes":4,"time":"30s"}}},"outlierDetection":{},
+		"loadBalancer":{"warmup":{"duration":"20s","aggression":2,"minimumPercent":0},"localityLbSetting":{"failover":[{"from":"kr","to":"jp"}]}}}}}`), &dr); err != nil {
+		t.Fatal(err)
+	}
+	interval := "5s"
+	b.w.mesh.TCPKeepalive = &tcpKeepalive{Probes: 9, Interval: &interval}
+	b.w.regions = map[string]string{"kr-a": "kr", "jp-a": "jp"}
+	up := func() *model.UpstreamSpec {
+		id, err := b.upstream([]backend{{ns: "shop", name: "api", port: 80, weight: 1}}, "test")
+		if err != "" {
+			t.Fatal(err)
+		}
+		return &b.upstreams[id].Spec
+	}
+	if k := up().TCPKeepalive; k == nil || *k != (model.TCPKeepalive{Probes: 9, Interval: "5s"}) {
+		t.Errorf("the mesh's keepalive %+v", k)
+	}
+	b.w.destinationRules = []destinationRule{dr}
+	u := up()
+	if len(b.drProblems) != 0 {
+		t.Errorf("problems %v", b.drProblems)
+	}
+	if k := u.TCPKeepalive; k == nil || *k != (model.TCPKeepalive{Probes: 4, Time: "30s", Interval: "5s"}) {
+		t.Errorf("keepalive %+v", k)
+	}
+	if w := u.Warmup; w == nil || w.Duration != "20s" || w.Aggression != 2 || w.MinPercent == nil || *w.MinPercent != 0 {
+		t.Errorf("warmup %+v", w)
+	}
+	if l := u.LocalityFailover; !u.PreferZone || l == nil || l.Regions["jp-a"] != "jp" || l.Failover["kr"] != "jp" {
+		t.Errorf("locality %+v", l)
+	}
+}
+
+func TestEntryLocality(t *testing.T) {
+	for in, want := range map[string][2]string{"": {"", ""}, "kr": {"kr", "kr"}, "kr/a": {"kr", "a"}, "kr/a/r1": {"kr", "a"}} {
+		if region, zone := entryLocality(in); [2]string{region, zone} != want {
+			t.Errorf("%q: %q %q", in, region, zone)
 		}
 	}
 }

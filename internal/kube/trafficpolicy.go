@@ -103,11 +103,11 @@ type trafficSettings struct {
 
 type connectionPool struct {
 	TCP *struct {
-		MaxConnections        int32     `json:"maxConnections,omitempty"`
-		ConnectTimeout        *string   `json:"connectTimeout,omitempty"`
-		IdleTimeout           *string   `json:"idleTimeout,omitempty"`
-		MaxConnectionDuration *string   `json:"maxConnectionDuration,omitempty"`
-		TCPKeepalive          *struct{} `json:"tcpKeepalive,omitempty"`
+		MaxConnections        int32         `json:"maxConnections,omitempty"`
+		ConnectTimeout        *string       `json:"connectTimeout,omitempty"`
+		IdleTimeout           *string       `json:"idleTimeout,omitempty"`
+		MaxConnectionDuration *string       `json:"maxConnectionDuration,omitempty"`
+		TCPKeepalive          *tcpKeepalive `json:"tcpKeepalive,omitempty"`
 	} `json:"tcp,omitempty"`
 	HTTP *struct {
 		HTTP1MaxPendingRequests  int32     `json:"http1MaxPendingRequests,omitempty"`
@@ -141,15 +141,40 @@ type loadBalancer struct {
 	LocalityLBSetting  *localitySetting `json:"localityLbSetting,omitempty"`
 	ZoneAwareLBSetting *localitySetting `json:"zoneAwareLbSetting,omitempty"`
 	BackendUtilization *struct{}        `json:"backendUtilization,omitempty"`
-	Warmup             *struct{}        `json:"warmup,omitempty"`
-	WarmupDurationSecs *string          `json:"warmupDurationSecs,omitempty"`
+	Warmup             *warmup          `json:"warmup,omitempty"`
+	// Deprecated for warmup, which goes before it.
+	WarmupDurationSecs *string `json:"warmupDurationSecs,omitempty"`
+}
+
+type warmup struct {
+	Duration       *string  `json:"duration,omitempty"`
+	MinimumPercent *float64 `json:"minimumPercent,omitempty"`
+	Aggression     *float64 `json:"aggression,omitempty"`
+}
+
+type tcpKeepalive struct {
+	Probes   uint32  `json:"probes,omitempty"`
+	Time     *string `json:"time,omitempty"`
+	Interval *string `json:"interval,omitempty"`
+}
+
+// over is k with what it leaves out taken from base, as istiod does with
+// the mesh's.
+func (k *tcpKeepalive) over(base *tcpKeepalive) *tcpKeepalive {
+	if k == nil || base == nil {
+		return cmp.Or(k, base)
+	}
+	return &tcpKeepalive{Probes: cmp.Or(k.Probes, base.Probes), Time: cmp.Or(k.Time, base.Time), Interval: cmp.Or(k.Interval, base.Interval)}
 }
 
 type localitySetting struct {
-	Enabled          *bool      `json:"enabled,omitempty"`
-	Distribute       []struct{} `json:"distribute,omitempty"`
-	Failover         []struct{} `json:"failover,omitempty"`
-	FailoverPriority []string   `json:"failoverPriority,omitempty"`
+	Enabled    *bool      `json:"enabled,omitempty"`
+	Distribute []struct{} `json:"distribute,omitempty"`
+	Failover   []struct {
+		From string `json:"from"`
+		To   string `json:"to"`
+	} `json:"failover,omitempty"`
+	FailoverPriority []string `json:"failoverPriority,omitempty"`
 }
 
 type outlierDetection struct {
@@ -258,8 +283,15 @@ func (b *builder) applyPolicy(u *model.UpstreamSpec, be backend, t *trafficPolic
 	if t.Tunnel != nil {
 		warn("tunnel is not supported")
 	}
-	if t.ProxyProtocol != nil {
-		warn("proxyProtocol is not supported")
+	if p := t.ProxyProtocol; p != nil {
+		switch p.Version {
+		case "", "V1":
+			u.ProxyProtocol = 1
+		case "V2":
+			u.ProxyProtocol = 2
+		default:
+			warn("proxyProtocol version %s is not supported", p.Version)
+		}
 	}
 	var circuit model.CircuitBreaker
 	if c := t.ConnectionPool; c != nil {
@@ -282,11 +314,9 @@ func (b *builder) applyPolicy(u *model.UpstreamSpec, be backend, t *trafficPolic
 			}
 		}
 		if s := c.TCP; s != nil {
-			if s.MaxConnections > 0 {
-				warn("maxConnections is not supported")
-			}
+			circuit.MaxConnections = uint32(max(s.MaxConnections, 0))
 			if s.TCPKeepalive != nil {
-				warn("tcpKeepalive is not supported")
+				u.TCPKeepalive = keepaliveOf(s.TCPKeepalive.over(b.w.mesh.TCPKeepalive), duration)
 			}
 			if be.l4 {
 				if s.ConnectTimeout != nil || s.IdleTimeout != nil || s.MaxConnectionDuration != nil {
@@ -352,6 +382,30 @@ func (b *builder) applyPolicy(u *model.UpstreamSpec, be backend, t *trafficPolic
 	return ""
 }
 
+// regions is the region of each zone of the nodes and of be's endpoints.
+func (b *builder) regions(be backend) map[string]string {
+	out := maps.Clone(b.w.regions)
+	if out == nil {
+		out = map[string]string{}
+	}
+	if e := b.w.services[be.ns+"/"+be.name].entry; e != nil {
+		for _, p := range e.endpoints {
+			if region, zone := entryLocality(p.Locality); zone != "" {
+				out[zone] = region
+			}
+		}
+	}
+	return out
+}
+
+// keepaliveOf is k for an upstream; nil for nil.
+func keepaliveOf(k *tcpKeepalive, duration func(string, *string) string) *model.TCPKeepalive {
+	if k == nil {
+		return nil
+	}
+	return &model.TCPKeepalive{Probes: k.Probes, Time: duration("tcpKeepalive.time", k.Time), Interval: duration("tcpKeepalive.interval", k.Interval)}
+}
+
 func (b *builder) applyBalancing(u *model.UpstreamSpec, be backend, t *trafficPolicy, warn func(string, ...any), duration func(string, *string) string) {
 	l := t.LoadBalancer
 	if l == nil {
@@ -360,19 +414,46 @@ func (b *builder) applyBalancing(u *model.UpstreamSpec, be backend, t *trafficPo
 	// As in Istio, endpoints nearby go first only when outlier detection
 	// tells when to leave them.
 	local := t.OutlierDetection != nil
-	for _, s := range []*localitySetting{l.LocalityLBSetting, l.ZoneAwareLBSetting} {
-		if s == nil {
-			continue
-		}
-		if s.Enabled != nil && !*s.Enabled {
+	// The rule's setting replaces the mesh's whole.
+	set := cmp.Or(l.LocalityLBSetting, l.ZoneAwareLBSetting, b.w.mesh.LocalityLBSetting)
+	failover := map[string]string{}
+	if set != nil {
+		if set.Enabled != nil && !*set.Enabled {
 			local = false
-		} else if len(s.Distribute)+len(s.Failover)+len(s.FailoverPriority) > 0 {
-			warn("locality distribute, failover and failoverPriority are not supported")
+		} else {
+			if len(set.Distribute)+len(set.FailoverPriority) > 0 {
+				warn("locality distribute and failoverPriority are not supported")
+			}
+			if len(set.Failover) > 0 && !local {
+				warn("locality failover needs outlierDetection")
+			}
+			for _, f := range set.Failover {
+				failover[f.From] = f.To
+			}
 		}
 	}
 	u.PreferZone = u.PreferZone || local
-	if l.Warmup != nil || l.WarmupDurationSecs != nil {
-		warn("warmup is not supported")
+	if u.PreferZone {
+		if regions := b.regions(be); len(regions) > 0 {
+			u.LocalityFailover = &model.LocalityFailover{Regions: regions, Failover: failover}
+		} else if len(failover) > 0 {
+			warn("locality failover: no node or endpoint has a region")
+		}
+	}
+	// As in Istio, for round robin and least request only.
+	if l.ConsistentHash == nil && l.Simple != "RANDOM" && l.Simple != "PASSTHROUGH" {
+		if w := l.Warmup; w != nil {
+			if d := duration("warmup.duration", w.Duration); d != "" {
+				u.Warmup = &model.Warmup{Duration: d, MinPercent: w.MinimumPercent}
+				if w.Aggression != nil {
+					u.Warmup.Aggression = *w.Aggression
+				}
+			}
+		} else if d := duration("warmupDurationSecs", l.WarmupDurationSecs); d != "" {
+			u.Warmup = &model.Warmup{Duration: d}
+		}
+	} else if l.Warmup != nil || l.WarmupDurationSecs != nil {
+		warn("warmup applies to ROUND_ROBIN and LEAST_REQUEST only")
 	}
 	if l.BackendUtilization != nil {
 		warn("backendUtilization is not supported")
