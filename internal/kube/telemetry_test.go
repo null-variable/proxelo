@@ -120,7 +120,7 @@ func TestTelemetryTrace(t *testing.T) {
 		t.Fatalf("%+v", p)
 	}
 
-	b, svc = telemetryBuilder(t, testMesh, `{"metadata":{"namespace":"shop","name":"t"},"spec":{"metrics":[{}],"tracing":[{"providers":[{"name":"otel"}],
+	b, svc = telemetryBuilder(t, testMesh, `{"metadata":{"namespace":"shop","name":"t"},"spec":{"tracing":[{"providers":[{"name":"otel"}],
 		"randomSamplingPercentage":100,"customTags":{"a":{"literal":{"value":"$5"}},"b":{"header":{"name":"X-B","defaultValue":"none"}},
 		"c":{"environment":{"name":"C","defaultValue":"d"}},"d":{"formatter":{"value":"%REQ(:METHOD)%"}},"e":{"environment":{"name":"E"}}}}]}}`)
 	b.telemetryPolicies(b.gateway, svc, "s", "k")
@@ -135,7 +135,7 @@ func TestTelemetryTrace(t *testing.T) {
 			t.Errorf("%+v, want %+v", p.Attributes[i], want[i])
 		}
 	}
-	for _, s := range []string{"metrics", "tag c"} {
+	for _, s := range []string{"tag c"} {
 		if !strings.Contains(b.telProblems["shop/t"], s) {
 			t.Errorf("problems %q", b.telProblems["shop/t"])
 		}

@@ -63,7 +63,7 @@ func (st *site) streams(items []*model.Stream, cert func(path, id string) (uint3
 			}
 			leastTimeIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], true)
 			dynamicIn(st.c, fmt.Sprintf("%s.routes[%d].upstream", base, i), st.upstreams.items[ui], r.Target)
-			sr := &snapshotv1.StreamRoute{Upstream: ui, Target: r.Target, Destinations: r.Destinations}
+			sr := &snapshotv1.StreamRoute{Upstream: ui, Target: r.Target, Destinations: r.Destinations, IstioMetrics: istioMetrics(r.IstioMetrics)}
 			if d := r.DirectResponse; d != nil {
 				// Not nil when empty.
 				sr.DirectResponse = append([]byte{}, *d...)

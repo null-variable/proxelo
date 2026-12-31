@@ -43,10 +43,10 @@ rules:
   - apiGroups: [extensions.istio.io]
     resources: [wasmplugins, trafficextensions]
     verbs: [get, list, watch]
-  # The pods of a DestinationRule's subset.
+  # The pods of a DestinationRule's subset, and those Istio's metrics name.
   - apiGroups: [""]
     resources: [pods]
-    verbs: [list]
+    verbs: [list, watch]
   - apiGroups: [certificates.k8s.io]
     resources: [clustertrustbundles]
     verbs: [get, list, watch]

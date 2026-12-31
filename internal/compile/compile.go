@@ -199,6 +199,8 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		out.SourceNamespace = s.Spec.SourceNamespace
 		out.Head = requestHead(s.Spec.RequestHead)
 		out.LocalReplies = localReplies(s.Spec.LocalReplies)
+		out.IstioMetrics = istioMetrics(s.Spec.IstioMetrics)
+		out.EnvoyFailureStatus = s.Spec.EnvoyFailureStatus
 		if p := s.Spec.ProxyStatus; p != nil {
 			out.ProxyStatus = &snapshotv1.ProxyStatus{Name: p.Name, NoDetails: p.NoDetails, NoFlags: p.NoFlags,
 				RecommendedStatus: p.RecommendedStatus}

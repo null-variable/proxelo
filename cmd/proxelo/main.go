@@ -216,7 +216,7 @@ func control(args []string) error {
 		if err != nil {
 			return fmt.Errorf("-kubernetes: %w", err)
 		}
-		kcfg := kube.Config{ListenHost: "0.0.0.0", HTTPPort: 80, HTTPSPort: 443, PublishService: *kubePublish, Interval: 5 * time.Second, SharedNodes: splitList(*kubeSharedNodes)}
+		kcfg := kube.Config{ListenHost: "0.0.0.0", HTTPPort: 80, HTTPSPort: 443, PublishService: *kubePublish, Interval: 5 * time.Second, SharedNodes: splitList(*kubeSharedNodes), Workloads: dist.SetWorkloads}
 		if *kubeGatewayImage != "" {
 			if *nodeListen == "" || *kubeNodeService == "" {
 				return errors.New("-kubernetes-gateway-proxy-image needs -node-listen and -kubernetes-node-service")

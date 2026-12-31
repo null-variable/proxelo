@@ -117,6 +117,8 @@ type Distributor struct {
 	// with the version it was last set at.
 	discovered  map[string]discoveredSet
 	discVersion uint64
+	// workloads are the pods the labels of Istio's metrics name.
+	workloads workloadSet
 
 	// wasm gives the bytes of a module by SHA-256; nil when none are kept.
 	wasm func(ctx context.Context, sha string) ([]byte, error)
@@ -164,6 +166,8 @@ type node struct {
 	purges []*distribv1.Purge
 	// Version of each upstream's discovered targets sent on this connection.
 	sentDiscovered map[string]uint64
+	// Version of the workloads sent on this connection; 0: none.
+	sentWorkloads uint64
 	// SHA-256 of the modules the proxy has: from Hello, then those sent.
 	wasm map[string]bool
 	// replaced is closed when the control plane ends the connection: a
@@ -340,7 +344,14 @@ func (d *Distributor) sendLoop(ctx context.Context, stream distribv1.Distributio
 		sentTap := n.sentTap
 		purges := n.takePurges()
 		discovered := n.takeDiscovered(d.discovered)
+		workloads := n.takeWorkloads(&d.workloads)
 		d.mu.Unlock()
+		for _, w := range workloads {
+			resp := &distribv1.SyncResponse{Kind: &distribv1.SyncResponse_Workloads{Workloads: w}}
+			if err := stream.Send(resp); err != nil {
+				return err
+			}
+		}
 		for _, t := range discovered {
 			resp := &distribv1.SyncResponse{Kind: &distribv1.SyncResponse_Discovered{Discovered: t}}
 			if err := stream.Send(resp); err != nil {

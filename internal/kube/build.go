@@ -50,6 +50,8 @@ type world struct {
 	envoyFilters     []envoyFilter
 	// mesh is istiod's configuration, empty without it.
 	mesh meshConfig
+	// cluster is the cluster's name in the mesh.
+	cluster string
 	// headless are the endpoints of headless Services.
 	headless []endpointSlice
 	// configMaps are those the policies and our Gateways name.

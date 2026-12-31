@@ -451,6 +451,12 @@ type SiteSpec struct {
 	// Adds a Proxy-Status header (RFC 9209) to the responses the proxy makes
 	// because a request failed. Nil: none.
 	ProxyStatus *ProxyStatus `json:"proxyStatus,omitempty"`
+	// EnvoyFailureStatus answers 503, as Envoy does, in place of 502 or 504
+	// when no target could take a request, its connection failed or timed
+	// out, or the upstream closed it before the response.
+	EnvoyFailureStatus bool `json:"envoyFailureStatus,omitempty"`
+	// Counts the site's requests in Istio's standard metrics. Nil: not.
+	IstioMetrics *IstioMetrics `json:"istioMetrics,omitempty"`
 	// Route IDs in display order. Matching priority does not depend on it.
 	Routes []string `json:"routes,omitempty"`
 	// Server-level rewrites, run before a route is chosen.
@@ -3260,6 +3266,9 @@ type StreamRoute struct {
 	// the policies and authorizations let the session pass; then it closes.
 	// Empty but set: closed at once. Upstream is required but not used.
 	DirectResponse *string `json:"directResponse,omitempty"`
+	// Counts the route's sessions in Istio's standard TCP metrics, on tcp
+	// streams. Nil: not.
+	IstioMetrics *IstioMetrics `json:"istioMetrics,omitempty"`
 	// Terminate TLS for this route's sessions, on a stream with sslPreread:
 	// the upstream gets the decrypted bytes, while other routes pass TLS
 	// through. defaultCertificate is required.

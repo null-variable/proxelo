@@ -297,6 +297,9 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	}
 	s.Spec.HTTP, s.Spec.RequestHead = &ef.http, ef.head
 	s.Spec.LocalReplies, s.Spec.ProxyStatus = ef.replies, ef.proxyStatus
+	s.Spec.IstioMetrics = b.istioMetrics(b.gateway, p.svc)
+	// Retries and alerts of a mesh look for the status Istio's waypoint gives.
+	s.Spec.EnvoyFailureStatus = true
 	sb := &siteBuild{site: s, routes: map[string]bool{}, fault: ef.fault,
 		transcoder: ef.transcoder, grpcWeb: ef.grpcWeb, http1Bridge: ef.http1Bridge, sticky: ef.sticky, stickyFrom: ef.stickyFrom,
 		adaptive: ef.adaptive, adaptiveFrom: ef.adaptiveFrom, idle: idle, connect: b.w.mesh.connectTimeout(), longest: ef.streamMax}
@@ -397,6 +400,7 @@ func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, s
 	}
 	conn := b.envoyConnPolicies(w.gw, svc, port, false)
 	r.DirectResponse = conn.answer
+	r.IstioMetrics = b.istioMetrics(w.gw, svc)
 	r.Policies = append(conn.policies, b.wasmPolicies(w.gw, svc, port, true)...)
 	st.st.Spec.Routes = append(st.st.Spec.Routes, r)
 	st.sources = append(st.sources, source)

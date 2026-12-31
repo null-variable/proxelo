@@ -24,6 +24,22 @@ const telemetriesPath = "/apis/telemetry.istio.io/v1/telemetries"
 // Telemetries name.
 const istioConfigPath = "/api/v1/namespaces/" + istioRootNamespace + "/configmaps/istio"
 
+// istioInjectorPath has Istio's Helm values, for the cluster's name.
+const istioInjectorPath = "/api/v1/namespaces/" + istioRootNamespace + "/configmaps/istio-sidecar-injector"
+
+// istioCluster is the cluster's name in those values, or istiod's default.
+func istioCluster(values string) string {
+	var v struct {
+		Global struct {
+			MultiCluster struct {
+				ClusterName string `json:"clusterName"`
+			} `json:"multiCluster"`
+		} `json:"global"`
+	}
+	_ = json.Unmarshal([]byte(values), &v)
+	return cmp.Or(v.Global.MultiCluster.ClusterName, "Kubernetes")
+}
+
 type telemetry struct {
 	Metadata objectMeta `json:"metadata"`
 	Spec     struct {
@@ -34,7 +50,7 @@ type telemetry struct {
 		TargetRefs    []istioTargetRef   `json:"targetRefs,omitempty"`
 		AccessLogging []telemetryLogging `json:"accessLogging,omitempty"`
 		Tracing       []telemetryTracing `json:"tracing,omitempty"`
-		Metrics       []json.RawMessage  `json:"metrics,omitempty"`
+		Metrics       []telemetryMetrics `json:"metrics,omitempty"`
 	} `json:"spec"`
 }
 
@@ -99,6 +115,7 @@ type meshConfig struct {
 	DefaultProviders   struct {
 		AccessLogging []string `json:"accessLogging"`
 		Tracing       []string `json:"tracing"`
+		Metrics       []string `json:"metrics"`
 	} `json:"defaultProviders"`
 	DefaultConfig struct {
 		ProxyHeaders struct {
@@ -204,11 +221,6 @@ func (b *builder) telemetries(g *gateway, svc service) []*telemetry {
 			if attached(t) && (t.Metadata.Namespace == ns) == own && b.targets(t.Metadata.Namespace, t.Spec.TargetRef, t.Spec.TargetRefs, g, svc) {
 				out = append(out, t)
 			}
-		}
-	}
-	for _, t := range out {
-		if len(t.Spec.Metrics) > 0 {
-			b.warnTelemetry(t, "metrics: the proxy's metrics are its own, not Istio's")
 		}
 	}
 	return out

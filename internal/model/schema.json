@@ -3030,6 +3030,94 @@
         "mode"
       ]
     },
+    "IstioMetricLabel": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "value": {
+          "type": "string",
+          "description": "Template."
+        }
+      },
+      "x-order": [
+        "name",
+        "value"
+      ],
+      "required": [
+        "name",
+        "value"
+      ]
+    },
+    "IstioMetricOverride": {
+      "type": "object",
+      "properties": {
+        "drop": {
+          "type": "boolean",
+          "description": "Do not write the metric."
+        },
+        "labels": {
+          "type": "array",
+          "description": "Labels set to a template.",
+          "items": {
+            "$ref": "#/$defs/IstioMetricLabel"
+          }
+        },
+        "metric": {
+          "type": "string",
+          "description": "Name without the prefix istio_, such as requests_total. Empty: all."
+        },
+        "removedLabels": {
+          "type": "array",
+          "description": "Labels left out.",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "x-order": [
+        "metric",
+        "drop",
+        "labels",
+        "removedLabels"
+      ]
+    },
+    "IstioMetrics": {
+      "type": "object",
+      "description": "IstioMetrics counts the requests or connections of a mesh waypoint in Istio's standard metrics, such as istio_requests_total.",
+      "properties": {
+        "overrides": {
+          "type": "array",
+          "description": "Changes to single metrics, applied in order.",
+          "items": {
+            "$ref": "#/$defs/IstioMetricOverride"
+          }
+        },
+        "service": {
+          "type": "string",
+          "description": "destination_service, such as web.shop.svc.cluster.local."
+        },
+        "serviceName": {
+          "type": "string",
+          "description": "destination_service_name and destination_service_namespace."
+        },
+        "serviceNamespace": {
+          "type": "string"
+        }
+      },
+      "x-order": [
+        "service",
+        "serviceName",
+        "serviceNamespace",
+        "overrides"
+      ],
+      "required": [
+        "service",
+        "serviceName",
+        "serviceNamespace"
+      ]
+    },
     "JSONPath": {
       "type": "object",
       "description": "JSONPath is nginx json_set: the value at Path in the source JSON. A string is unescaped, other values come as written, objects and arrays as their JSON text. Nothing is found when the source is not valid JSON.",
@@ -5713,6 +5801,10 @@
             "type": "string"
           }
         },
+        "envoyFailureStatus": {
+          "type": "boolean",
+          "description": "EnvoyFailureStatus answers 503, as Envoy does, in place of 502 or 504 when no target could take a request, its connection failed or timed out, or the upstream closed it before the response."
+        },
         "errorPages": {
           "type": "array",
           "description": "Inherited by routes that set none of their own, as in nginx.",
@@ -5729,6 +5821,11 @@
         "http": {
           "$ref": "#/$defs/HTTPSettings",
           "description": "Core HTTP settings of the site's requests; routes override them field by field. Nil: nginx's defaults.",
+          "x-nullable": true
+        },
+        "istioMetrics": {
+          "$ref": "#/$defs/IstioMetrics",
+          "description": "Counts the site's requests in Istio's standard metrics. Nil: not.",
           "x-nullable": true
         },
         "listeners": {
@@ -5818,6 +5915,8 @@
         "requestHead",
         "localReplies",
         "proxyStatus",
+        "envoyFailureStatus",
+        "istioMetrics",
         "routes",
         "rewrite",
         "return",
@@ -6144,6 +6243,11 @@
           "description": "Sent to the client as it is instead of proxying, on tcp streams, once the policies and authorizations let the session pass; then it closes. Empty but set: closed at once. Upstream is required but not used.",
           "x-nullable": true
         },
+        "istioMetrics": {
+          "$ref": "#/$defs/IstioMetrics",
+          "description": "Counts the route's sessions in Istio's standard TCP metrics, on tcp streams. Nil: not.",
+          "x-nullable": true
+        },
         "policies": {
           "type": "array",
           "description": "Policy IDs, on tcp streams: rateLimit and connLimit, which count the route's sessions; bandwidth with shared, where request is what the client sends; authorization; and wasm, whose plugins see the session's bytes in order. Those of phase authn and authz see the connection before the authorizations are checked, the others after.",
@@ -6182,6 +6286,7 @@
         "upstream",
         "target",
         "directResponse",
+        "istioMetrics",
         "tls"
       ],
       "required": [
