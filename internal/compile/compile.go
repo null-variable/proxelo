@@ -164,6 +164,10 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		host     string
 	}
 	hostOwner := map[hostKey]string{}
+	workloadSites := map[string]bool{}
+	for _, l := range listeners.items {
+		workloadSites[l.Spec.WorkloadSite] = true
+	}
 
 	for _, s := range sites.items {
 		base := fmt.Sprintf("sites[%s].spec", s.ID)
@@ -204,6 +208,14 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 		if p := s.Spec.ProxyStatus; p != nil {
 			out.ProxyStatus = &snapshotv1.ProxyStatus{Name: p.Name, NoDetails: p.NoDetails, NoFlags: p.NoFlags,
 				RecommendedStatus: p.RecommendedStatus}
+		}
+		if len(s.Spec.Destinations) == 0 && !workloadSites[s.ID] {
+			if len(s.Spec.ConnectionPolicies) > 0 {
+				c.add(base+".connectionPolicies", "requires destinations, or a listener with this workloadSite")
+			}
+			if s.Spec.RequestHead != nil {
+				c.add(base+".requestHead", "requires destinations, or a listener with this workloadSite")
+			}
 		}
 		if len(s.Spec.Destinations) > 0 {
 			for i, id := range s.Spec.Listeners {
@@ -470,6 +482,17 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 	}
 	(&site{c: c, upstreams: upstreams, policies: policies, snap: snap, logs: logs, zones: zs}).
 		streams(streams, cert)
+	workloadStreams := map[string]bool{}
+	for _, l := range listeners.items {
+		workloadStreams[l.Spec.WorkloadStream] = true
+	}
+	for _, st := range streams {
+		// Routes by destination are for a listener's destinationStream.
+		meshed := len(st.Spec.Routes) > 0 && !slices.ContainsFunc(st.Spec.Routes, func(r model.StreamRoute) bool { return len(r.Destinations) == 0 })
+		if st.Spec.Address == "" && st.Spec.Protocol != model.StreamUDP && !st.Spec.SSLPreread && !meshed && !workloadStreams[st.ID] {
+			c.add(fmt.Sprintf("streams[%s].spec.address", st.ID), "is required unless a tcp stream serves a listener's passthrough, with sslPreread, its destinationStream, with destinations on every route, or its workloadStream")
+		}
+	}
 	// Streams compile in index order, so an index is also their position.
 	for i, l := range listeners.items {
 		if id := l.Spec.DestinationStream; id != "" {
@@ -479,6 +502,22 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 					c.add(path, "stream %q must be tcp", id)
 				} else {
 					snap.Listeners[i].DestinationStream = proto.Uint32(si)
+				}
+			}
+		}
+		snap.Listeners[i].Waypoint = l.Spec.Waypoint
+		if id := l.Spec.WorkloadSite; id != "" {
+			if si, ok := sites.resolve(c, fmt.Sprintf("listeners[%s].spec.workloadSite", l.ID), "site", id); ok {
+				snap.Listeners[i].WorkloadSite = proto.Uint32(si)
+			}
+		}
+		if id := l.Spec.WorkloadStream; id != "" {
+			path := fmt.Sprintf("listeners[%s].spec.workloadStream", l.ID)
+			if si, ok := streamIx.resolve(c, path, "stream", id); ok {
+				if streams[si].Spec.Protocol == model.StreamUDP {
+					c.add(path, "stream %q must be tcp", id)
+				} else {
+					snap.Listeners[i].WorkloadStream = proto.Uint32(si)
 				}
 			}
 		}

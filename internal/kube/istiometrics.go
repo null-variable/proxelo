@@ -142,6 +142,9 @@ func (b *builder) istioMetrics(g *gateway, svc service) *model.IstioMetrics {
 		Service:     svc.hostname(),
 		ServiceName: svc.Metadata.Name, ServiceNamespace: svc.Metadata.Namespace,
 	}
+	if svc.Metadata.Name == "" {
+		out.Service = ""
+	}
 	for _, n := range slices.Sorted(maps.Keys(merged)) {
 		m := merged[n]
 		o := model.IstioMetricOverride{Metric: n, Drop: m.disabled}

@@ -402,7 +402,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 			}
 		}
 		slices.Sort(pools)
-		k.workloads.serve(ctx, pools, cmp.Or(w.mesh.TrustDomain, "cluster.local"), w.cluster)
+		k.workloads.serve(ctx, pools, cmp.Or(w.mesh.TrustDomain, "cluster.local"), w.cluster, b.pods)
 	}
 	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.seProblems, b.raProblems, b.telProblems, b.wasmProblems, b.efProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }

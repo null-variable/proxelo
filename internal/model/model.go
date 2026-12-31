@@ -120,6 +120,15 @@ type ListenerSpec struct {
 	// destination one of its routes names in destinations; the others are
 	// HTTP. Needs proxyProtocol. The stream usually has no address.
 	DestinationStream string `json:"destinationStream,omitempty"`
+	// "namespace/name" of the Istio waypoint this listener is. Connections
+	// to the address of a pod behind it, which no site or route names in
+	// destinations, go to workloadSite when they are HTTP and else to
+	// workloadStream. Needs proxyProtocol.
+	Waypoint string `json:"waypoint,omitempty"`
+	// Site ID; the site needs neither hostnames nor destinations.
+	WorkloadSite string `json:"workloadSite,omitempty"`
+	// ID of a TCP stream, usually without an address.
+	WorkloadStream string `json:"workloadStream,omitempty"`
 	// Offer HTTP/2 through ALPN; requires TLS.
 	HTTP2 bool `json:"http2,omitempty"`
 	// Streams an HTTP/2 connection may have open at once

@@ -3478,6 +3478,19 @@
           "$ref": "#/$defs/ListenerTLS",
           "description": "TLS termination. Nil: plain TCP.",
           "x-nullable": true
+        },
+        "waypoint": {
+          "type": "string",
+          "description": "\"namespace/name\" of the Istio waypoint this listener is. Connections to the address of a pod behind it, which no site or route names in destinations, go to workloadSite when they are HTTP and else to workloadStream. Needs proxyProtocol."
+        },
+        "workloadSite": {
+          "type": "string",
+          "description": "Site ID; the site needs neither hostnames nor destinations.",
+          "x-ref": "sites"
+        },
+        "workloadStream": {
+          "type": "string",
+          "description": "ID of a TCP stream, usually without an address."
         }
       },
       "x-order": [
@@ -3490,6 +3503,9 @@
         "tls",
         "passthrough",
         "destinationStream",
+        "waypoint",
+        "workloadSite",
+        "workloadStream",
         "http2",
         "http2MaxStreams",
         "http3",

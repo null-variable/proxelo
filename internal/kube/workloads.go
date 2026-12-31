@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -125,6 +126,7 @@ type workloads struct {
 	pods           map[string]*pod
 	pools          []string
 	trust, cluster string
+	waypoints      podWaypoints
 	wake           chan struct{}
 }
 
@@ -133,13 +135,13 @@ func newWorkloads(c *Client, send func([]string, map[string]*distribv1.Workload)
 }
 
 // serve names the pools of the waypoints there are.
-func (w *workloads) serve(ctx context.Context, pools []string, trustDomain, cluster string) {
+func (w *workloads) serve(ctx context.Context, pools []string, trustDomain, cluster string, waypoints podWaypoints) {
 	if w.send == nil {
 		return
 	}
 	w.mu.Lock()
-	changed := !slices.Equal(w.pools, pools) || w.trust != trustDomain || w.cluster != cluster
-	w.pools, w.trust, w.cluster = pools, trustDomain, cluster
+	changed := !slices.Equal(w.pools, pools) || w.trust != trustDomain || w.cluster != cluster || !reflect.DeepEqual(w.waypoints, waypoints)
+	w.pools, w.trust, w.cluster, w.waypoints = pools, trustDomain, cluster, waypoints
 	w.mu.Unlock()
 	if len(pools) > 0 {
 		w.start.Do(func() {
@@ -188,6 +190,7 @@ func (w *workloads) byAddress() map[string]*distribv1.Workload {
 			continue
 		}
 		wl := p.workload(w.trust, w.cluster)
+		wl.Waypoint = w.waypoints.of(p)
 		for _, ip := range p.Status.PodIPs {
 			if a, err := netip.ParseAddr(ip.IP); err == nil {
 				out[a.Unmap().String()] = wl

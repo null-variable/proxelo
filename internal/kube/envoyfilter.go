@@ -857,6 +857,10 @@ func (b *builder) envoyConnPolicies(g *gateway, svc service, port int32, http bo
 			for j, spec := range c.specs {
 				key := fmt.Sprintf("%s/%s/%d/%s:%d", f.Metadata.Namespace, f.Metadata.Name, i, svc.Metadata.key(), port)
 				name := fmt.Sprintf("mesh-connections-%s-%s-%d-%s-%d", svc.Metadata.Namespace, svc.Metadata.Name, port, f.Metadata.Name, i)
+				if port == 0 && http {
+					// A pod's address may be both, on any port.
+					key += "/http"
+				}
 				if j > 0 {
 					key, name = fmt.Sprintf("%s/%d", key, j), fmt.Sprintf("%s-%d", name, j)
 				}
