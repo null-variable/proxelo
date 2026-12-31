@@ -602,7 +602,7 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 		if pr.Kind != nil {
 			parentKind = *pr.Kind
 		}
-		if pr.Group != nil && *pr.Group == "" && parentKind == "Service" && (kind == "HTTPRoute" || kind == "GRPCRoute") {
+		if pr.Group != nil && (*pr.Group == "" && parentKind == "Service" || *pr.Group == istioNetworking && parentKind == "ServiceEntry") && (kind == "HTTPRoute" || kind == "GRPCRoute") {
 			if rr, ok := b.serviceParent(m, pr, listeners, add); ok {
 				out = append(out, rr)
 			}
@@ -1268,7 +1268,7 @@ func (b *builder) proxyTo(bs []backend, grpc bool, o proxyOpts, source string) (
 	if err != "" {
 		return model.Action{}, problem{"BackendNotFound", err}
 	}
-	pa := &model.ProxyAction{Upstream: up, Timeouts: o.timeouts, Retry: o.retry}
+	pa := &model.ProxyAction{Upstream: up, Target: b.dynamicTarget(bs[0]), Timeouts: o.timeouts, Retry: o.retry}
 	h2 := grpc || bs[0].h2c
 	if t, _ := b.policyFor(bs[0]); len(bs) == 1 && t != nil && t.ConnectionPool != nil {
 		if s := t.ConnectionPool.TCP; s != nil {
@@ -1448,6 +1448,9 @@ func (b *builder) externalAuth(m objectMeta, kind string, a *externalAuth, sourc
 	if !p.ok() {
 		return "", p
 	}
+	if b.dynamicTarget(bs[0]) != "" {
+		return "", problem{"UnsupportedValue", "externalAuth needs a backend with endpoints of its own"}
+	}
 	up, err := b.upstream(bs, source)
 	if err != "" {
 		return "", problem{"BackendNotFound", err}
@@ -1550,6 +1553,16 @@ func (b *builder) backends(m objectMeta, kind string, refs []backendRef) ([]back
 
 func (b *builder) backend(m objectMeta, kind string, ref backendRef) (backend, problem) {
 	be := backend{ns: m.Namespace, name: ref.Name, podLabels: ref.podLabels, subset: ref.subset}
+	if b.meshed() && ref.Group != nil && *ref.Group == istioNetworking && ref.Kind != nil && *ref.Kind == "Hostname" {
+		// Istio's way to name a ServiceEntry's host.
+		key, ok := b.hostKey(ref.Name, m.Namespace)
+		if !ok {
+			return be, problem{"BackendNotFound", fmt.Sprintf("no Service or ServiceEntry has host %s", ref.Name)}
+		}
+		ns, name, _ := strings.Cut(key, "/")
+		ref.Group, ref.Kind, ref.Namespace, ref.Name = nil, nil, &ns, name
+		be.name = name
+	}
 	if (ref.Group != nil && *ref.Group != "") || (ref.Kind != nil && *ref.Kind != "Service") {
 		return be, problem{"InvalidKind", "backendRefs must be Services"}
 	}

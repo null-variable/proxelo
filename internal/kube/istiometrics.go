@@ -139,7 +139,7 @@ func (b *builder) istioMetrics(g *gateway, svc service) *model.IstioMetrics {
 		return nil
 	}
 	out := &model.IstioMetrics{
-		Service:     svc.Metadata.Name + "." + svc.Metadata.Namespace + ".svc.cluster.local",
+		Service:     svc.hostname(),
 		ServiceName: svc.Metadata.Name, ServiceNamespace: svc.Metadata.Namespace,
 	}
 	for _, n := range slices.Sorted(maps.Keys(merged)) {

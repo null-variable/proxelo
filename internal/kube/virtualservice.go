@@ -186,8 +186,10 @@ func istioHost(host, ns string) (string, bool) {
 // svc.
 func istioHostMatches(host, ns string, svc service) bool {
 	if rest, ok := strings.CutPrefix(host, "*"); ok {
-		full := svc.Metadata.Name + "." + svc.Metadata.Namespace + ".svc.cluster.local"
-		return strings.HasSuffix(full, strings.ToLower(rest))
+		return strings.HasSuffix(svc.hostname(), strings.ToLower(rest))
+	}
+	if svc.entry != nil {
+		return strings.EqualFold(host, svc.Metadata.Name)
 	}
 	key, ok := istioHost(host, ns)
 	return ok && key == svc.Metadata.key()
@@ -215,9 +217,9 @@ func (b *builder) virtualServices(g *gateway, svc service) []*virtualService {
 // port is the one the client called.
 func (b *builder) destination(d vsDestination, ns string, port int32) (backendRef, problem) {
 	var ref backendRef
-	key, ok := istioHost(d.Host, ns)
+	key, ok := b.hostKey(d.Host, ns)
 	if !ok {
-		return ref, problem{"UnsupportedValue", fmt.Sprintf("destination host %q is not a Kubernetes Service", d.Host)}
+		return ref, problem{"UnsupportedValue", fmt.Sprintf("destination host %q is neither a Kubernetes Service nor a ServiceEntry's", d.Host)}
 	}
 	svcNS, name, _ := strings.Cut(key, "/")
 	ref.Name, ref.Namespace = name, &svcNS

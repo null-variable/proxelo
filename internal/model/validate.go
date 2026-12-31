@@ -355,8 +355,8 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 			h.validate(es, fmt.Sprintf("spec.routes[%d].serverNames[%d]", i, j))
 		}
 		for j, d := range r.Destinations {
-			if _, err := netip.ParseAddrPort(d); err != nil {
-				es.add(fmt.Sprintf("spec.routes[%d].destinations[%d]", i, j), "must be ip:port")
+			if !isDestination(d) {
+				es.add(fmt.Sprintf("spec.routes[%d].destinations[%d]", i, j), "must be ip:port or ip/bits:port")
 			}
 		}
 		if len(r.Policies) > 0 && s.Protocol == StreamUDP {
@@ -369,7 +369,7 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		for j := range r.Authorizations {
 			r.Authorizations[j].validate(es, fmt.Sprintf("spec.routes[%d].authorizations[%d]", i, j))
 		}
-		if len(r.ServerNames) > 0 && s.TLS == nil && !s.SSLPreread {
+		if len(r.ServerNames) > 0 && len(r.Destinations) == 0 && s.TLS == nil && !s.SSLPreread {
 			es.add(fmt.Sprintf("spec.routes[%d].serverNames", i), "need tls or sslPreread")
 		}
 		if t := r.TLS; t != nil {
@@ -2157,6 +2157,32 @@ func (h HostMatch) validate(es *FieldErrors, p string) {
 	}
 }
 
+// isDestination accepts ip:port and ip/bits:port, IPv6 addresses in
+// brackets.
+func isDestination(d string) bool {
+	if _, err := netip.ParseAddrPort(d); err == nil {
+		return true
+	}
+	net, port, ok := cutLast(d, ":")
+	ip, bits, block := strings.Cut(net, "/")
+	if !ok || !block {
+		return false
+	}
+	if a, err := netip.ParseAddrPort(ip + ":" + port); err != nil || a.Addr().Zone() != "" {
+		return false
+	}
+	_, err := netip.ParsePrefix(strings.Trim(ip, "[]") + "/" + bits)
+	return err == nil
+}
+
+func cutLast(s, sep string) (string, string, bool) {
+	i := strings.LastIndex(s, sep)
+	if i < 0 {
+		return s, "", false
+	}
+	return s[:i], s[i+len(sep):], true
+}
+
 func (s *SiteSpec) validate(es *FieldErrors) {
 	if len(s.Listeners) == 0 {
 		es.add("spec.listeners", "at least one listener is required")
@@ -2166,8 +2192,8 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 		h.validate(es, fmt.Sprintf("spec.hostnames[%d]", i))
 	}
 	for i, d := range s.Destinations {
-		if _, err := netip.ParseAddrPort(d); err != nil {
-			es.add(fmt.Sprintf("spec.destinations[%d]", i), "must be ip:port")
+		if !isDestination(d) {
+			es.add(fmt.Sprintf("spec.destinations[%d]", i), "must be ip:port or ip/bits:port")
 		}
 	}
 	if s.SourceNamespace != "" && len(s.Destinations) == 0 {
@@ -2686,7 +2712,10 @@ func (s *RouteSpec) validate(es *FieldErrors) {
 		if t := a.Grpc.Transcoder; t != nil {
 			t.validate(es, "spec.action.grpc.transcoder")
 		}
-		a.Grpc.onlyProxy(es, "spec.action.grpc")
+		// Unlike a gateway's or memcached's its target may be per request.
+		noTarget := a.Grpc.ProxyAction
+		noTarget.Target = ""
+		noTarget.onlyProxy(es, "spec.action.grpc")
 		a.Grpc.onlyProxyOrGateway(es, "spec.action.grpc")
 		if a.Grpc.LimitRate != "" {
 			es.add("spec.action.grpc.limitRate", "is not supported for grpc")
@@ -3081,6 +3110,9 @@ func (s *UpstreamSpec) validate(es *FieldErrors) {
 		es.add("spec.dynamic", "conflicts with targets, discovery and sticky")
 	case len(s.Targets) == 0 && s.Discovery == nil && !s.Dynamic:
 		es.add("spec.targets", "at least one target is required without discovery or dynamic")
+	}
+	if s.SystemResolver && (!s.Dynamic || s.Resolver != nil) {
+		es.add("spec.systemResolver", "needs dynamic, without resolver")
 	}
 	if d := s.Discovery; d != nil {
 		d.validate(es)

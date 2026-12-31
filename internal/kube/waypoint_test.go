@@ -151,6 +151,9 @@ func TestWaypoint(t *testing.T) {
 	if !strings.Contains(dep, "istio.io/dataplane-mode:ambient") {
 		t.Errorf("deployment %s", dep)
 	}
+	if !strings.Contains(dep, "ambient.istio.io/dns-capture:false") {
+		t.Errorf("ztunnel answers the waypoint's DNS queries: %s", dep)
+	}
 	if !strings.Contains(svc, "type:ClusterIP") || !strings.Contains(svc, "port:15008") {
 		t.Errorf("service %s", svc)
 	}

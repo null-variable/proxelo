@@ -446,7 +446,7 @@ func (c *compiler) compile(cfg model.Config, revision uint64) *snapshotv1.Snapsh
 			out.DiscoveredService = d.Selector[0]
 		}
 		out.PreferZone = sp.PreferZone
-		out.Dynamic = sp.Dynamic
+		out.Dynamic, out.SystemResolver = sp.Dynamic, sp.SystemResolver
 		out.Resolver = resolverIR(sp.Resolver)
 		snap.Upstreams = append(snap.Upstreams, out)
 	}

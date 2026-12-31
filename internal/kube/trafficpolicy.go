@@ -457,7 +457,10 @@ func (b *builder) ruleTLS(c *clientTLS, be backend) (*model.UpstreamTLS, string)
 	}
 	name := strings.ToLower(c.SNI)
 	if name == "" {
-		name = be.name + "." + be.ns + ".svc.cluster.local"
+		// Empty for the name each request is sent to.
+		if svc := b.w.services[be.ns+"/"+be.name]; !svc.entry.dynamicDNS() {
+			name = svc.hostname()
+		}
 	}
 	t := &model.UpstreamTLS{ServerName: name, SNI: true, Depth: 9, Verify: c.InsecureSkipVerify == nil || !*c.InsecureSkipVerify}
 	if t.Verify {

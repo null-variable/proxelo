@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -365,8 +366,15 @@ func infraObjects(g *gateway, extra []gatewayListener, gp GatewayProxies, name, 
 		podLabels[dataplaneLabel] = "ambient"
 	}
 	podMeta := map[string]any{"labels": podLabels}
-	if len(annotations) > 0 {
-		podMeta["annotations"] = annotations
+	podAnnotations := maps.Clone(annotations)
+	if _, ok := annotations[dnsCaptureAnnotation]; isWaypoint(g) && !ok {
+		if podAnnotations == nil {
+			podAnnotations = map[string]string{}
+		}
+		podAnnotations[dnsCaptureAnnotation] = "false"
+	}
+	if len(podAnnotations) > 0 {
+		podMeta["annotations"] = podAnnotations
 	}
 	dep := meta(infraDeployment)
 	dep["spec"] = map[string]any{
