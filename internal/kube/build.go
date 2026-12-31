@@ -84,6 +84,7 @@ type builder struct {
 
 	listeners map[string]*model.Listener // by pool and port
 	streams   map[string]*streamBuild    // by pool, protocol and port
+	meshL4    map[string][]meshRoute     // by meshSiteKey
 	sites     map[string]*siteBuild      // by listener ID and host
 	upstreams map[string]*model.Upstream // by ID
 	certs     map[string]*model.Certificate
@@ -238,7 +239,7 @@ func (s *siteBuild) limitRequests(a *model.Action) {
 func newBuilder(w *world, listenHost string) *builder {
 	b := &builder{
 		w: w, listenHost: listenHost, gatewayPool: func(*gateway) string { return "" },
-		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
+		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{}, meshL4: map[string][]meshRoute{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
 		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, seProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{}, wasmProblems: map[string]string{}, efProblems: map[string]string{},

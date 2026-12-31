@@ -316,3 +316,115 @@ func TestMeshPaths(t *testing.T) {
 		}
 	}
 }
+
+// l4World is a Service "db" with a TCP and an HTTP port behind waypoint "wp",
+// others to route to, and what more adds.
+func l4World(t *testing.T, more func(*world)) (*builder, map[string][]routeResult) {
+	t.Helper()
+	w := &world{services: map[string]service{}, namespaces: map[string]namespace{
+		"shop": {Metadata: objectMeta{Name: "shop", Labels: map[string]string{waypointLabel: "wp"}}},
+	}}
+	for i, n := range []string{"db", "one", "two"} {
+		w.services["shop/"+n] = decoded[service](t, fmt.Sprintf(`{"metadata":{"namespace":"shop","name":%q},"spec":{"clusterIP":"10.0.0.%d",
+			"ports":[{"name":"tcp-a","port":9000},{"name":"http","port":80}]}}`, n, i+1))
+	}
+	more(w)
+	b := newBuilder(w, "0.0.0.0")
+	var ls []acceptedListener
+	for _, n := range []string{"wp", "next"} {
+		g := &gateway{}
+		g.Metadata.Namespace, g.Metadata.Name = "shop", n
+		g.Spec.Listeners = []gatewayListener{{Name: "mesh", Port: 15088, Protocol: proxyListener}}
+		ls = append(ls, acceptedListener{gw: g, l: &model.Listener{Meta: meta(model.ListenerKind, n, "listener/"+n)}, spec: g.Spec.Listeners[0]})
+	}
+	results := map[string][]routeResult{}
+	b.l4Routes("TLSRoute", w.tlsRoutes, ls, results)
+	b.l4Routes("TCPRoute", w.tcpRoutes, ls, results)
+	b.meshServices(ls)
+	return b, results
+}
+
+// l4To lists the routes for 10.0.0.1:9000 on a waypoint as "name source".
+func l4To(b *builder, waypoint string) []string {
+	var out []string
+	for key, st := range b.streams {
+		for i, r := range st.st.Spec.Routes {
+			if !strings.HasSuffix(key, b.listenerID(waypoint)) || !slices.Contains(r.Destinations, "10.0.0.1:9000") {
+				continue
+			}
+			name := "*"
+			if len(r.ServerNames) > 0 {
+				name = r.ServerNames[0].Value
+			}
+			out = append(out, name+" "+st.sources[i])
+		}
+	}
+	return out
+}
+
+func (b *builder) listenerID(name string) string {
+	return meta(model.ListenerKind, name, "listener/"+name).ID
+}
+
+func l4RouteOn(t *testing.T, ns, name, parent, hosts, to string) l4Route {
+	t.Helper()
+	return decoded[l4Route](t, fmt.Sprintf(`{"metadata":{"namespace":%q,"name":%q},"spec":{"parentRefs":[{"group":"","kind":"Service","namespace":"shop",%s}],
+		"hostnames":[%s],"rules":[{"backendRefs":[{"name":%q,"namespace":"shop","port":9000}]}]}}`, ns, name, parent, hosts, to))
+}
+
+// TestWaypointL4Routes: TLSRoutes and TCPRoutes on a Service take the
+// connections to its ports without HTTP, the most specific name first.
+func TestWaypointL4Routes(t *testing.T) {
+	b, res := l4World(t, func(w *world) {
+		w.tlsRoutes = []l4Route{
+			l4RouteOn(t, "shop", "a-wild", `"name":"db"`, `"*.example.com"`, "one"),
+			l4RouteOn(t, "shop", "b-exact", `"name":"db","port":9000`, `"a.example.com"`, "two"),
+			l4RouteOn(t, "shop", "c-taken", `"name":"db"`, `"a.example.com"`, "one"),
+		}
+		w.tcpRoutes = []l4Route{
+			l4RouteOn(t, "shop", "rest", `"name":"db"`, "", "one"),
+			l4RouteOn(t, "shop", "http", `"name":"db","port":80`, "", "one"),
+			l4RouteOn(t, "far", "far", `"name":"db"`, "", "one"),
+		}
+	})
+	want := []string{"a.example.com TLSRoute/shop/b-exact", "*.example.com TLSRoute/shop/a-wild", "* TCPRoute/shop/rest"}
+	if got := l4To(b, "wp"); !slices.Equal(got, want) {
+		t.Errorf("routes %q, want %q", got, want)
+	}
+	for src, reason := range map[string]string{
+		"TLSRoute/shop/b-exact": "", "TLSRoute/shop/c-taken": "Conflicted", "TCPRoute/shop/rest": "",
+		"TCPRoute/shop/http": "NoMatchingParent", "TCPRoute/far/far": "UnsupportedValue",
+	} {
+		if r := res[src]; len(r) != 1 || r[0].accepted.reason+r[0].refs.reason != reason {
+			t.Errorf("%s: %+v, want %q", src, r, reason)
+		}
+	}
+}
+
+// TestWaypointCanary: the canary waypoint of a Service serves it as its own
+// waypoint does, by the labels of the Service or else of its namespace.
+func TestWaypointCanary(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		svc, ns map[string]string
+		want    bool
+	}{
+		{"none", nil, nil, false},
+		{"service", map[string]string{canaryLabel: "next"}, nil, true},
+		{"namespace", nil, map[string]string{canaryLabel: "next"}, true},
+		{"own waypoint", map[string]string{waypointLabel: "wp"}, map[string]string{canaryLabel: "next"}, false},
+		{"without a waypoint", map[string]string{waypointLabel: "none", canaryLabel: "next"}, nil, false},
+	} {
+		b, _ := l4World(t, func(w *world) {
+			s := w.services["shop/db"]
+			s.Metadata.Labels = c.svc
+			w.services["shop/db"] = s
+			for k, v := range c.ns {
+				w.namespaces["shop"].Metadata.Labels[k] = v
+			}
+		})
+		if got := len(l4To(b, "next")) == 1; got != c.want {
+			t.Errorf("%s: served by the canary: %v", c.name, got)
+		}
+	}
+}

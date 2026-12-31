@@ -213,9 +213,10 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 	results := map[string][]routeResult{}
 	b.httpRoutes(accepted, results)
 	b.grpcRoutes(accepted, results)
-	b.meshServices(accepted)
+	// TLSRoutes go before TCPRoutes on a Service's port (GEP-1294).
 	b.l4Routes("TLSRoute", b.w.tlsRoutes, accepted, results)
 	b.l4Routes("TCPRoute", b.w.tcpRoutes, accepted, results)
+	b.meshServices(accepted)
 	b.l4Routes("UDPRoute", b.w.udpRoutes, accepted, results)
 	return gwResults, results
 }
@@ -602,8 +603,8 @@ func (b *builder) attach(kind string, m objectMeta, parents []parentRef, routeHo
 		if pr.Kind != nil {
 			parentKind = *pr.Kind
 		}
-		if pr.Group != nil && (*pr.Group == "" && parentKind == "Service" || *pr.Group == istioNetworking && parentKind == "ServiceEntry") && (kind == "HTTPRoute" || kind == "GRPCRoute") {
-			if rr, ok := b.serviceParent(m, pr, listeners, add); ok {
+		if pr.Group != nil && (*pr.Group == "" && parentKind == "Service" || *pr.Group == istioNetworking && parentKind == "ServiceEntry") && kind != "UDPRoute" {
+			if rr, ok := b.serviceParent(kind, m, pr, listeners, add); ok {
 				out = append(out, rr)
 			}
 			continue
@@ -820,6 +821,12 @@ func (b *builder) l4Routes(kind string, routes []l4Route, listeners []acceptedLi
 			}
 			// One rule: the Gateway API leaves more to the implementation.
 			bs, p := b.backends(r.Metadata, kind, r.Spec.Rules[0].BackendRefs)
+			if a.mesh != nil {
+				if !b.meshRoute(a, r.Spec.Hostnames, bs, source) {
+					return problem{"Conflicted", "another route already serves this port of the Service"}
+				}
+				return p
+			}
 			if !p.ok() {
 				return p
 			}
