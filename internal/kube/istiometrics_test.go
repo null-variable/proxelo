@@ -148,13 +148,13 @@ func TestWorkloadsFollowed(t *testing.T) {
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
 	w := newWorkloads(NewClient(srv.URL, ""), func(_ []string, m map[string]*distribv1.Workload) { got <- m }, func(err error) { t.Error(err) })
-	w.serve(ctx, nil, "cluster.local", "Kubernetes")
+	w.serve(ctx, nil, "cluster.local", "Kubernetes", podWaypoints{})
 	select {
 	case m := <-got:
 		t.Fatalf("sent without a waypoint: %v", m)
 	case <-time.After(300 * time.Millisecond):
 	}
-	w.serve(ctx, []string{"gw-a"}, "cluster.local", "Kubernetes")
+	w.serve(ctx, []string{"gw-a"}, "cluster.local", "Kubernetes", podWaypoints{})
 	names := func() string {
 		t.Helper()
 		select {

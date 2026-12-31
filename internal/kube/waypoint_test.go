@@ -428,3 +428,63 @@ func TestWaypointCanary(t *testing.T) {
 		}
 	}
 }
+
+// TestWaypointWorkloads: a waypoint for workloads takes connections to the
+// addresses of the pods bound to it, under the policies of the Gateway only.
+func TestWaypointWorkloads(t *testing.T) {
+	l := &model.Listener{Meta: meta(model.ListenerKind, "wp", "listener/wp"), Spec: model.ListenerSpec{Address: "127.0.0.1:15088", ProxyProtocol: true}}
+	build := func(kind string) *builder {
+		w := &world{services: map[string]service{}, namespaces: map[string]namespace{
+			"shop": {Metadata: objectMeta{Name: "shop", Labels: map[string]string{waypointLabel: "wp"}}},
+			"far":  {Metadata: objectMeta{Name: "far", Labels: map[string]string{waypointLabel: "wp", waypointNamespaceLabel: "shop"}}},
+		}}
+		for _, target := range []string{`"kind":"Service","group":"","name":"db"`, `"kind":"Gateway","group":"gateway.networking.k8s.io","name":"wp"`} {
+			w.authorization = append(w.authorization, decoded[authorizationPolicy](t, fmt.Sprintf(`{"metadata":{"namespace":"shop","name":"p"},
+				"spec":{"action":"DENY","targetRefs":[{%s}],"rules":[{"to":[{"operation":{"ports":["9000"]}}]}]}}`, target)))
+		}
+		b := newBuilder(w, "0.0.0.0")
+		g := &gateway{}
+		g.Metadata = objectMeta{Namespace: "shop", Name: "wp", Labels: map[string]string{waypointForLabel: kind}}
+		g.Spec.Listeners = []gatewayListener{{Name: "mesh", Port: 15088, Protocol: proxyListener}}
+		l.Spec.Waypoint, l.Spec.WorkloadSite, l.Spec.WorkloadStream = "", "", ""
+		b.meshServices([]acceptedListener{{gw: g, l: l, spec: g.Spec.Listeners[0]}})
+		return b
+	}
+	if build("service"); l.Spec.Waypoint != "" {
+		t.Errorf("a waypoint for services takes workloads: %+v", l.Spec)
+	}
+	b := build("all")
+	if l.Spec.Waypoint != "shop/wp" || l.Spec.WorkloadSite == "" || l.Spec.WorkloadStream == "" {
+		t.Fatalf("listener %+v", l.Spec)
+	}
+	for _, s := range b.sites {
+		if es := model.Validate(s.site); len(es) > 0 || len(s.site.Spec.Routes) != 1 {
+			t.Errorf("site %+v: %v", s.site.Spec, es)
+		}
+	}
+	for _, p := range b.policies {
+		if z := p.Spec.Authorization; z != nil && len(z.Deny) != 1 {
+			t.Errorf("site denies %q", z.Deny)
+		}
+	}
+	for _, st := range b.streams {
+		if es := model.Validate(st.st); len(es) > 0 {
+			t.Error(es)
+		}
+		if r := st.st.Spec.Routes; len(r) != 1 || len(r[0].Authorizations) != 1 || len(r[0].Authorizations[0].Deny) != 1 {
+			t.Errorf("stream routes %+v", r)
+		}
+	}
+	for _, c := range []struct{ ns, labels, want string }{
+		{"shop", `{}`, "shop/wp"},
+		{"shop", `{"istio.io/use-waypoint":"none"}`, ""},
+		{"shop", `{"istio.io/use-waypoint":"other"}`, ""},
+		{"far", `{}`, ""},
+		{"none", `{"istio.io/use-waypoint":"wp","istio.io/use-waypoint-namespace":"shop"}`, ""},
+	} {
+		p := decoded[pod](t, fmt.Sprintf(`{"metadata":{"namespace":%q,"labels":%s}}`, c.ns, c.labels))
+		if got := b.pods.of(&p); got != c.want {
+			t.Errorf("pod in %s with %s: %q, want %q", c.ns, c.labels, got, c.want)
+		}
+	}
+}

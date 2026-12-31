@@ -3,6 +3,7 @@ package kube
 import (
 	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -59,6 +60,9 @@ type meshPort struct {
 	from string
 	// pod is the one address of a headless Service it is for; "": all.
 	pod string
+	// workloads is set, and svc empty, for the addresses of the pods behind
+	// the waypoint.
+	workloads bool
 }
 
 // isWaypoint reports whether g has a listener for ztunnel.
@@ -170,11 +174,17 @@ func (b *builder) waypointOf(svc service) string {
 	if _, ok := labels[waypointLabel]; !ok {
 		labels = b.w.namespaces[svc.Metadata.Namespace].Metadata.Labels
 	}
+	return waypointIn(labels, svc.Metadata.Namespace)
+}
+
+// waypointIn is the "namespace/name" of the waypoint the labels of an object
+// in ns name; "" for none.
+func waypointIn(labels map[string]string, ns string) string {
 	w := labels[waypointLabel]
 	if w == "" || w == "none" {
 		return ""
 	}
-	return cmp.Or(labels[waypointNamespaceLabel], svc.Metadata.Namespace) + "/" + w
+	return cmp.Or(labels[waypointNamespaceLabel], ns) + "/" + w
 }
 
 // canaryOf is the "namespace/name" of the waypoint ztunnel sends a share of
@@ -291,6 +301,9 @@ func (b *builder) routeSite(a acceptedListener, host string) *siteBuild {
 }
 
 func meshSiteKey(l *model.Listener, p meshPort) string {
+	if p.workloads {
+		return l.ID + "\x00workloads"
+	}
 	return fmt.Sprintf("%s\x00service/%s:%d\x00%s%s", l.ID, p.svc.Metadata.key(), p.port, p.from, p.pod)
 }
 
@@ -302,7 +315,9 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 	}
 	s := &model.Site{Meta: meta(model.SiteKind, fmt.Sprintf("%s-%s-%d", p.svc.Metadata.Namespace, p.svc.Metadata.Name, p.port), "site/"+key),
 		Spec: model.SiteSpec{Listeners: []string{l.ID}, SourceNamespace: p.from, Policies: b.meshPolicies()}}
-	if s.Spec.Destinations = []string{p.pod}; p.pod == "" {
+	if p.workloads {
+		s.Meta = meta(model.SiteKind, l.Name+"-workloads", "site/"+key)
+	} else if s.Spec.Destinations = []string{p.pod}; p.pod == "" {
 		s.Spec.Destinations = b.destinations(p.svc, p.port)
 	}
 	if p.svc.entry.dynamicDNS() {
@@ -394,6 +409,96 @@ func (b *builder) meshServices(listeners []acceptedListener) {
 			b.meshService(w, svc)
 		}
 	}
+	for _, w := range listeners {
+		if w.spec.Protocol == proxyListener && w.l != nil && forWorkloads(w.gw) {
+			b.meshWorkloads(w)
+		}
+	}
+}
+
+// podWaypoints are the waypoints that take connections to pod addresses, by
+// "namespace/name", each with the namespaces whose pods may use it, and the
+// one each namespace's label names for its pods.
+type podWaypoints struct {
+	namespaces map[string][]string
+	defaults   map[string]string
+}
+
+// of is the waypoint of p, by its own label or else its namespace's; "" for
+// none.
+func (w podWaypoints) of(p *pod) string {
+	ns := p.Metadata.Namespace
+	key := w.defaults[ns]
+	if _, ok := p.Metadata.Labels[waypointLabel]; ok {
+		key = waypointIn(p.Metadata.Labels, ns)
+	}
+	if !slices.Contains(w.namespaces[key], ns) {
+		return ""
+	}
+	return key
+}
+
+// meshWorkloads has w take the connections to the addresses of the pods
+// behind it and pass them on to the address called. Only policies for the
+// waypoint itself apply: there is no Service.
+func (b *builder) meshWorkloads(w acceptedListener) {
+	b.gateway = w.gw
+	key := w.gw.Metadata.key()
+	source := "Gateway/" + key
+	if b.pods.namespaces == nil {
+		b.pods = podWaypoints{namespaces: map[string][]string{}, defaults: map[string]string{}}
+		for name, ns := range b.w.namespaces {
+			if d := waypointIn(ns.Metadata.Labels, name); d != "" {
+				b.pods.defaults[name] = d
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(b.w.namespaces)) {
+		if b.allows(w, name) && !slices.Contains(b.pods.namespaces[key], name) {
+			b.pods.namespaces[key] = append(b.pods.namespaces[key], name)
+		}
+	}
+
+	up := &model.Upstream{Meta: meta(model.UpstreamKind, "workloads", "upstream/workloads"), Spec: model.UpstreamSpec{Dynamic: true}}
+	up.Spec.Keepalive.Idle = 32
+	up.Spec.PassiveHealth.MaxFails = new(uint32)
+	b.upstreams[up.ID] = up
+	b.from(up.ID, source)
+	const addr, port = "$proxy_protocol_server_addr", "$proxy_protocol_server_port"
+	target := b.lookup("workload-address", model.LookupSpec{Type: model.LookupMap, Source: addr, Map: &model.MapTable{
+		Entries: []model.MapEntry{{Match: model.MapRegex, Key: ":", Value: "[" + addr + "]:" + port}},
+		Default: addr + ":" + port,
+	}})
+
+	w.l.Spec.Waypoint = key
+	s := b.meshSite(w.l, meshPort{workloads: true})
+	// One address has nothing to stick to.
+	s.longest, s.sticky = "", nil
+	w.l.Spec.WorkloadSite = s.site.ID
+	pa := model.ProxyAction{Upstream: up.ID, Target: target}
+	h2 := "workloads/" + w.l.ID
+	b.pending[h2] = model.RouteSpec{Action: model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: pa}}}
+	pa.Buffering = unbuffered()
+	b.route(s, model.Match{Path: model.PathMatch{Type: model.PathPrefix, Value: "/"}}, model.RouteSpec{
+		Action: model.Action{Type: model.ActionProxy, Proxy: &pa},
+		// The pod is spoken to as the client speaks.
+		Rewrite: []model.Rewrite{{If: &model.RewriteIf{Value: "$server_protocol", Op: model.IfEqual, Operand: "HTTP/2.0", Route: h2}}},
+	}, 0, source, source)
+
+	r := model.StreamRoute{Upstream: up.ID, Target: target, IstioMetrics: b.istioMetrics(w.gw, service{})}
+	if z := b.authorization(w.gw, service{}, true); z != nil {
+		r.Authorizations = []model.AuthorizationPolicy{*z}
+	}
+	conn := b.envoyConnPolicies(w.gw, service{}, 0, false)
+	r.DirectResponse = conn.answer
+	r.Policies = append(conn.policies, b.wasmPolicies(w.gw, service{}, 0, true)...)
+	skey := "workloads/" + w.l.ID
+	st := &streamBuild{names: map[string]int{}, sources: []string{source}, st: &model.Stream{Meta: meta(model.StreamKind, w.l.Name+"-workloads", "stream/"+skey), Spec: model.StreamSpec{
+		Protocol: model.StreamTCP, Nodes: w.l.Spec.Nodes, ConnectTimeout: b.w.mesh.connectTimeout(), Routes: []model.StreamRoute{r},
+	}}}
+	b.streams[skey] = st
+	w.l.Spec.WorkloadStream = st.st.ID
+	b.from(st.st.ID, source)
 }
 
 // meshService does so for one of the waypoints of svc.

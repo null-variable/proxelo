@@ -129,6 +129,12 @@ func (s *ListenerSpec) validate(es *FieldErrors) {
 	if s.DestinationStream != "" && !s.ProxyProtocol {
 		es.add("spec.destinationStream", "requires proxyProtocol")
 	}
+	if s.Waypoint != "" && !s.ProxyProtocol {
+		es.add("spec.waypoint", "requires proxyProtocol")
+	}
+	if s.Waypoint == "" && (s.WorkloadSite != "" || s.WorkloadStream != "") {
+		es.add("spec.waypoint", "is required with workloadSite and workloadStream")
+	}
 	if s.Passthrough != "" && s.TLS == nil {
 		es.add("spec.passthrough", "requires tls")
 	}
@@ -240,10 +246,8 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 	s.Socket.validate(es, "spec.socket")
 	s.ListenSocket.validate(es, "spec.listenSocket")
 	if s.Address == "" {
-		// Routes by destination are for a listener's destinationStream.
-		meshed := len(s.Routes) > 0 && !slices.ContainsFunc(s.Routes, func(r StreamRoute) bool { return len(r.Destinations) == 0 })
-		if s.Protocol == StreamUDP || !s.SSLPreread && !meshed {
-			es.add("spec.address", "is required unless a tcp stream serves a listener's passthrough, with sslPreread, or its destinationStream, with destinations on every route")
+		if s.Protocol == StreamUDP {
+			es.add("spec.address", "is required with udp")
 		}
 	} else if err := checkHostPort(s.Address); err != "" {
 		es.add("spec.address", "%s", err)
@@ -2199,13 +2203,7 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	if s.SourceNamespace != "" && len(s.Destinations) == 0 {
 		es.add("spec.sourceNamespace", "requires destinations")
 	}
-	if len(s.ConnectionPolicies) > 0 && len(s.Destinations) == 0 {
-		es.add("spec.connectionPolicies", "requires destinations")
-	}
 	checkIDs(es, "spec.connectionPolicies", s.ConnectionPolicies)
-	if s.RequestHead != nil && len(s.Destinations) == 0 {
-		es.add("spec.requestHead", "requires destinations")
-	}
 	s.RequestHead.validate(es, "spec.requestHead")
 	s.LocalReplies.validate(es, "spec.localReplies")
 	s.ProxyStatus.validate(es, "spec.proxyStatus")

@@ -794,8 +794,14 @@ How Kubernetes objects map to Proxelo:
   - Connections to a headless Service go to the pod the client chose. istiod
     sends them through the waypoint only when the Gateway has the label
     `istio.io/waypoint-for: workload` or `all`.
-    Connections to the address of a pod that is not of a headless Service are
-    not served yet: requests get a 404.
+    Connections to the address of any other pod behind such a waypoint, by the
+    label of the pod or else of its namespace, go to that address on any port:
+    as HTTP when they start with a request line, else relayed as they are.
+    The client has to send first: a protocol whose server speaks first, such
+    as MySQL, does not work there.
+    Policies whose `targetRef` is the Gateway or its GatewayClass apply to
+    them; routes and DestinationRules do not. The metrics name the pod, where
+    Istio's own waypoint says `unknown`.
   - A ServiceEntry with these labels, or in a namespace with them, is served
     as a Service is: each of its hosts takes the routes, VirtualServices,
     DestinationRules, policies and metrics that name it. HTTPRoutes and

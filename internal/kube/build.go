@@ -97,6 +97,7 @@ type builder struct {
 	// pending are branch routes by placeholder ID, which route() makes
 	// for each route of the rule.
 	pending   map[string]model.RouteSpec
+	pods      podWaypoints
 	forwarded string // ID of the forwarded-headers policy
 	// gateway is the one whose routes are being added; nil for Ingresses.
 	gateway *gateway

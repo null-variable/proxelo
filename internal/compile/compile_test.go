@@ -3519,8 +3519,24 @@ func TestConnectionPolicies(t *testing.T) {
 		t.Errorf("another policy: %v", err)
 	}
 	site.ConnectionPolicies, site.Destinations = []string{"pol_n"}, nil
-	if got := fmt.Sprint(model.Validate(cfg.Sites[0])); !strings.Contains(got, "spec.connectionPolicies: requires destinations") {
-		t.Errorf("without destinations: %s", got)
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "connectionPolicies: requires destinations") {
+		t.Errorf("without destinations: %v", err)
+	}
+
+	// The site and stream of a waypoint's workloads need none.
+	l := &cfg.Listeners[0].Spec
+	l.Waypoint, l.WorkloadSite, l.WorkloadStream = "shop/wp", cfg.Sites[0].ID, "st_x"
+	cfg.Streams[0].Spec.Address = ""
+	snap, err = Compile(cfg, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := snap.Listeners[0]; got.GetWaypoint() != "shop/wp" || got.WorkloadSite == nil || got.WorkloadStream == nil {
+		t.Errorf("listener %v", got)
+	}
+	l.WorkloadStream = ""
+	if _, err := Compile(cfg, 1); err == nil || !strings.Contains(err.Error(), "streams[st_x].spec.address") {
+		t.Errorf("a stream nothing leads to: %v", err)
 	}
 }
 
