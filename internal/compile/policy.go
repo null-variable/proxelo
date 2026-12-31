@@ -711,13 +711,7 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 		for _, name := range slices.Sorted(maps.Keys(w.Env)) {
 			env = append(env, name+"="+w.Env[name])
 		}
-		phase := snapshotv1.WasmFilter_PHASE_UNSPECIFIED
-		switch w.Phase {
-		case model.WasmAuthn:
-			phase = snapshotv1.WasmFilter_PHASE_AUTHN
-		case model.WasmAuthz:
-			phase = snapshotv1.WasmFilter_PHASE_AUTHZ
-		}
+		phase := wasmPhase(w.Phase)
 		var clusters []*snapshotv1.WasmFilter_Cluster
 		for _, name := range slices.Sorted(maps.Keys(w.Upstreams)) {
 			at := fmt.Sprintf("policies[%s].spec.wasm.upstreams[%s]", p.ID, name)
@@ -734,12 +728,27 @@ func (st *site) wasmFilter(p *model.Policy) *snapshotv1.WasmFilter {
 		}
 	}
 	if w := p.Spec.WAF; p.Spec.Type == model.PolicyWAF && w != nil {
+		var denial *snapshotv1.WasmDenial
+		if d := w.Denial; d != nil {
+			denial = &snapshotv1.WasmDenial{Status: d.Status, ContentType: cmp.Or(d.ContentType, "text/plain"), Body: []byte(d.Body)}
+		}
 		return &snapshotv1.WasmFilter{
+			Denial: denial,
 			Module: st.wasmModule(w.Module), Name: p.Name, Configuration: corazaConfig(w),
-			FailOpen: w.FailOpen, RequestBody: w.RequestBody, MaxBody: size(w.MaxBody),
+			FailOpen: w.FailOpen, RequestBody: w.RequestBody, MaxBody: size(w.MaxBody), Phase: wasmPhase(w.Phase),
 		}
 	}
 	return nil
+}
+
+func wasmPhase(p string) snapshotv1.WasmFilter_Phase {
+	switch p {
+	case model.WasmAuthn:
+		return snapshotv1.WasmFilter_PHASE_AUTHN
+	case model.WasmAuthz:
+		return snapshotv1.WasmFilter_PHASE_AUTHZ
+	}
+	return snapshotv1.WasmFilter_PHASE_UNSPECIFIED
 }
 
 // wafExceptionID is the first rule ID of the path exceptions.

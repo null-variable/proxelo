@@ -210,6 +210,8 @@ func (b *builder) gateways() (map[string]*gatewayResult, map[string][]routeResul
 		b.listenerSets(g, res, add)
 	}
 	separateNames(accepted)
+	b.nativePolicies()
+	b.listenerPolicies(accepted)
 	results := map[string][]routeResult{}
 	b.httpRoutes(accepted, results)
 	b.grpcRoutes(accepted, results)
@@ -700,6 +702,8 @@ func (b *builder) httpRoutes(listeners []acceptedListener, results map[string][]
 		source := "HTTPRoute/" + hr.Metadata.key()
 		rs := b.attach("HTTPRoute", hr.Metadata, hr.Spec.ParentRefs, hr.Spec.Hostnames, ruleRefs(hr.Spec.Rules, func(r httpRouteRule) []backendRef { return plainRefs(r.BackendRefs) }), listeners, func(a acceptedListener, hosts []string) problem {
 			var first problem
+			b.guards = b.guardsOf(a, "HTTPRoute", hr.Metadata)
+			defer func() { b.guards = routeGuards{} }()
 			for _, h := range hosts {
 				s := b.routeSite(a, h)
 				s.guard(a.auth)
@@ -725,6 +729,8 @@ func (b *builder) grpcRoutes(listeners []acceptedListener, results map[string][]
 		source := "GRPCRoute/" + gr.Metadata.key()
 		rs := b.attach("GRPCRoute", gr.Metadata, gr.Spec.ParentRefs, gr.Spec.Hostnames, ruleRefs(gr.Spec.Rules, func(r grpcRule) []backendRef { return r.BackendRefs }), listeners, func(a acceptedListener, hosts []string) problem {
 			var first problem
+			b.guards = b.guardsOf(a, "GRPCRoute", gr.Metadata)
+			defer func() { b.guards = routeGuards{} }()
 			for _, h := range hosts {
 				s := b.routeSite(a, h)
 				s.guard(a.auth)

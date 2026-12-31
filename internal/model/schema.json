@@ -7120,6 +7120,29 @@
         "op"
       ]
     },
+    "WAFDenial": {
+      "type": "object",
+      "description": "WAFDenial is the response to a request the firewall refuses.",
+      "properties": {
+        "body": {
+          "type": "string"
+        },
+        "contentType": {
+          "type": "string",
+          "description": "Default \"text/plain\"."
+        },
+        "status": {
+          "type": "integer",
+          "description": "400 to 599. Zero: the firewall's.",
+          "minimum": 0
+        }
+      },
+      "x-order": [
+        "status",
+        "contentType",
+        "body"
+      ]
+    },
     "WAFException": {
       "type": "object",
       "description": "WAFException turns off one rule, for requests whose path starts with Path when set.",
@@ -7154,6 +7177,11 @@
           "description": "Inbound anomaly score that blocks. Default 5.",
           "minimum": 0
         },
+        "denial": {
+          "$ref": "#/$defs/WAFDenial",
+          "description": "What a refused request gets. Nil: the firewall's own answer, 403 without a body.",
+          "x-nullable": true
+        },
         "exceptions": {
           "type": "array",
           "description": "Rules turned off, everywhere or under a path.",
@@ -7185,6 +7213,10 @@
           "description": "CRS paranoia level 1 (default) to 4.",
           "minimum": 0
         },
+        "phase": {
+          "type": "string",
+          "description": "When the firewall sees the request, as a wasm policy's phase: \"authn\" is before tokens are verified and users signed in."
+        },
         "requestBody": {
           "type": "boolean",
           "description": "Inspect the request body, up to maxBody (default \"1m\")."
@@ -7207,7 +7239,9 @@
         "exceptions",
         "requestBody",
         "maxBody",
-        "failOpen"
+        "failOpen",
+        "phase",
+        "denial"
       ],
       "required": [
         "module"

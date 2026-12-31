@@ -93,7 +93,7 @@ const deploymentsPath = "/apis/apps/v1/deployments?labelSelector=" + gatewayLabe
 
 // infra keeps the proxies of each accepted Gateway, removes those of
 // Gateways gone or no longer Proxelo's, and reports each one's state.
-func (k *Controller) infra(ctx context.Context, w *world, gws map[string]*gatewayResult) map[string]infraResult {
+func (k *Controller) infra(ctx context.Context, w *world, gws map[string]*gatewayResult, http3 map[string][]gatewayListener) map[string]infraResult {
 	gp := k.cfg.GatewayProxies
 	out := map[string]infraResult{}
 	want := map[string]bool{}  // namespace/name of the objects
@@ -109,7 +109,7 @@ func (k *Controller) infra(ctx context.Context, w *world, gws map[string]*gatewa
 		want[g.Metadata.Namespace+"/"+name] = true
 		pools[pool] = true
 		res := infraResult{}
-		if err := k.ensureInfra(ctx, w, g, r.extra, name, pool); err != nil {
+		if err := k.ensureInfra(ctx, w, g, slices.Concat(r.extra, http3[g.Metadata.key()]), name, pool); err != nil {
 			res.problem = problem{"Pending", "making the Gateway's proxies: " + err.Error()}
 			if static, _ := staticAddresses(g); len(static) > 0 && errors.Is(err, errInvalid) {
 				// The address asked for is taken or out of range: the

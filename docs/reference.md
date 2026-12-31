@@ -694,6 +694,37 @@ What it serves:
     hostname, or another protocol on the port, is `Conflicted` and does not
     serve.
   - Backends in another namespace need a ReferenceGrant.
+- **Proxelo's own policies** (`proxelo.io/v1alpha1`, installed by the chart
+  unless `kubernetes.crds` is false) attach what the Gateway API has no field
+  for. `targetRefs` name Gateways (all listeners, or one with `sectionName`)
+  or, except for `ListenerPolicy`, HTTPRoutes, in the policy's own namespace.
+  [`examples/kubernetes/gateway-policies.yaml`](../examples/kubernetes/gateway-policies.yaml)
+  has all four together with cert-manager.
+
+  | Kind | What it does |
+  | --- | --- |
+  | `ListenerPolicy` | `http3` serves HTTP/3 on the HTTPS ports of a Gateway (a Gateway with its own proxies gets the UDP Service port too); `ech.secretRefs` are Secrets with an `openssl ech` file under `ech.pem`, the first offered to clients and the others still accepted |
+  | `WAFPolicy` | the Coraza firewall with the OWASP Core Rule Set: `mode` (`Block`, `Detect`), `paranoia`, `anomalyThreshold`, `rules`, `exceptions` (a rule, under a `path` or everywhere), `requestBody`, `maxBody` and `denial`, the response sent for a refused request |
+  | `OIDCPolicy` | signs users in with OpenID Connect; the client secret is `client-secret` of the Secret in `clientSecretRef`, or its `key`, and the provider must know the callback, `/oidc_callback` on the hostname unless `redirectURI` says otherwise |
+  | `LuaPolicy` | a script with Envoy's Lua filter API, for rewrites, redirects and `httpCall` to the Services in `backends` |
+
+  - A request passes the firewall first, then the sign-in, then scripts, then
+    the route's own filters. Firewalls and scripts of the Gateway, the listener
+    and the route all run, in that order. A target has one `OIDCPolicy`, the
+    oldest, and a port one `ListenerPolicy`; the others are `Conflicted`.
+  - A policy on a Gateway holds for its HTTPRoutes and GRPCRoutes. A request
+    no route takes is answered 404 without the firewall, and an `ExternalAuth`
+    filter of the listener is asked before it.
+  - A body longer than `maxBody` passes the firewall without being looked at.
+  - The firewall is `coraza-proxy-wasm` 0.6.0, pulled from `ghcr.io` by digest;
+    `module` names another image or URL.
+  - Policies fail closed: while a Secret, module or backend is missing or a
+    setting is invalid, the routes of a `WAFPolicy`, `OIDCPolicy` or
+    `LuaPolicy` answer 500. A `ListenerPolicy` that cannot be used leaves its
+    port serving without the setting. The status has `Accepted` and
+    `ResolvedRefs` for each target, with the reason.
+  - Changed ECH and client Secrets are read with the periodic sync, within
+    seconds; renewed certificates (`kubernetes.io/tls`) at once.
 
 How Kubernetes objects map to Proxelo:
 

@@ -8,6 +8,9 @@ kubernetes:
   # Serve Ingresses of the IngressClass below and HTTPRoutes of Gateways of
   # the GatewayClass below.
   enabled: true
+  # Install the CRDs of Proxelo's own policies (ListenerPolicy, WAFPolicy,
+  # OIDCPolicy, LuaPolicy). They stay when the chart is uninstalled.
+  crds: true
   ingressClass:
     create: true
     name: proxelo
