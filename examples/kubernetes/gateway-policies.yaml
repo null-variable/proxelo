@@ -1,0 +1,105 @@
+# A Gateway with HTTP/3, ECH, a certificate cert-manager renews, the Coraza
+# firewall in front of every route, and one route behind OpenID Connect.
+#
+# Before applying it:
+#   - install the chart with kubernetes.enabled=true and
+#     kubernetes.gatewayClass.create=true, and cert-manager with
+#     config.enableGatewayAPI=true
+#   - make the Secrets, which do not belong in a file like this one:
+#       openssl ech -public_name ech.example.com -out ech.pem
+#       kubectl -n web create secret generic ech --from-file=ech.pem
+#       kubectl -n web create secret generic oidc --from-literal=client-secret=...
+#   - register https://admin.example.com/oidc_callback with the OpenID provider
+#   - publish the ECHCONFIG part of ech.pem in the DNS HTTPS records of the
+#     hostnames (ech="..."), which is where browsers look for it
+apiVersion: v1
+kind: Namespace
+metadata: {name: web}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  name: public
+  namespace: web
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+spec:
+  gatewayClassName: proxelo
+  listeners:
+    - name: https
+      port: 443
+      protocol: HTTPS
+      hostname: "*.example.com"
+      tls:
+        certificateRefs: [{name: public-tls}]
+---
+apiVersion: proxelo.io/v1alpha1
+kind: ListenerPolicy
+metadata: {name: public, namespace: web}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: public}]
+  http3: true
+  ech:
+    # To rotate, put the new key first and keep the old one for a while.
+    secretRefs: [{name: ech}]
+---
+apiVersion: proxelo.io/v1alpha1
+kind: WAFPolicy
+metadata: {name: public, namespace: web}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: Gateway, name: public}]
+  mode: Block
+  paranoia: 1
+  exceptions:
+    - {rule: 942100, path: /search, note: searches look like SQL}
+  denial:
+    status: 403
+    contentType: text/html; charset=utf-8
+    body: <h1>Request refused</h1>
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: shop, namespace: web}
+spec:
+  parentRefs: [{name: public}]
+  hostnames: [shop.example.com]
+  rules:
+    - backendRefs: [{name: shop, port: 80}]
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata: {name: admin, namespace: web}
+spec:
+  parentRefs: [{name: public}]
+  hostnames: [admin.example.com]
+  rules:
+    - backendRefs: [{name: admin, port: 80}]
+---
+apiVersion: proxelo.io/v1alpha1
+kind: OIDCPolicy
+metadata: {name: admin, namespace: web}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: admin}]
+  issuer: https://id.example.com
+  clientID: admin
+  clientSecretRef: {name: oidc}
+---
+# A script with Envoy's Lua filter API. It runs after the firewall and the
+# sign-in, and calls only the Services it names.
+apiVersion: proxelo.io/v1alpha1
+kind: LuaPolicy
+metadata: {name: admin, namespace: web}
+spec:
+  targetRefs: [{group: gateway.networking.k8s.io, kind: HTTPRoute, name: admin}]
+  backends:
+    - {name: plans, backendRef: {name: plans, port: 80}}
+  script: |
+    function envoy_on_request(handle)
+      if handle:headers():get(":path") == "/old" then
+        handle:respond({[":status"] = "302", ["location"] = "/new"}, "")
+        return
+      end
+      local headers, body = handle:httpCall("plans",
+        {[":method"] = "GET", [":path"] = "/plan", [":authority"] = "plans"}, "", 1000)
+      handle:headers():replace("x-plan", body or "none")
+    end

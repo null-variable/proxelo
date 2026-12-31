@@ -3106,6 +3106,21 @@ type WAFPolicy struct {
 	MaxBody     string `json:"maxBody,omitempty"`
 	// When the firewall fails, pass the request on instead of answering 500.
 	FailOpen bool `json:"failOpen,omitempty"`
+	// When the firewall sees the request, as a wasm policy's phase: "authn"
+	// is before tokens are verified and users signed in.
+	Phase string `json:"phase,omitempty"`
+	// What a refused request gets. Nil: the firewall's own answer, 403
+	// without a body.
+	Denial *WAFDenial `json:"denial,omitempty"`
+}
+
+// WAFDenial is the response to a request the firewall refuses.
+type WAFDenial struct {
+	// 400 to 599. Zero: the firewall's.
+	Status uint32 `json:"status,omitempty"`
+	// Default "text/plain".
+	ContentType string `json:"contentType,omitempty"`
+	Body        string `json:"body,omitempty"`
 }
 
 // WAFException turns off one rule, for requests whose path starts with

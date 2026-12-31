@@ -47,10 +47,16 @@ type world struct {
 	destinationRules []destinationRule
 	serviceEntries   []serviceEntry
 	// entryHosts are the keys in services of each ServiceEntry host.
-	entryHosts   map[string][]string
-	telemetries  []telemetry
-	wasmPlugins  []wasmPlugin
-	envoyFilters []envoyFilter
+	entryHosts  map[string][]string
+	telemetries []telemetry
+	wasmPlugins []wasmPlugin
+	// Proxelo's own policies, and the Secrets they name.
+	listenerPolicies []listenerPolicy
+	wafPolicies      []wafPolicy
+	oidcPolicies     []oidcPolicy
+	luaPolicies      []luaPolicyObject
+	policySecrets    map[string]secret
+	envoyFilters     []envoyFilter
 	// mesh is istiod's configuration, empty without it.
 	mesh meshConfig
 	// cluster is the cluster's name in the mesh.
@@ -132,6 +138,12 @@ type builder struct {
 	// luaModule stores the plugin that runs Lua filters and returns its
 	// SHA-256.
 	luaModule func() (string, error)
+	// native are Proxelo's own policies, and guards those of the routes
+	// being added.
+	native []*nativePolicy
+	guards routeGuards
+	// http3 are the UDP ports of each Gateway, by "namespace/name".
+	http3 map[string][]gatewayListener
 
 	// sources names the objects behind each resource, so an error the
 	// compiler reports on a resource reaches their status.
@@ -243,7 +255,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{}, meshL4: map[string][]meshRoute{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, seProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{}, wasmProblems: map[string]string{}, efProblems: map[string]string{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, seProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{}, wasmProblems: map[string]string{}, efProblems: map[string]string{}, http3: map[string][]gatewayListener{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
@@ -850,6 +862,7 @@ func (b *builder) extraRoute(readable, key string, spec model.RouteSpec, source 
 // rank is the originRank of the site's host: routes of a higher one are
 // searched first.
 func (b *builder) route(s *siteBuild, m model.Match, spec model.RouteSpec, rank int, key, source string) bool {
+	spec = b.guards.apply(b, spec)
 	spec.Tier = uint32(exactRank - rank)
 	sig := fmt.Sprintf("%d|%v|%v|%v|%v|%s", spec.Tier, m.Path, m.Methods, m.Headers, m.Query, m.Expr)
 	if s.routes[sig] {
@@ -933,6 +946,18 @@ func (b *builder) drop(bad map[string]bool) {
 			}
 			sp.PreRouting = nil
 			sp.Return = &model.ReturnAction{Status: 500}
+		}
+	}
+	// Without its firewall or sign-in a route refuses its requests: left out,
+	// a wider route could take them.
+	for _, p := range b.native {
+		if p.id == "" || !bad[p.id] {
+			continue
+		}
+		for _, r := range b.routes {
+			if slices.Contains(r.Spec.Policies, p.id) {
+				r.Spec = b.refuse(r.Spec)
+			}
 		}
 	}
 	b.routes = slices.DeleteFunc(b.routes, func(r *model.Route) bool {

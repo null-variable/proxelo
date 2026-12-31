@@ -30,6 +30,12 @@ rules:
   - apiGroups: [gateway.networking.k8s.io]
     resources: [gatewayclasses/status, gateways/status, httproutes/status, grpcroutes/status, tlsroutes/status, tcproutes/status, udproutes/status, backendtlspolicies/status, listenersets/status]
     verbs: [patch]
+  - apiGroups: [proxelo.io]
+    resources: [listenerpolicies, wafpolicies, oidcpolicies, luapolicies]
+    verbs: [get, list, watch]
+  - apiGroups: [proxelo.io]
+    resources: [listenerpolicies/status, wafpolicies/status, oidcpolicies/status, luapolicies/status]
+    verbs: [patch]
   # What Istio waypoints enforce.
   - apiGroups: [security.istio.io]
     resources: [authorizationpolicies, requestauthentications]

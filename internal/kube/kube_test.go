@@ -68,6 +68,10 @@ func (f *fakeAPI) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/api/v1/namespaces/") {
+		if items := f.objects[r.URL.Path]; len(items) > 0 {
+			json.NewEncoder(w).Encode(items[0])
+			return
+		}
 		if f.secret == nil {
 			http.NotFound(w, r)
 			return

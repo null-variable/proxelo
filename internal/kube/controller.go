@@ -121,6 +121,10 @@ var collections = []string{
 	wasmPluginsPath,
 	trafficExtensionsPath,
 	envoyFiltersPath,
+	listenerPoliciesPath,
+	wafPoliciesPath,
+	oidcPoliciesPath,
+	luaPoliciesPath,
 	virtualServicesPath,
 	destinationRulesPath,
 	serviceEntriesPath,
@@ -309,6 +313,9 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if err := k.readCredentials(ctx, w); err != nil {
 		return nil, err
 	}
+	if err := k.readPolicies(ctx, w); err != nil {
+		return nil, err
+	}
 	if p := k.cfg.PublishService; p != "" {
 		if s, ok := w.services[p]; ok {
 			w.publish = &s
@@ -385,6 +392,12 @@ func (k *Controller) Sync(ctx context.Context) error {
 			if r := gwResults[key]; r != nil {
 				r.invalid = problem{"Invalid", msg}
 			}
+		case "ListenerPolicy", "WAFPolicy", "OIDCPolicy", "LuaPolicy":
+			for _, p := range b.native {
+				if p.source() == src {
+					p.accepted = problem{"Invalid", msg}
+				}
+			}
 		case "ListenerSet":
 			if r := b.sets[key]; r != nil {
 				r.invalid = problem{"Invalid", msg}
@@ -393,7 +406,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 	}
 	var infra map[string]infraResult
 	if k.cfg.GatewayProxies != nil {
-		infra = k.infra(ctx, w, gwResults)
+		infra = k.infra(ctx, w, gwResults, b.http3)
 		var pools []string
 		for i := range w.gateways {
 			g := &w.gateways[i]
@@ -404,7 +417,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 		slices.Sort(pools)
 		k.workloads.serve(ctx, pools, cmp.Or(w.mesh.TrustDomain, "cluster.local"), w.cluster, b.pods)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.seProblems, b.raProblems, b.telProblems, b.wasmProblems, b.efProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.nativeStatus(ctx, b.native), k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.seProblems, b.raProblems, b.telProblems, b.wasmProblems, b.efProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the

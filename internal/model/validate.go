@@ -1029,6 +1029,15 @@ func (s *PolicySpec) validate(es *FieldErrors) {
 			checkOneLine(es, at+".note", e.Note)
 		}
 		checkSizeField(es, "spec.waf.maxBody", w.MaxBody)
+		if w.Phase != "" && w.Phase != WasmAuthn && w.Phase != WasmAuthz {
+			es.add("spec.waf.phase", "must be %q or %q", WasmAuthn, WasmAuthz)
+		}
+		if d := w.Denial; d != nil {
+			if d.Status != 0 && (d.Status < 400 || d.Status > 599) {
+				es.add("spec.waf.denial.status", "must be 400 to 599")
+			}
+			checkOneLine(es, "spec.waf.denial.contentType", d.ContentType)
+		}
 	case PolicyJWT:
 		j := s.JWT
 		if j.Enabled != nil && !*j.Enabled {
