@@ -35,7 +35,7 @@ rules:
     resources: [authorizationpolicies, requestauthentications]
     verbs: [get, list, watch]
   - apiGroups: [networking.istio.io]
-    resources: [virtualservices, destinationrules, envoyfilters]
+    resources: [virtualservices, destinationrules, serviceentries, envoyfilters]
     verbs: [get, list, watch]
   - apiGroups: [telemetry.istio.io]
     resources: [telemetries]

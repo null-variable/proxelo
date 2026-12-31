@@ -785,7 +785,30 @@ How Kubernetes objects map to Proxelo:
   - Connections to a headless Service go to the pod the client chose. istiod
     sends them through the waypoint only when the Gateway has the label
     `istio.io/waypoint-for: workload` or `all`.
-  - AuthorizationPolicies with a `targetRef` to the Service, the Gateway or,
+  - A ServiceEntry with these labels, or in a namespace with them, is served
+    as a Service is: each of its hosts takes the routes, VirtualServices,
+    DestinationRules, policies and metrics that name it. HTTPRoutes and
+    GRPCRoutes name it as `parentRef` with kind `ServiceEntry`, and its hosts as
+    `backendRef` with kind `Hostname`, both of group `networking.istio.io`.
+    - `STATIC` and `DNS` send to the `endpoints`, `DNS` without any to the host
+      itself. `addresses` may be blocks such as `10.0.0.0/8`.
+    - `NONE` is not supported: ztunnel takes the waypoint's own connections too
+      and would lead those to an address of the ServiceEntry back to it. Its
+      requests get a 500 unless a route or VirtualService sends them elsewhere,
+      and the ServiceEntry an Event.
+    - `DYNAMIC_DNS` looks up the name each request or TLS connection asks for,
+      when the wildcard host covers it. Another `Host` gets a 404, and a TLS
+      connection with another name is closed.
+    - `workloadSelector`, and with it WorkloadEntries, and unix socket endpoints
+      are not supported and become a `NotConverted` Event on the ServiceEntry.
+      `exportTo` is not read. A weighted `tcp` destination cannot be one with
+      `DYNAMIC_DNS`.
+    - ztunnel does not answer the DNS queries of a waypoint
+      (`ambient.istio.io/dns-capture: "false"` on its pods, unless the Gateway's
+      infrastructure annotations say otherwise): its answers for a ServiceEntry
+      lead back to the waypoint.
+  - AuthorizationPolicies with a `targetRef` to the Service, the ServiceEntry,
+    the Gateway or,
     in `istio-system`, the GatewayClass are enforced; ztunnel enforces those
     without one. `CUSTOM` denies what its rules match, as its provider is in
     istiod's configuration, and `AUDIT` does nothing.

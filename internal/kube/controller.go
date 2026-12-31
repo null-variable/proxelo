@@ -123,6 +123,7 @@ var collections = []string{
 	envoyFiltersPath,
 	virtualServicesPath,
 	destinationRulesPath,
+	serviceEntriesPath,
 	headlessSlicesPath,
 }
 
@@ -268,6 +269,9 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if w.destinationRules, err = list[destinationRule](ctx, k.c, destinationRulesPath); err != nil {
 		return nil, err
 	}
+	if w.serviceEntries, err = list[serviceEntry](ctx, k.c, serviceEntriesPath); err != nil {
+		return nil, err
+	}
 	if w.telemetries, err = list[telemetry](ctx, k.c, telemetriesPath); err != nil {
 		return nil, err
 	}
@@ -375,6 +379,8 @@ func (k *Controller) Sync(ctx context.Context) error {
 			b.vsProblems[key] = strings.Trim(b.vsProblems[key]+"; "+msg, "; ")
 		case "DestinationRule":
 			b.drProblems[key] = strings.Trim(b.drProblems[key]+"; "+msg, "; ")
+		case "ServiceEntry":
+			b.seProblems[key] = strings.Trim(b.seProblems[key]+"; "+msg, "; ")
 		case "Gateway":
 			if r := gwResults[key]; r != nil {
 				r.invalid = problem{"Invalid", msg}
@@ -398,7 +404,7 @@ func (k *Controller) Sync(ctx context.Context) error {
 		slices.Sort(pools)
 		k.workloads.serve(ctx, pools, cmp.Or(w.mesh.TrustDomain, "cluster.local"), w.cluster)
 	}
-	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, b.telProblems, b.wasmProblems, b.efProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
+	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.seProblems, b.raProblems, b.telProblems, b.wasmProblems, b.efProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
 
 // discovery points upstreams found by EndpointSlices at the API server the
@@ -561,7 +567,7 @@ func cond(typ string, ok bool, reason, msg string, gen int64, prev []condition) 
 
 // status writes what the sync decided into the objects' status, where it
 // changed.
-func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, tels, wasms, efs map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
+func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ses, ras, tels, wasms, efs map[string]string, gws map[string]*gatewayResult, sets map[string]*listenerSetResult, infra map[string]infraResult, routes map[string][]routeResult) error {
 	var errs []error
 	addrs := k.addresses(w)
 	seen := map[string]bool{}
@@ -602,6 +608,13 @@ func (k *Controller) status(ctx context.Context, w *world, ing, vss, drs, ras, t
 		if problems := drs[d.Metadata.key()]; problems != "" {
 			seen[fmt.Sprintf("%s/%d", d.Metadata.UID, d.Metadata.Generation)] = true
 			k.event(ctx, d.Metadata, "DestinationRule", "networking.istio.io/v1", problems)
+		}
+	}
+
+	for _, s := range w.serviceEntries {
+		if problems := ses[s.Metadata.key()]; problems != "" {
+			seen[fmt.Sprintf("%s/%d", s.Metadata.UID, s.Metadata.Generation)] = true
+			k.event(ctx, s.Metadata, "ServiceEntry", "networking.istio.io/v1", problems)
 		}
 	}
 

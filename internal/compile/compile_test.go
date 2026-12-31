@@ -2530,6 +2530,8 @@ func TestDynamicUpstreams(t *testing.T) {
 		{model.UpstreamSpec{Dynamic: true, Targets: []model.Target{{Address: "a:1"}}}, "conflicts with targets"},
 		{model.UpstreamSpec{Dynamic: true, Discovery: &model.Discovery{}}, "conflicts with targets"},
 		{model.UpstreamSpec{Dynamic: true, Sticky: &model.Sticky{}}, "conflicts with targets"},
+		{model.UpstreamSpec{Targets: []model.Target{{Address: "a:1"}}, SystemResolver: true}, "needs dynamic, without resolver"},
+		{model.UpstreamSpec{Dynamic: true, SystemResolver: true, Resolver: &model.Resolver{Servers: []string{"10.0.0.53"}}}, "needs dynamic, without resolver"},
 		{model.UpstreamSpec{Targets: []model.Target{{Address: "unix:run/app.sock"}}}, "a unix socket path must be absolute"},
 		{model.UpstreamSpec{Targets: []model.Target{{Address: "unix:/run/app.sock", Resolve: true}}}, "resolve: does not apply to a unix socket"},
 	} {
@@ -2549,8 +2551,8 @@ func TestDynamicUpstreams(t *testing.T) {
 		t.Errorf("redirect default: %s", got)
 	}
 	r.Spec.Action = model.Action{Type: model.ActionGrpc, Grpc: &model.GrpcAction{ProxyAction: model.ProxyAction{Upstream: u.ID, Target: "$host"}}}
-	if got := fmt.Sprint(model.Validate(r)); !strings.Contains(got, "target: only for proxy actions") {
-		t.Errorf("grpc target: %s", got)
+	if es := model.Validate(r); es != nil {
+		t.Errorf("grpc target: %v", es)
 	}
 }
 

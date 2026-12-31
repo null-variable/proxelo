@@ -22,6 +22,10 @@ const (
 	waypointNamespaceLabel = "istio.io/use-waypoint-namespace"
 	// dataplaneLabel set to "ambient" on a pod has ztunnel take its traffic.
 	dataplaneLabel = "istio.io/dataplane-mode"
+	// dnsCaptureAnnotation set to "false" on a pod keeps ztunnel from
+	// answering its DNS queries. It would give a waypoint the addresses of
+	// ServiceEntries, which lead back to the waypoint.
+	dnsCaptureAnnotation = "ambient.istio.io/dns-capture"
 	// hbonePort is where ztunnel takes a waypoint's connections.
 	hbonePort = 15008
 	// waypointForLabel on a Gateway says what istiod sends through the
@@ -184,7 +188,8 @@ func (b *builder) waypoint(svc service, listeners []acceptedListener) (acceptedL
 	return acceptedListener{}, false
 }
 
-// serviceParent attaches a route to the Service its parentRef names, when a
+// serviceParent attaches a route to the Service, or the hosts of the
+// ServiceEntry, its parentRef names, when a
 // waypoint of ours serves it; false leaves the parentRef to other
 // controllers. A route from another namespace than the Service's is for the
 // clients of its own namespace only.
@@ -193,33 +198,46 @@ func (b *builder) serviceParent(m objectMeta, pr parentRef, listeners []accepted
 	if pr.Namespace != nil {
 		ns = *pr.Namespace
 	}
-	svc, ok := b.w.services[ns+"/"+pr.Name]
-	if !ok {
-		return routeResult{}, false
-	}
-	w, ok := b.waypoint(svc, listeners)
-	if !ok {
-		return routeResult{}, false
+	var svcs []service
+	if pr.Kind != nil && *pr.Kind == "ServiceEntry" {
+		// Each host is a Service of its own.
+		for _, s := range sortedValues(b.w.services) {
+			if s.entry != nil && s.entry.name == pr.Name && s.Metadata.Namespace == ns {
+				svcs = append(svcs, s)
+			}
+		}
+	} else if s, ok := b.w.services[ns+"/"+pr.Name]; ok {
+		svcs = append(svcs, s)
 	}
 	from := ""
 	if m.Namespace != ns {
 		from = m.Namespace
 	}
 	rr := routeResult{parent: pr}
-	b.gateway = w.gw
-	attached := false
-	for _, p := range svc.Spec.Ports {
-		if !meshHTTP(p.Name, p.AppProtocol, p.Port) || !tcpPort(p.Protocol) || (pr.Port != nil && *pr.Port != p.Port) || (pr.SectionName != nil && *pr.SectionName != p.Name) {
+	served, attached := false, false
+	for _, svc := range svcs {
+		w, ok := b.waypoint(svc, listeners)
+		if !ok {
 			continue
 		}
-		attached = true
-		a := w
-		a.mesh = &meshPort{svc: svc, port: p.Port, from: from}
-		a.spec = gatewayListener{Name: p.Name, Protocol: "HTTP", Port: p.Port}
-		// The Service is the host: a route's hostnames do not apply.
-		if p := add(a, []string{""}); !p.ok() && rr.refs.ok() {
-			rr.refs = p
+		served = true
+		b.gateway = w.gw
+		for _, p := range svc.Spec.Ports {
+			if !meshHTTP(p.Name, p.AppProtocol, p.Port) || !tcpPort(p.Protocol) || (pr.Port != nil && *pr.Port != p.Port) || (pr.SectionName != nil && *pr.SectionName != p.Name) {
+				continue
+			}
+			attached = true
+			a := w
+			a.mesh = &meshPort{svc: svc, port: p.Port, from: from}
+			a.spec = gatewayListener{Name: p.Name, Protocol: "HTTP", Port: p.Port}
+			// The Service is the host: a route's hostnames do not apply.
+			if p := add(a, []string{""}); !p.ok() && rr.refs.ok() {
+				rr.refs = p
+			}
 		}
+	}
+	if !served {
+		return routeResult{}, false
 	}
 	if !attached {
 		rr.accepted = problem{"NoMatchingParent", "no HTTP port of the Service matches the parentRef"}
@@ -249,6 +267,11 @@ func (b *builder) meshSite(l *model.Listener, p meshPort) *siteBuild {
 		Spec: model.SiteSpec{Listeners: []string{l.ID}, SourceNamespace: p.from, Policies: b.meshPolicies()}}
 	if s.Spec.Destinations = []string{p.pod}; p.pod == "" {
 		s.Spec.Destinations = b.destinations(p.svc, p.port)
+	}
+	if p.svc.entry.dynamicDNS() {
+		// As in Istio only names the host covers are looked up.
+		s.Spec.Rewrite = []model.Rewrite{{If: &model.RewriteIf{Value: "$host", Op: model.IfNoRegexCI, Operand: wildcardRegex(p.svc.Metadata.Name),
+			Then: []model.Rewrite{{Return: &model.ReturnAction{Status: 404}}}}}}
 	}
 	s.Spec.Policies = append(s.Spec.Policies, b.telemetryPolicies(b.gateway, p.svc, s.Name, key)...)
 	if j := b.authentication(b.gateway, p.svc); j != nil {
@@ -336,6 +359,13 @@ func (b *builder) meshServices(listeners []acceptedListener) {
 		}
 		b.gateway = w.gw
 		source := "Service/" + svc.Metadata.key()
+		if e := svc.entry; e != nil {
+			key := svc.Metadata.Namespace + "/" + e.name
+			source = "ServiceEntry/" + key
+			if e.problems != "" && !strings.Contains(b.seProblems[key], e.problems) {
+				b.seProblems[key] = strings.Trim(b.seProblems[key]+"; "+e.problems, "; ")
+			}
+		}
 		for _, p := range svc.Spec.Ports {
 			if !tcpPort(p.Protocol) {
 				continue
@@ -395,6 +425,9 @@ func (b *builder) meshStream(w acceptedListener, svc service, port int32, pod, s
 	if r.Destinations = []string{pod}; pod == "" {
 		r.Destinations = b.destinations(svc, port)
 	}
+	if svc.entry.dynamicDNS() {
+		r.ServerNames = []model.HostMatch{{Type: model.HostWildcard, Value: svc.Metadata.Name}}
+	}
 	if z := b.authorization(w.gw, svc, true); z != nil {
 		r.Authorizations = []model.AuthorizationPolicy{*z}
 	}
@@ -424,13 +457,18 @@ func (b *builder) streamTo(bs []backend, source string) (model.StreamRoute, bool
 		if err != "" {
 			continue
 		}
+		target := b.dynamicTarget(be)
+		if target != "" && len(bs) > 1 {
+			// The split names upstreams, and this one needs a target too.
+			continue
+		}
+		if len(bs) == 1 {
+			return model.StreamRoute{Upstream: id, Target: target}, true
+		}
 		names[i], usable = b.upstreams[id].Name, id
 	}
 	if usable == "" {
 		return model.StreamRoute{}, false
-	}
-	if len(bs) == 1 {
-		return model.StreamRoute{Upstream: usable}, true
 	}
 	key := fmt.Sprintf("%s/%v", source, bs)
 	lk := &model.Lookup{Meta: meta(model.LookupKind, "tcp-split", "lookup/"+key)}
@@ -466,7 +504,7 @@ func forWorkloads(g *gateway) bool {
 func (b *builder) destinations(svc service, port int32) []string {
 	var out []string
 	for _, ip := range svc.addresses() {
-		out = append(out, netJoin(ip, port))
+		out = append(out, addressPort(ip, port))
 	}
 	if svc.Spec.ClusterIP != "None" {
 		return out

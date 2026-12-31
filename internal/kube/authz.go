@@ -91,6 +91,8 @@ func (b *builder) targets(ns string, ref *istioTargetRef, refs []istioTargetRef,
 		switch {
 		case r.Kind == "Service" && (r.Group == "" || r.Group == "core"):
 			return svc.Metadata.Namespace == ns && svc.Metadata.Name == r.Name
+		case r.Kind == "ServiceEntry" && r.Group == istioNetworking:
+			return svc.entry != nil && svc.Metadata.Namespace == ns && svc.entry.name == r.Name
 		case r.Kind == "Gateway" && r.Group == "gateway.networking.k8s.io":
 			return g.Metadata.Namespace == ns && g.Metadata.Name == r.Name
 		case r.Kind == "GatewayClass" && r.Group == "gateway.networking.k8s.io":

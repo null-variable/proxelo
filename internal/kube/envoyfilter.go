@@ -1218,7 +1218,7 @@ func (p *envoyPatch) matches(svc service, port int32, http bool) (bool, error) {
 				if c.SNI != "" || c.TransportProtocol != "" || c.ApplicationProtocols != "" || c.DestinationPort != 0 {
 					return false, fmt.Errorf("a filterChain match is only supported by name and filter")
 				}
-				if c.Name != "" && c.Name != fmt.Sprintf("inbound-vip|%d|%s|%s.%s.svc.cluster.local", port, protocol, svc.Metadata.Name, svc.Metadata.Namespace) {
+				if c.Name != "" && c.Name != fmt.Sprintf("inbound-vip|%d|%s|%s", port, protocol, svc.hostname()) {
 					return false, nil
 				}
 				// istiod does not look at the filter for a patch of the chain.
@@ -2793,8 +2793,11 @@ func (b *builder) envoyUpstream(name string, clusters map[string]envoyAdded, ns 
 	}
 	source := "EnvoyFilter cluster " + name
 	first := c.targets[0]
-	if key, ok := istioHost(first.host, ns); ok && len(c.targets) == 1 {
+	if key, ok := b.hostKey(first.host, ns); ok && len(c.targets) == 1 {
 		sns, svc, _ := strings.Cut(key, "/")
+		if b.w.services[key].entry.dynamicDNS() {
+			return "", fmt.Errorf("cluster %s: only routes can send to a ServiceEntry without endpoints of its own", name)
+		}
 		id, problem := b.upstream([]backend{{ns: sns, name: svc, port: first.port, weight: 1, subset: subset}}, source)
 		if problem != "" {
 			return "", fmt.Errorf("cluster %s: %s", name, problem)

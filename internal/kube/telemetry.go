@@ -644,7 +644,7 @@ func (b *builder) telemetryTrace(ts []*telemetry, svc service) *model.TracingPol
 	}
 	out := &model.TracingPolicy{
 		Endpoint:      fmt.Sprintf("http://%s:%d/%s", host, o.Port, strings.TrimPrefix(o.HTTP.Path, "/")),
-		ServiceName:   svc.Metadata.Name + "." + svc.Metadata.Namespace + ".svc.cluster.local",
+		ServiceName:   svc.hostname(),
 		Sampling:      strconv.FormatFloat(min(max(sampling, 0), 100), 'f', 2, 64) + "%",
 		NoPropagation: detached,
 	}

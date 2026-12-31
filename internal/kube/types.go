@@ -109,6 +109,8 @@ type service struct {
 	Status struct {
 		LoadBalancer loadBalancerStatus `json:"loadBalancer"`
 	} `json:"status"`
+	// entry is set for a host of a ServiceEntry.
+	entry *entryHost
 }
 
 type secret struct {

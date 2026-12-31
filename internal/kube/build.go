@@ -45,9 +45,12 @@ type world struct {
 	// Istio's, which waypoints apply.
 	virtualServices  []virtualService
 	destinationRules []destinationRule
-	telemetries      []telemetry
-	wasmPlugins      []wasmPlugin
-	envoyFilters     []envoyFilter
+	serviceEntries   []serviceEntry
+	// entryHosts are the keys in services of each ServiceEntry host.
+	entryHosts   map[string][]string
+	telemetries  []telemetry
+	wasmPlugins  []wasmPlugin
+	envoyFilters []envoyFilter
 	// mesh is istiod's configuration, empty without it.
 	mesh meshConfig
 	// cluster is the cluster's name in the mesh.
@@ -110,6 +113,8 @@ type builder struct {
 	vsProblems map[string]string
 	// drProblems are the same of each DestinationRule.
 	drProblems map[string]string
+	// seProblems are the same of each ServiceEntry a waypoint serves.
+	seProblems map[string]string
 	// raProblems are the same of each RequestAuthentication.
 	raProblems map[string]string
 	// telProblems are the same of each Telemetry.
@@ -236,7 +241,7 @@ func newBuilder(w *world, listenHost string) *builder {
 		listeners: map[string]*model.Listener{}, sites: map[string]*siteBuild{}, streams: map[string]*streamBuild{},
 		upstreams: map[string]*model.Upstream{}, certs: map[string]*model.Certificate{},
 		policies: map[string]*model.Policy{}, lookups: map[string]*model.Lookup{},
-		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{}, wasmProblems: map[string]string{}, efProblems: map[string]string{},
+		extra: map[string]bool{}, pending: map[string]model.RouteSpec{}, sources: map[string][]string{}, policyUses: map[string]*policyUse{}, clientCerts: map[string]string{}, sets: map[string]*listenerSetResult{}, vsProblems: map[string]string{}, drProblems: map[string]string{}, seProblems: map[string]string{}, raProblems: map[string]string{}, telProblems: map[string]string{}, wasmProblems: map[string]string{}, efProblems: map[string]string{},
 	}
 	pol := &model.Policy{Meta: meta(model.PolicyKind, "forwarded", "policy/forwarded"), Spec: model.PolicySpec{
 		Type: model.PolicyHeaders,
@@ -253,6 +258,8 @@ func newBuilder(w *world, listenHost string) *builder {
 	}}
 	b.policies[pol.ID] = pol
 	b.forwarded = pol.ID
+	w.entryHosts = map[string][]string{}
+	w.addEntries()
 	return b
 }
 
@@ -690,6 +697,12 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 		if !ok {
 			return "", fmt.Sprintf("Service %s/%s not found", be.ns, be.name)
 		}
+		if svc.entry != nil {
+			if err := entryTargets(&u.Spec, svc, be); err != "" {
+				return "", err
+			}
+			continue
+		}
 		var portName string
 		found := false
 		for _, p := range svc.Spec.Ports {
@@ -727,6 +740,10 @@ func (b *builder) upstream(bs []backend, source string) (string, string) {
 	if policy != nil {
 		if err := b.applyPolicy(&u.Spec, bs[0], policy, rule); err != "" {
 			return "", err
+		}
+		if u.Spec.Dynamic && u.Spec.Sticky != nil {
+			b.warnRule(rule, "trafficPolicy: a consistentHash cookie does not apply to a ServiceEntry with resolution DYNAMIC_DNS")
+			u.Spec.Sticky = nil
 		}
 	}
 	if es := model.Validate(u); len(es) > 0 {

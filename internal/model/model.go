@@ -1334,7 +1334,7 @@ type ProxyAction struct {
 	// instead of the client's. The expanded host picks the upstream whose
 	// host it is; otherwise it is resolved with the resolver of Upstream,
 	// which must be dynamic, and requested on port 80, or 443 with its TLS.
-	// Only for proxy actions. Empty: Upstream's targets.
+	// Only for proxy, grpc and tunnel actions. Empty: Upstream's targets.
 	Target   string        `json:"target,omitempty"`
 	Timeouts ProxyTimeouts `json:"timeouts,omitzero"`
 	Retry    *Retry        `json:"retry,omitempty"`
@@ -1566,6 +1566,9 @@ type UpstreamSpec struct {
 	// work, as nginx "no resolver defined". Not with targets, discovery or
 	// sticky.
 	Dynamic bool `json:"dynamic,omitempty"`
+	// With dynamic and without a Resolver: names are looked up with the
+	// system resolver.
+	SystemResolver bool `json:"systemResolver,omitempty"`
 }
 
 // Resolver is nginx resolver: the name servers that look up resolve
@@ -3245,7 +3248,9 @@ type StreamRoute struct {
 	// or server_name in a stream server). Empty: every session.
 	ServerNames []HostMatch `json:"serverNames,omitempty"`
 	// Only sessions whose PROXY protocol header names one of these ip:port
-	// destinations. Empty: any.
+	// destinations. Empty: any. An address may be a block, as in
+	// 10.0.0.0/8:443 or [fd00::]/8:443; the narrowest goes first. With
+	// serverNames the ClientHello is read as with sslPreread.
 	Destinations []string `json:"destinations,omitempty"`
 	// Every one must let the session pass, else it is closed. Expressions
 	// read `auth`; of `request` only remote_addr is set.
