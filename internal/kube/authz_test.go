@@ -68,11 +68,27 @@ func TestAuthorization(t *testing.T) {
 	}
 	other := with(func(r *req) { r.principal = "spiffe://cluster.local/ns/shop/sa/website" })
 	none := with(func(r *req) { r.principal = "" })
+	in := func(domain string) req {
+		return with(func(r *req) { r.principal = "spiffe://" + domain + "/ns/shop/sa/web" })
+	}
+	moved := meshConfig{TrustDomain: "new", TrustDomainAliases: []string{"old"}}
 	for name, c := range map[string]struct {
 		spec     string
 		yes, no  []req
 		tcp, nil bool
+		mesh     meshConfig
 	}{
+		// cluster.local stands for the mesh's trust domain and its aliases.
+		"renamed domain": {spec: `{"rules":[{"from":[{"source":{"principals":["cluster.local/ns/shop/sa/web"]}}]}]}`, mesh: moved,
+			yes: []req{in("new"), in("old")}, no: []req{in("far"), web}},
+		"deny in a renamed domain": {spec: `{"action":"DENY","rules":[{"when":[{"key":"source.principal","values":["old/ns/shop/sa/web"]}]}]}`, mesh: moved,
+			yes: []req{in("far")}, no: []req{in("new"), in("old")}},
+		"foreign domain": {spec: `{"rules":[{"from":[{"source":{"principals":["far/ns/shop/sa/web"]}}]}]}`, mesh: moved,
+			yes: []req{in("far")}, no: []req{in("new"), in("old")}},
+		"any domain": {spec: `{"rules":[{"from":[{"source":{"principals":["*/ns/shop/sa/web"]}}]}]}`, mesh: moved,
+			yes: []req{in("new"), in("far")}, no: []req{none}},
+		"trust domains": {spec: `{"rules":[{"from":[{"source":{"trustDomains":["new"]}}]}]}`, mesh: moved,
+			yes: []req{in("new"), in("old")}, no: []req{in("far")}},
 		"principal": {spec: `{"rules":[{"from":[{"source":{"principals":["cluster.local/ns/shop/sa/web"]}}]}]}`, yes: []req{web}, no: []req{other, none}},
 		"account":   {spec: `{"rules":[{"from":[{"source":{"serviceAccounts":["web"]}}]}]}`, yes: []req{web}, no: []req{other, none}},
 		"namespace": {spec: `{"rules":[{"from":[{"source":{"namespaces":["sh*"]}}]}]}`, yes: []req{web, other}, no: []req{none, with(func(r *req) { r.principal = "spiffe://cluster.local/ns/x/sa/web" })}},
@@ -111,7 +127,7 @@ func TestAuthorization(t *testing.T) {
 		p.Spec.TargetRefs = []istioTargetRef{{Kind: "Service", Name: "api"}}
 		g, svc := &gateway{}, service{}
 		svc.Metadata.Namespace, svc.Metadata.Name = "shop", "api"
-		z := newBuilder(&world{authorization: []authorizationPolicy{p}}, "").authorization(g, svc, c.tcp)
+		z := newBuilder(&world{authorization: []authorizationPolicy{p}, mesh: c.mesh}, "").authorization(g, svc, c.tcp)
 		if (z == nil) != c.nil {
 			t.Errorf("%s: %+v", name, z)
 		}

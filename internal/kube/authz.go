@@ -1,6 +1,7 @@
 package kube
 
 import (
+	"cmp"
 	"fmt"
 	"net/netip"
 	"regexp"
@@ -107,6 +108,7 @@ func (b *builder) targets(ns string, ref *istioTargetRef, refs []istioTargetRef,
 func (b *builder) authorization(g *gateway, svc service, tcp bool) *model.AuthorizationPolicy {
 	var out model.AuthorizationPolicy
 	allows := false
+	domains := append([]string{cmp.Or(b.w.mesh.TrustDomain, "cluster.local")}, b.w.mesh.TrustDomainAliases...)
 	for _, p := range b.w.authorization {
 		if !b.targets(p.Metadata.Namespace, p.Spec.TargetRef, p.Spec.TargetRefs, g, svc) {
 			continue
@@ -115,7 +117,7 @@ func (b *builder) authorization(g *gateway, svc service, tcp bool) *model.Author
 		case "", "ALLOW":
 			allows = true
 			for _, r := range p.Spec.Rules {
-				if e, ok := (authzTerms{ns: p.Metadata.Namespace, tcp: tcp, strict: true}).rule(r); ok {
+				if e, ok := (authzTerms{ns: p.Metadata.Namespace, domains: domains, tcp: tcp, strict: true}).rule(r); ok {
 					out.Allow = append(out.Allow, e)
 				}
 			}
@@ -124,7 +126,7 @@ func (b *builder) authorization(g *gateway, svc service, tcp bool) *model.Author
 			// DENY; and CUSTOM, whose provider is in istiod's own
 			// configuration: Istio too denies when it does not know one.
 			for _, r := range p.Spec.Rules {
-				if e, ok := (authzTerms{ns: p.Metadata.Namespace, tcp: tcp}).rule(r); ok {
+				if e, ok := (authzTerms{ns: p.Metadata.Namespace, domains: domains, tcp: tcp}).rule(r); ok {
 					out.Deny = append(out.Deny, e)
 				}
 			}
@@ -145,9 +147,11 @@ func (b *builder) authorization(g *gateway, svc service, tcp bool) *model.Author
 // less is allowed) and only itself otherwise (DENY: more is denied), as
 // istiod does.
 type authzTerms struct {
-	ns     string
-	tcp    bool
-	strict bool
+	ns string
+	// domains are the mesh's trust domain and its aliases.
+	domains []string
+	tcp     bool
+	strict  bool
 }
 
 // term writes that one value holds; "" when it cannot.
@@ -196,11 +200,11 @@ func (t authzTerms) rule(r authzRule) (string, bool) {
 	}
 	alternatives(len(r.From), func(i int, to *[]string) {
 		s := r.From[i].Source
-		add(to, principalTerm, s.Principals, s.NotPrincipals)
+		add(to, t.principal, s.Principals, s.NotPrincipals)
 		add(to, t.http(requestPrincipalTerm), s.RequestPrincipals, s.NotRequestPrincipals)
 		add(to, namespaceTerm, s.Namespaces, s.NotNamespaces)
 		add(to, t.serviceAccount, s.ServiceAccounts, s.NotServiceAccounts)
-		add(to, trustDomainTerm, s.TrustDomains, s.NotTrustDomains)
+		add(to, t.trustDomain, s.TrustDomains, s.NotTrustDomains)
 		add(to, ipTerm("auth.source_ip"), s.IPBlocks, s.NotIPBlocks)
 		add(to, ipTerm("request.remote_addr"), s.RemoteIPBlocks, s.NotRemoteIPBlocks)
 	})
@@ -259,11 +263,11 @@ func (t authzTerms) condition(key string) term {
 	case "source.namespace":
 		return namespaceTerm
 	case "source.principal":
-		return principalTerm
+		return t.principal
 	case "source.serviceAccount":
 		return t.serviceAccount
 	case "source.trustDomain":
-		return trustDomainTerm
+		return t.trustDomain
 	case "request.auth.principal":
 		return t.http(requestPrincipalTerm)
 	case "request.auth.audiences":
@@ -301,6 +305,56 @@ func matchTerm(subject string) term {
 // regexTerm has all of subject match re.
 func regexTerm(subject, re string) string {
 	return fmt.Sprintf("%s.matches(%s)", subject, strconv.Quote("^(?:"+re+")$"))
+}
+
+// principal matches v in each of the mesh's trust domains when it names one of
+// them, or cluster.local, which stands for them all.
+func (t authzTerms) principal(v string) string {
+	domain, rest, _ := strings.Cut(v, "/")
+	if strings.Count(v, "/") != 4 || domain == "*" || domain != "cluster.local" && !slices.ContainsFunc(t.domains, func(d string) bool {
+		return globs(d, domain) || globs(domain, d)
+	}) {
+		return principalTerm(v)
+	}
+	var or []string
+	for _, d := range t.domains {
+		p := d + "/" + rest
+		if strings.HasPrefix(domain, "*") && globs(domain, d) {
+			p = v
+		}
+		if e := principalTerm(p); !slices.Contains(or, e) {
+			or = append(or, e)
+		}
+	}
+	return anyOf(or)
+}
+
+// trustDomain matches all of the mesh's trust domains when v is one.
+func (t authzTerms) trustDomain(v string) string {
+	if !slices.Contains(t.domains, v) {
+		return trustDomainTerm(v)
+	}
+	var or []string
+	for _, d := range t.domains {
+		or = append(or, trustDomainTerm(d))
+	}
+	return anyOf(or)
+}
+
+func anyOf(or []string) string {
+	if len(or) == 1 {
+		return or[0]
+	}
+	return "(" + strings.Join(or, " || ") + ")"
+}
+
+// globs reports whether v is pattern, which may have a "*" at either end.
+func globs(pattern, v string) bool {
+	if p, ok := strings.CutPrefix(pattern, "*"); ok && strings.HasSuffix(v, p) {
+		return true
+	}
+	p, ok := strings.CutSuffix(pattern, "*")
+	return pattern == v || ok && strings.HasPrefix(v, p)
 }
 
 func principalTerm(v string) string {
