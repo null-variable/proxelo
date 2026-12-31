@@ -1,5 +1,36 @@
 # Changelog
 
+## [0.1.21](https://github.com/null-variable/proxelo/compare/v0.1.20...v0.1.21) (2026-12-31)
+
+
+### Features
+
+* apply a route's ext_proc settings ([5892f56](https://github.com/null-variable/proxelo/commit/5892f565fac5d3be6c4a1433fa576509e8fe05e8))
+* DestinationRule connections, warmup and locality failover ([3996cfd](https://github.com/null-variable/proxelo/commit/3996cfd8fb33978ac718a63fe39be517f09401c7))
+* Istio's standard metrics on ambient waypoints ([dd81a42](https://github.com/null-variable/proxelo/commit/dd81a4279147562032a3afdad039bb3f49741ed8))
+* let ext_proc services have bodies in pieces ([d1eb9e9](https://github.com/null-variable/proxelo/commit/d1eb9e972dd275d30fcb45360b129d23a21ed040))
+* limit the rate of connections to a waypoint's listener ([243d25a](https://github.com/null-variable/proxelo/commit/243d25a41ad05236aff10e3cc08215c89cf80df0))
+* pods behind a waypoint ([f42a516](https://github.com/null-variable/proxelo/commit/f42a5169ebe8afcced1d3c0a95b1e7a94b03318b))
+* policies for HTTP/3, ECH, Coraza, OIDC and Lua on Gateways ([4937fec](https://github.com/null-variable/proxelo/commit/4937feca5b5dd8eff40f8e0762a44bf59ef1a56b))
+* serve Istio ServiceEntries on ambient waypoints ([58611c1](https://github.com/null-variable/proxelo/commit/58611c1ef6aeb9900a878f12c57131fee0b51c07))
+* share metadata with ext_proc services ([e74a579](https://github.com/null-variable/proxelo/commit/e74a5798ff3a046afafd592b53613b5baadf6aa6))
+* support Envoy's transform filter ([f6e457e](https://github.com/null-variable/proxelo/commit/f6e457e31c12cd451e7c4dad4a6a2f1767b8c3e3))
+* take LISTENER patches that change nothing on a waypoint ([b2025fc](https://github.com/null-variable/proxelo/commit/b2025fc73460752d5e901ce167248af8bbf50454))
+* TLSRoutes, TCPRoutes and canary waypoints for mesh Services ([d11cef6](https://github.com/null-variable/proxelo/commit/d11cef65ec46d07025eb2c68bd8fb1753626fe7a))
+* translate more of ext_proc, max_inflate_ratio and custom_response ([338eea1](https://github.com/null-variable/proxelo/commit/338eea1a93920c5a91215942987f99d84f2497c3))
+* trust domain aliases in AuthorizationPolicies ([13e36a8](https://github.com/null-variable/proxelo/commit/13e36a89e2e3f42181404ebdd2818473f1c923a5))
+* write the access logs of a waypoint's listener ([fa9e86b](https://github.com/null-variable/proxelo/commit/fa9e86b7b40186b97e5f1f18cfe9ea3b704c9706))
+
+
+### Bug Fixes
+
+* answer 403 when an ext_authz call fails on a waypoint ([193c22b](https://github.com/null-variable/proxelo/commit/193c22b9e55be753844432bd403785215970f533))
+* connect to endpoints of a waypoint within the mesh's connectTimeout ([f470cf5](https://github.com/null-variable/proxelo/commit/f470cf58b841ff343180611c2979959cb58534c1))
+* keep accepting for 5s when a proxy pod is deleted ([4d8284e](https://github.com/null-variable/proxelo/commit/4d8284e9094624bba21ff44a52cec447f1a9c132))
+* log where a waypoint's clients connected to ([32a8f75](https://github.com/null-variable/proxelo/commit/32a8f75aa5c76a4613aae88f2a892f650f1d6e75))
+* pass responses of Kubernetes routes on as they arrive ([53f782e](https://github.com/null-variable/proxelo/commit/53f782e9d3be9d613a14d14255bf03121eb78184))
+* report a waypoint that ztunnel does not connect to ([a850a90](https://github.com/null-variable/proxelo/commit/a850a908f7631057b7f739c2a4e4c7734ea6fe51))
+
 ## [0.1.20](https://github.com/null-variable/proxelo/compare/v0.1.19...v0.1.20) (2026-12-30)
 
 
