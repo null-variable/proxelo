@@ -103,9 +103,11 @@ type telemetryTag struct {
 
 // meshConfig is what of istiod's configuration waypoints need.
 type meshConfig struct {
-	TrustDomain       string `json:"trustDomain"`
-	ConnectTimeout    string `json:"connectTimeout"`
-	PathNormalization struct {
+	TrustDomain string `json:"trustDomain"`
+	// TrustDomainAliases are other names of TrustDomain in policies.
+	TrustDomainAliases []string `json:"trustDomainAliases"`
+	ConnectTimeout     string   `json:"connectTimeout"`
+	PathNormalization  struct {
 		Normalization string `json:"normalization"`
 	} `json:"pathNormalization"`
 	AccessLogFile      string               `json:"accessLogFile"`

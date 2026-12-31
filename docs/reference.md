@@ -794,6 +794,8 @@ How Kubernetes objects map to Proxelo:
   - Connections to a headless Service go to the pod the client chose. istiod
     sends them through the waypoint only when the Gateway has the label
     `istio.io/waypoint-for: workload` or `all`.
+    Connections to the address of a pod that is not of a headless Service are
+    not served yet: requests get a 404.
   - A ServiceEntry with these labels, or in a namespace with them, is served
     as a Service is: each of its hosts takes the routes, VirtualServices,
     DestinationRules, policies and metrics that name it. HTTPRoutes and
@@ -821,6 +823,8 @@ How Kubernetes objects map to Proxelo:
     in `istio-system`, the GatewayClass are enforced; ztunnel enforces those
     without one. `CUSTOM` denies what its rules match, as its provider is in
     istiod's configuration, and `AUDIT` does nothing.
+    Principals and trust domains of the mesh match under its `trustDomain` and
+    all `trustDomainAliases`; `cluster.local` stands for these too.
   - VirtualServices for the `mesh` gateway, in the Service's namespace or the
     waypoint's, apply to Services without an HTTPRoute or GRPCRoute, with the
     subsets of DestinationRules. The share of a `tcp` rule's destination that
