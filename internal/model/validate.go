@@ -362,6 +362,7 @@ func (s *StreamSpec) validate(es *FieldErrors) {
 		if len(r.Policies) > 0 && s.Protocol == StreamUDP {
 			es.add(fmt.Sprintf("spec.routes[%d].policies", i), "only for tcp")
 		}
+		r.IstioMetrics.validate(es, fmt.Sprintf("spec.routes[%d].istioMetrics", i))
 		if r.DirectResponse != nil && s.Protocol == StreamUDP {
 			es.add(fmt.Sprintf("spec.routes[%d].directResponse", i), "only for tcp")
 		}
@@ -2182,6 +2183,7 @@ func (s *SiteSpec) validate(es *FieldErrors) {
 	s.RequestHead.validate(es, "spec.requestHead")
 	s.LocalReplies.validate(es, "spec.localReplies")
 	s.ProxyStatus.validate(es, "spec.proxyStatus")
+	s.IstioMetrics.validate(es, "spec.istioMetrics")
 	checkIDs(es, "spec.routes", s.Routes)
 	checkIDs(es, "spec.moreAccessLogs", s.MoreAccessLogs)
 	checkRewrites(es, "spec.rewrite", s.Rewrite)

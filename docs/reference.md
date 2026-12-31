@@ -813,8 +813,23 @@ How Kubernetes objects map to Proxelo:
   - Telemetries set the access log and tracing of HTTP requests, with the
     providers in the `istio` ConfigMap of `istio-system`: `envoyFileAccessLog`,
     whose format becomes a template, and `opentelemetry` with `http`. A request
-    is logged once. What has no counterpart logs `-`, bytes received include
-    the request's head, and `metrics` does nothing.
+    is logged once. What has no counterpart logs `-`, and bytes received include
+    the request's head.
+  - Istio's standard metrics (`istio_requests_total`,
+    `istio_request_duration_milliseconds`, `istio_request_bytes`,
+    `istio_response_bytes` and `istio_tcp_*`) are on the proxy's metrics port
+    with `reporter="waypoint"` and the labels of Istio's own waypoint, when the
+    mesh's `defaultProviders.metrics` or a Telemetry names `prometheus`. The
+    control plane watches pods for the workload labels, which needs `list` and
+    `watch` on pods. A Telemetry's `metrics` can disable metrics and add or
+    remove tags. A tag's value is a string, a request or response header, a
+    common attribute such as `request.method`, or several joined with `+`;
+    other expressions and `customMetric` become a `NotConverted` Event. The
+    `GRPC_*_MESSAGES` metrics are not counted. A series that stands still for
+    an hour is dropped.
+  - A request gets 503, as from Envoy, when its Service has no endpoint, the
+    connection fails or times out, or the endpoint closes it before the
+    response. A response that takes too long gets 504.
   - WasmPlugins with `targetRefs` run on HTTP requests, by `phase`, then
     `priority`, and on the responses in reverse. The control plane downloads the module (`http`, `https` or
     `oci`, 64 MiB at most, not from loopback or link-local addresses) and hands

@@ -12,6 +12,8 @@ import (
 	"strings"
 	"time"
 
+	distribv1 "github.com/null-variable/proxelo-api/gen/go/proxelo/distrib/v1"
+
 	"github.com/null-variable/proxelo/internal/compile"
 	"github.com/null-variable/proxelo/internal/deploy"
 	"github.com/null-variable/proxelo/internal/model"
@@ -37,6 +39,9 @@ type Config struct {
 	SharedNodes []string
 	// GatewayProxies, when set, runs each Gateway on proxies of its own.
 	GatewayProxies *GatewayProxies
+	// Workloads takes the cluster's pods by address, for the metrics of the
+	// waypoints in pools. Nil: they are not followed.
+	Workloads func(pools []string, workloads map[string]*distribv1.Workload)
 }
 
 // Controller keeps the managed resources in line with the cluster.
@@ -58,13 +63,17 @@ type Controller struct {
 	poolTokens   map[string]string
 
 	// wake asks Run for a sync.
-	wake chan struct{}
-	wasm *wasmModules
+	wake      chan struct{}
+	wasm      *wasmModules
+	workloads *workloads
 }
 
 func New(c *Client, cfg Config, st *store.Store, dep *deploy.Manager, log *slog.Logger) *Controller {
 	k := &Controller{c: c, cfg: cfg, st: st, dep: dep, log: log.With("component", "kubernetes"), reported: map[string]string{},
 		infraApplied: map[string]applied{}, poolTokens: map[string]string{}, wake: make(chan struct{}, 1)}
+	k.workloads = newWorkloads(c, cfg.Workloads, func(err error) {
+		k.log.Warn("pods cannot be followed; metrics lack their names", "err", err)
+	})
 	k.wasm = &wasmModules{c: c, st: st, fetch: newWasmFetcher().fetch, kick: k.kick, entries: map[string]*wasmEntry{}, last: map[string]model.WasmPolicy{}}
 	return k
 }
@@ -282,6 +291,11 @@ func (k *Controller) read(ctx context.Context) (*world, error) {
 	if w.mesh, err = parseMeshConfig(istio.Data["mesh"]); err != nil {
 		k.log.Warn("istiod's configuration cannot be read", "err", err)
 	}
+	var injector configMap
+	if err := k.c.get(ctx, istioInjectorPath, &injector); err != nil && !errors.Is(err, errNotFound) {
+		return nil, err
+	}
+	w.cluster = istioCluster(injector.Data["values"])
 	if w.headless, err = list[endpointSlice](ctx, k.c, headlessSlicesPath); err != nil {
 		return nil, err
 	}
@@ -374,6 +388,15 @@ func (k *Controller) Sync(ctx context.Context) error {
 	var infra map[string]infraResult
 	if k.cfg.GatewayProxies != nil {
 		infra = k.infra(ctx, w, gwResults)
+		var pools []string
+		for i := range w.gateways {
+			g := &w.gateways[i]
+			if r, ok := gwResults[g.Metadata.key()]; ok && r.rejected().ok() && isWaypoint(g) {
+				pools = append(pools, gatewayPool(g))
+			}
+		}
+		slices.Sort(pools)
+		k.workloads.serve(ctx, pools, cmp.Or(w.mesh.TrustDomain, "cluster.local"), w.cluster)
 	}
 	return errors.Join(k.status(ctx, w, ingProblems, b.vsProblems, b.drProblems, b.raProblems, b.telProblems, b.wasmProblems, b.efProblems, gwResults, b.sets, infra, routeResults), k.policyStatus(ctx, w, b.policyUses))
 }
